@@ -156,6 +156,7 @@ in
         "$out/$crate" "$out/$crate-merged.bin" >/dev/null
       python tools/check_image_secrets.py "$out/$crate" "$out/$crate.bin" "$out/$crate-merged.bin" "$out/bootloader.bin"
       python tools/check_image_secrets_selftest.py "$out/$crate.bin" "$out/$crate-merged.bin"
+      python tools/ram_report.py "$out/$crate"
       echo "✓ firmware/$out/$crate"
     '';
 
