@@ -1,6 +1,6 @@
 [package]
 name = "asterism-platform-host"
-version = "0.1.0"
+version.workspace = true
 description = "Asterism on a desktop or server OS: a single-threaded UDP host for the node core"
 edition.workspace = true
 license.workspace = true

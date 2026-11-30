@@ -11,10 +11,17 @@ puts them there:
    and node password hidden), and offers to save the answers to the secrets
    file (mode 600);
 3. builds an NVS partition image with ESP-IDF's NVS partition generator
-   (the `esp_idf_nvs_partition_gen` package in the Python environment that
-   embuild installs with ESP-IDF, in firmware/.embuild);
+   (the `esp_idf_nvs_partition_gen` package: from the Python running this
+   script if it has it, as after `pip install -r
+   firmware/tools/requirements-provision.txt`, else from the Python
+   environment that embuild installs with ESP-IDF in firmware/.embuild);
 4. writes it at the `nvs` offset from firmware/partitions.csv with
-   `espflash write-bin`, leaving the app alone.
+   `espflash write-bin` or, without espflash, `esptool write-flash`,
+   leaving the app alone.
+
+Steps 3 and 4 need no Rust toolchain and no firmware build, so a release
+image can be provisioned from a source checkout with only Python and the
+pinned packages in requirements-provision.txt (see docs/installation.md).
 
 The CSV and image (which contain the secrets) live in a private temporary
 directory that is removed on exit, including on errors and Ctrl+C. Secret
@@ -23,7 +30,8 @@ values are never printed.
 NVS is NOT encrypted yet: anyone with the board can read these values back.
 
 Usage:
-  provision.py [--secrets PATH] [--port PORT] [--check] [--no-flash --out FILE]
+  provision.py [--secrets PATH] [--port PORT] [--flasher auto|espflash|esptool]
+               [--check] [--no-flash --out FILE]
 
   --check     only check that the values are available (or that a terminal
               is there to ask for them); used by `flash` before building
@@ -37,6 +45,7 @@ import argparse
 import csv
 import getpass
 import glob
+import importlib.util
 import os
 import shutil
 import signal
@@ -66,9 +75,14 @@ KEYS: dict[str, tuple[str, str, bool]] = {
     "test_may_command": ("test_may_cmd", "u8", False),
     "link_allowlist": ("link_allow", "string", False),
     "echo_test": ("echo_test", "u8", False),
+    "status_led_gpio": ("status_led_gpio", "u8", False),
 }
 # u8 keys written as 1 or 0 from true/false.
 BOOL_KEYS = ("echo_test", "test_may_command")
+
+# GPIOs the generic ESP32-S3 build accepts for `status_led_gpio` (see
+# firmware/asterism-esp32s3-generic/src/board.rs).
+LED_GPIOS = {1, 2, *range(4, 19), 21, *range(38, 43), 47, 48}
 
 # Asked for when missing: (key, prompt, hidden, default).
 REQUIRED = [
@@ -151,6 +165,10 @@ def validate(values: dict[str, str]) -> list[str]:
         nodes = [n for n in values["link_allowlist"].replace(",", " ").split() if n]
         if not nodes or not all(n.isascii() and n.isdigit() and 1 <= len(n) <= 10 for n in nodes):
             errs.append("link_allowlist must be comma-separated node numbers")
+    if "status_led_gpio" in values:
+        g = values["status_led_gpio"].strip()
+        if not (g.isascii() and g.isdigit() and int(g) in LED_GPIOS):
+            errs.append("status_led_gpio must be one of " + ",".join(map(str, sorted(LED_GPIOS))))
     for k in BOOL_KEYS:
         if k in values and values[k].strip().lower() not in ("1", "0", "true", "false", "yes", "no", "on", "off"):
             errs.append(f"{k} must be true or false")
@@ -274,6 +292,10 @@ def nvs_offset_and_size() -> tuple[int, int]:
 
 
 def nvs_python() -> str:
+    """A Python that can import ESP-IDF's NVS partition generator: this one
+    (pip-installed from requirements-provision.txt), else embuild's."""
+    if importlib.util.find_spec("esp_idf_nvs_partition_gen") is not None:
+        return sys.executable
     envs = sorted(glob.glob(str(FIRMWARE / ".embuild/espressif/python_env/idf*_env/bin/python")))
     for py in envs:
         ok = subprocess.run(
@@ -283,8 +305,10 @@ def nvs_python() -> str:
         if ok:
             return py
     raise ProvisionError(
-        "ESP-IDF's NVS partition generator was not found in firmware/.embuild. "
-        "Run `build-firmware` once (embuild installs ESP-IDF and its Python tools)."
+        "ESP-IDF's NVS partition generator was not found. Either install the pinned "
+        "tools (`pip install -r firmware/tools/requirements-provision.txt`) and run this "
+        "script with that Python, or run `build-firmware` once (embuild installs ESP-IDF "
+        "and its Python tools in firmware/.embuild)."
     )
 
 
@@ -304,6 +328,8 @@ def build_image(values: dict[str, str], workdir: Path, size: int) -> Path:
                 v = "1" if truthy(v) else "0"
             elif k == "link_allowlist":
                 v = ",".join(n for n in v.replace(",", " ").split() if n)
+            elif k == "status_led_gpio":
+                v = str(int(v))
             w.writerow([nvs_key, "data", enc, v])
     r = subprocess.run(
         [nvs_python(), "-m", "esp_idf_nvs_partition_gen", "generate", str(csv_path), str(bin_path), hex(size)],
@@ -318,20 +344,52 @@ def build_image(values: dict[str, str], workdir: Path, size: int) -> Path:
     return bin_path
 
 
-def flash_image(image: Path, offset: int, port: str | None) -> None:
-    cmd = ["espflash", "write-bin", "--non-interactive"]
-    if port:
-        cmd += ["--port", port]
-    cmd += [hex(offset), str(image)]
+def pick_flasher(choice: str) -> str:
+    """espflash if it is on PATH, else esptool if this Python has it."""
+    has_espflash = shutil.which("espflash") is not None
+    has_esptool = importlib.util.find_spec("esptool") is not None
+    if choice == "espflash" and not has_espflash:
+        raise ProvisionError("espflash is not on PATH")
+    if choice == "esptool" and not has_esptool:
+        raise ProvisionError("esptool is not installed for this Python (see requirements-provision.txt)")
+    if choice != "auto":
+        return choice
+    if has_espflash:
+        return "espflash"
+    if has_esptool:
+        return "esptool"
+    raise ProvisionError(
+        "neither espflash (on PATH) nor esptool (for this Python) was found; "
+        "`pip install -r firmware/tools/requirements-provision.txt` installs esptool"
+    )
+
+
+def flash_image(image: Path, offset: int, port: str | None, flasher: str) -> None:
+    if flasher == "esptool":
+        cmd = [sys.executable, "-m", "esptool", "--chip", "esp32s3"]
+        if port:
+            cmd += ["--port", port]
+        cmd += ["write-flash", hex(offset), str(image)]
+    else:
+        cmd = ["espflash", "write-bin", "--non-interactive"]
+        if port:
+            cmd += ["--port", port]
+        cmd += [hex(offset), str(image)]
     r = subprocess.run(cmd)
     if r.returncode != 0:
-        raise ProvisionError(f"espflash write-bin failed (exit {r.returncode})")
+        raise ProvisionError(f"{flasher} failed to write the NVS image (exit {r.returncode})")
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--secrets", type=Path, default=None, help="secrets file (default firmware/secrets.toml)")
     ap.add_argument("--port", default=os.environ.get("ESPFLASH_PORT"), help="serial port (default: ESPFLASH_PORT or espflash's choice)")
+    ap.add_argument(
+        "--flasher",
+        choices=["auto", "espflash", "esptool"],
+        default="auto",
+        help="tool that writes the image (default: espflash if on PATH, else esptool)",
+    )
     ap.add_argument("--check", action="store_true", help="only check that values are available or can be asked for")
     ap.add_argument("--no-flash", action="store_true", help="build the image but do not flash it")
     ap.add_argument("--out", type=Path, help="with --no-flash: keep the image here (it contains secrets)")
@@ -370,6 +428,7 @@ def main() -> int:
         print(f"provision: node {node}, IAX2 port {values['iax_port']}; writing {set_keys}")
         if "node_password" not in values:
             print("provision: no node_password: the node will run unregistered (LAN only)")
+        flasher = None if args.no_flash else pick_flasher(args.flasher)
         with tempfile.TemporaryDirectory(prefix="asterism-nvs-") as tmp:
             os.chmod(tmp, 0o700)
             image = build_image(values, Path(tmp), size)
@@ -379,8 +438,9 @@ def main() -> int:
                     os.chmod(args.out, 0o600)
                     print(f"provision: image written to {args.out} (contains secrets; delete it when done)")
                 return 0
-            print(f"provision: writing NVS image ({size // 1024} KiB) at {offset:#x}")
-            flash_image(image, offset, args.port)
+            assert flasher is not None
+            print(f"provision: writing NVS image ({size // 1024} KiB) at {offset:#x} with {flasher}")
+            flash_image(image, offset, args.port, flasher)
         print("provision: done. NVS is not encrypted: anyone with the board can read these values.")
         return 0
     except ProvisionError as e:

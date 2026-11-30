@@ -41,9 +41,12 @@ are stored in the board's flash unencrypted. Anyone with physical access to
 the board can read the Wi-Fi passphrase and node password back. Encrypted
 storage is planned for release builds, not available today.
 
-**What exists today.** Prebuilt release images, Bluetooth onboarding from
-Pocket Shack, a web UI and over-the-air updates are planned, not available.
-Everything below builds from source.
+**What exists today.** The steps below build from source. A release workflow
+builds a generic ESP32-S3 image that can be flashed without the Rust
+toolchain ([Release image instead of a build](#release-image-instead-of-a-build)),
+but no release has been published yet, and that build has not been run on
+real hardware. Bluetooth onboarding from Pocket Shack, a web UI and
+over-the-air updates are planned, not available.
 
 ## 1. Check the computer
 
@@ -89,11 +92,23 @@ Run every later command from this directory.
 
 Ask the person which board they have, and check it against
 [docs/platforms/](platforms/). **Use only a board that has a firmware crate
-there.** Today that is one: the Heltec Vision Master E290 (`e290`, build
-target `asterism-e290`). A generic ESP32-S3 board is planned but has no
-firmware yet; do not flash the E290 build onto another board, even if it
-might start: pins, flash and PSRAM differ. If the person's board is not an
-E290, stop and tell them.
+there.** Today there are two, and `<board>` below is one of:
+
+- `e290`: the Heltec Vision Master E290 (crate `asterism-e290`), verified on
+  hardware;
+- `generic`: any other ESP32-S3 board with **16 MB of flash and 8 MB of
+  octal PSRAM**, such as an ESP32-S3-WROOM-1-N16R8 module or an N16R8
+  DevKitC-class board (crate `asterism-esp32s3-generic`). This build has
+  **not been run on real hardware yet**: tell the person so before flashing,
+  and that they are the first to try it.
+
+Never flash the E290 build onto another board, or the generic build onto a
+board with quad PSRAM (N8R2, N16R2), no PSRAM, or less than 16 MB of flash:
+the generic image restarts in a loop on those. If the board is neither, stop
+and tell the person. With the board connected, `devenv shell -- espflash
+board-info` shows its flash size and features; for `generic` you need 16 MB
+of flash and 8 MB of embedded PSRAM. On a DevKitC, use the port labelled
+USB (the ESP32-S3's own USB), not UART: the log only appears there.
 
 The board must be plugged in with a USB-C **data** cable (a charge-only cable
 shows no port).
@@ -161,11 +176,12 @@ after devenv's banner and exits 0. If it says `missing ...`, the person adds tho
 ## 8. Build
 
 ```sh
-devenv shell -- build-firmware e290
+devenv shell -- build-firmware <board>
 ```
 
-Result: ends with `secrets check: passed: ... absent from asterism-e290,
-asterism-e290.bin, bootloader.bin` and `✓ firmware/target/...`. The first
+Result: ends with `secrets check self-test: passed: ...` and `✓
+firmware/target/...`; with a secrets file, also `secrets check: passed: ...
+absent from asterism-<crate>, ...`. The first
 build takes 10 to 20 minutes (it downloads and builds ESP-IDF). The secrets
 check proves the image holds no credentials; if it says `FAILED`, stop and
 report it.
@@ -173,7 +189,7 @@ report it.
 ## 9. Flash and provision
 
 ```sh
-devenv shell -- flash e290
+devenv shell -- flash <board>
 ```
 
 Result: espflash prints `Flashing has completed!`, then `Binary successfully
@@ -271,6 +287,32 @@ the other node has nothing else linked (its `text … "L …"` line lists its
 links; `L ` alone means none). Afterwards remove `test_may_command` or set
 it to `false`, and keep `link_allowlist` unless the person wants it gone.
 
+## Release image instead of a build
+
+Only for a `generic` board, and only once a release has been published at
+https://github.com/pid1/asterism/releases (check; today there is none). This
+replaces steps 5, 8 and 9 and needs only Python 3.10 or newer, no Nix. From
+the clone at the release's tag (`git checkout v<version>`):
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -r firmware/tools/requirements-provision.txt
+shasum -a 256 -c SHA256SUMS --ignore-missing     # in the folder with the downloaded files
+.venv/bin/esptool --chip esp32s3 write-flash 0x0 asterism-esp32s3-generic-<version>-merged.bin
+.venv/bin/python firmware/tools/provision.py --check < /dev/null
+.venv/bin/python firmware/tools/provision.py < /dev/null
+.venv/bin/python firmware/tools/monitor.py --seconds 40 --log /tmp/asterism-boot.log
+```
+
+Results: the checksum line says `OK`; esptool prints `Hash of data verified.`; `provision.py` ends with `provision:
+done.` (if it says `missing ... and no terminal to ask on`, the person runs
+the same `provision.py` command in their own terminal); the boot log is
+checked as in step 10, and its first line names `generic ESP32-S3`. The
+merged image erases settings already on the board, so provision after every
+fresh flash. Elsewhere in this guide, use `.venv/bin/python
+firmware/tools/provision.py` for `devenv shell -- provision` and
+`.venv/bin/python firmware/tools/monitor.py` for `devenv shell -- monitor`.
+
 ## Troubleshooting
 
 | Symptom | Cause and fix |
@@ -282,7 +324,8 @@ it to `false`, and keep `link_allowlist` unless the person wants it gone.
 | `Wi-Fi bring-up failed`, restart after 30 s | Wrong SSID/passphrase or 5 GHz-only network. The person fixes `secrets.toml`; run `provision` |
 | `registration: failed (HTTP status …)` or `(server refused the registration)` or `(reply has no ipaddr)` | Usually a wrong node password, or an `iax_port` that differs from the portal's server record. The person checks both in the portal and in `secrets.toml`, then `provision` |
 | `registration: failed (transport: …)` | The board has no internet/DNS. Check the router. It retries by itself (5 s doubling to 5 min) |
-| `provision: error: ESP-IDF's NVS partition generator was not found` | Run step 8 first |
+| `provision: error: ESP-IDF's NVS partition generator was not found` | From source: run step 8 first. With a release image: run `provision.py` with `.venv/bin/python` after installing `requirements-provision.txt` |
+| A generic board restarts in a loop (`Failed to init external RAM!`, or `Detected size(…) smaller than …`) | The board lacks 8 MB of octal PSRAM or 16 MB of flash; the generic build does not support it. Stop and tell the person |
 | `provision: error: missing ... and no terminal to ask on` | Expected from an agent's shell. The person runs `provision` in their own terminal, or completes `secrets.toml` |
 | `secrets check: FAILED` | A credential is in the image. Stop and report it; do not flash or share the image |
 | `command *3… refused: node … not found` | No AllStarLink DNS record for that node, a failed DNS query, or (with `(not in link_allowlist)`) the allowlist blocked it |
@@ -290,5 +333,5 @@ it to `false`, and keep `link_allowlist` unless the person wants it gone.
 ## Erasing
 
 `devenv shell -- espflash erase-flash` removes the firmware and every
-setting, including the passphrase and node password. Afterwards `flash e290`
-brings the board back.
+setting, including the passphrase and node password. Afterwards `flash
+<board>` brings the board back.

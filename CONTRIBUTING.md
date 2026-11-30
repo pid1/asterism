@@ -29,6 +29,7 @@ check                   # fmt + clippy -D warnings
 tests                   # cargo test, host workspace
 conformance             # harness self-tests (add `scenarios` and a DUT for more)
 build-firmware e290     # when you touched firmware/ or anything it links
+build-firmware generic  # likewise
 check-firmware          # likewise
 ```
 

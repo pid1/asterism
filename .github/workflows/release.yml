@@ -1,0 +1,144 @@
+name: Release
+
+# Builds the release images: the generic ESP32-S3 firmware only (board
+# builds such as the E290 stay in the repo but are not release artifacts).
+#
+# - Push a tag v<version> (the version in Cargo.toml): builds, attests and
+#   creates a DRAFT release with the files attached, for a maintainer to
+#   review and publish. See docs/development.md, "Cutting a release".
+# - Run it by hand (workflow_dispatch): a dry run that builds, attests and
+#   uploads the files as a workflow artifact, and creates no release.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build release images
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # artifact attestations (Sigstore)
+      attestations: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    env:
+      CRATE: asterism-esp32s3-generic
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+
+      - name: Install devenv
+        run: nix profile install nixpkgs#devenv
+
+      # No build cache: a release builds the toolchain and ESP-IDF from
+      # scratch, so nothing restored from another run can end up in it.
+
+      - name: Version (and, for a tag, check it is v<version>)
+        id: version
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          if [ -n "$TAG" ]; then
+            v=$(python3 firmware/tools/version.py --tag "$TAG")
+          else
+            v=$(python3 firmware/tools/version.py)
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "Asterism $v"
+
+      - name: Install the Xtensa toolchain
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # espup queries GitHub releases
+        run: devenv shell -- esp-setup
+
+      # The images must hold no credentials. There is no secrets file here,
+      # so the check has nothing of ours to look for; build-firmware also runs
+      # the check's self-test, which plants dummy credentials in copies of
+      # the images and fails unless every one is caught.
+      - name: No secrets file in the checkout
+        run: test ! -e firmware/secrets.toml
+
+      - name: build-firmware generic
+        run: devenv shell -- build-firmware generic
+
+      - name: Package
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          out=firmware/target/xtensa-esp32s3-espidf/release
+          p="$CRATE-$VERSION"
+          mkdir dist
+          cp "$out/$CRATE-merged.bin" "dist/$p-merged.bin"
+          cp "$out/$CRATE.bin" "dist/$p-app.bin"
+          cp "$out/bootloader.bin" "dist/$p-bootloader.bin"
+          cp "$out/partitions.bin" "dist/$p-partition-table.bin"
+          cp "$out/$CRATE" "dist/$p.elf"
+          # The merged image must hold each part at its flash offset.
+          python3 - "dist/$p" <<'EOF'
+          import sys
+          p = sys.argv[1]
+          merged = open(f"{p}-merged.bin", "rb").read()
+          for part, offset in (("bootloader", 0x0), ("partition-table", 0x8000), ("app", 0x20000)):
+              data = open(f"{p}-{part}.bin", "rb").read()
+              assert merged[offset:offset + len(data)] == data, f"{part} is not at {offset:#x}"
+              print(f"{part}: {len(data)} bytes at {offset:#x} in the merged image")
+          EOF
+          # The check and its positive control, on exactly the files shipped.
+          devenv shell -- python firmware/tools/check_image_secrets.py dist/*
+          devenv shell -- python firmware/tools/check_image_secrets_selftest.py "dist/$p-app.bin" "dist/$p-merged.bin"
+          (cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+
+      - name: Release notes
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          SHA: ${{ github.sha }}
+        run: |
+          sed -e "s/@VERSION@/$VERSION/g" -e "s/@COMMIT@/$SHA/g" .github/release-notes.md > notes.md
+          { echo; echo '## SHA-256'; echo; echo '```'; cat dist/SHA256SUMS; echo '```'; } >> notes.md
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist/SHA256SUMS
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ steps.version.outputs.version }}
+          path: |
+            dist/
+            notes.md
+          if-no-files-found: error
+
+  release:
+    name: draft release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the draft release
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-${{ needs.build.outputs.version }}
+
+      # A draft: nothing is public until a maintainer reviews and publishes it.
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "Asterism $VERSION (experimental)" --notes-file notes.md dist/*

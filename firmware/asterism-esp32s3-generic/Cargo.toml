@@ -1,0 +1,22 @@
+[package]
+name = "asterism-esp32s3-generic"
+version.workspace = true
+description = "Asterism firmware for any ESP32-S3 board with 16 MB flash and 8 MB octal PSRAM (the release build)"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[[bin]]
+name = "asterism-esp32s3-generic"
+harness = false # no test harness on the device; keeps rust-analyzer quiet
+
+[dependencies]
+esp-idf-svc = { workspace = true, features = ["std", "binstart"] }
+asterism-platform-esp32.workspace = true
+log.workspace = true
+anyhow.workspace = true
+
+[build-dependencies]
+embuild.workspace = true

@@ -1,6 +1,6 @@
 [package]
 name = "asterism-e290"
-version = "0.1.0"
+version.workspace = true
 description = "Asterism firmware for the Heltec Vision Master E290 (ESP32-S3R8)"
 edition.workspace = true
 license.workspace = true

@@ -1,6 +1,6 @@
 [package]
 name = "asterism-plugin-auth-asl-public"
-version = "0.1.0"
+version.workspace = true
 description = "Asterism Auth plugin: AllStarLink web-transceiver logins (allstar-public) with an external token check"
 edition.workspace = true
 license.workspace = true
