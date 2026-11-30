@@ -4,3 +4,6 @@ reports/
 *.jsonl
 *.egg-info/
 build/
+
+# Small signalling-only captures cited as evidence in issues are tracked.
+!captures/asterism-dut/asl3-ignores-calltoken-src0.pcap
