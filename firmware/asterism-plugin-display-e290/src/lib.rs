@@ -145,6 +145,10 @@ fn run(mut panel: Panel, rx: Receiver<Status>) {
             continue;
         };
         let frame = frame.clone();
+        // What was drawn, so the frame can be checked against a host render
+        // of the same scene (`--example frame-checksum` in
+        // asterism-plugin-display-status) without seeing the panel.
+        let scene = asterism_plugin_display_status::scene::describe(status, display.last_heard());
         match panel.update(kind, &frame, previous.as_ref()) {
             Ok(t) => {
                 match kind {
@@ -163,6 +167,13 @@ fn run(mut panel: Panel, rx: Receiver<Status>) {
                     counts.0,
                     counts.1,
                     stack_free(),
+                );
+                info!(
+                    "display: frame fnv1a 0x{:08x} (panel RAM fnv1a 0x{:08x}); scene {scene}",
+                    frame.checksum(),
+                    asterism_plugin_display_status::framebuffer::fnv1a32(&ssd1680::to_panel(
+                        &frame
+                    )),
                 );
             }
             Err(e) => warn!("display: refresh failed: {e:#}"),

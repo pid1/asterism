@@ -120,17 +120,20 @@ in
     # skip port selection.
     flash.exec = ''
       set -e
-      board="${defaultBoard}"; provision=1
-      for a in "$@"; do
-        case "$a" in
+      board="${defaultBoard}"; provision=1; cargo_args=()
+      while [ $# -gt 0 ]; do
+        case "$1" in
           --no-provision) provision=0 ;;
-          *) board="$a" ;;
+          --features) cargo_args+=("$1" "$2"); shift ;;
+          -*) cargo_args+=("$1") ;;
+          *) board="$1" ;;
         esac
+        shift
       done
       ${boardCrate}
       cd "${root}/firmware"
       if [ "$provision" = 1 ]; then python tools/provision.py --check; fi
-      cargo build --release -p "$crate"
+      cargo build --release -p "$crate" "''${cargo_args[@]}"
       out=target/xtensa-esp32s3-espidf/release
       espflash flash --non-interactive \
         --bootloader "$out/bootloader.bin" \

@@ -47,6 +47,13 @@ impl Framebuffer {
         &self.bytes
     }
 
+    /// FNV-1a (32-bit) of the frame's bytes. The device logs it for every
+    /// frame it sends to the panel, so a frame can be compared with the same
+    /// scene rendered on a host (`--example frame-checksum`).
+    pub fn checksum(&self) -> u32 {
+        fnv1a32(&self.bytes)
+    }
+
     /// True if the pixel at (`x`, `y`) is ink. Out of range is paper.
     pub fn is_ink(&self, x: u32, y: u32) -> bool {
         if x >= WIDTH || y >= HEIGHT {
@@ -69,6 +76,13 @@ impl Framebuffer {
             self.bytes[i] &= !bit;
         }
     }
+}
+
+/// FNV-1a, 32-bit (offset basis 0x811c9dc5, prime 0x01000193).
+pub fn fnv1a32(bytes: &[u8]) -> u32 {
+    bytes.iter().fold(0x811c_9dc5u32, |h, b| {
+        (h ^ u32::from(*b)).wrapping_mul(0x0100_0193)
+    })
 }
 
 impl Default for Framebuffer {
@@ -128,6 +142,18 @@ mod tests {
         f.set(296, 0, true);
         f.set(0, 128, true);
         assert!(!f.is_ink(296, 0));
+    }
+
+    #[test]
+    fn checksum_is_fnv1a() {
+        // Published FNV-1a test vectors.
+        assert_eq!(fnv1a32(b""), 0x811c_9dc5);
+        assert_eq!(fnv1a32(b"a"), 0xe40c_292c);
+        assert_eq!(fnv1a32(b"foobar"), 0xbf9c_f968);
+        let mut f = Framebuffer::new();
+        let blank = f.checksum();
+        f.set(10, 10, true);
+        assert_ne!(f.checksum(), blank);
     }
 
     #[test]
