@@ -7,8 +7,12 @@
 //! (`asterism-platform-esp32`): IAX2 on UDP, HTTPS registration when a node
 //! password is configured, and a status line every 60 s. Without Wi-Fi
 //! settings in NVS it says so and idles, blinking the LED.
+//!
+//! With the `display` feature (off by default) it also shows its status on
+//! the e-ink panel ([`screen`]).
 
 mod board;
+mod screen;
 mod sysinfo;
 
 use std::time::Duration;
@@ -29,7 +33,15 @@ fn main() -> anyhow::Result<()> {
     sysinfo::log_boot_report();
 
     let peripherals = Peripherals::take()?;
-    let mut led = PinDriver::output(board::led(peripherals.pins))?;
+    #[cfg(feature = "display")]
+    let parts = board::split(peripherals.pins, peripherals.spi2);
+    #[cfg(not(feature = "display"))]
+    let parts = board::split(peripherals.pins);
+    let mut led = PinDriver::output(parts.led)?;
+    #[cfg(feature = "display")]
+    let screen = screen::Screen::start(parts.display);
+    #[cfg(not(feature = "display"))]
+    let screen = screen::Screen;
     let sys_loop = EspSystemEventLoop::take()?;
     let nvs = EspDefaultNvsPartition::take()?;
 
@@ -37,8 +49,10 @@ fn main() -> anyhow::Result<()> {
     info!("config (from NVS): {cfg:?}");
     if let Err(problem) = cfg.check() {
         error!("config: {problem}");
+        screen.not_provisioned(&cfg);
         idle(&mut led, &problem.to_string());
     }
+    screen.starting(&cfg);
     let (ssid, pass) = (
         cfg.wifi_ssid.as_deref().unwrap_or_default(),
         cfg.wifi_pass.as_deref().unwrap_or_default(),
@@ -47,6 +61,7 @@ fn main() -> anyhow::Result<()> {
         Ok(s) => s,
         Err(e) => {
             error!("Wi-Fi bring-up failed: {e:#}");
+            screen.no_wifi(&cfg);
             // A restart retries cleanly (the driver cannot be rebuilt here).
             std::thread::sleep(Duration::from_secs(30));
             esp_idf_svc::hal::reset::restart();
@@ -56,8 +71,10 @@ fn main() -> anyhow::Result<()> {
 
     let running = Running::start(&cfg, station)?;
     sys::log_heap("after node start");
+    let mut show_status = screen.each_second(&cfg, running.status_feed());
     running.service(move || {
         let _ = led.toggle();
+        show_status();
     })
 }
 

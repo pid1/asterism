@@ -59,6 +59,13 @@ Today:
   written to the board's flash at install time; the image is the same for
   everyone. (That storage is not encrypted yet.)
 
+Built but not yet verified on hardware:
+
+- **An e-ink status screen** on the E290 (callsign, node number,
+  registration, address, links and who was last heard), off by default
+  behind the firmware's `display` feature until it has run on a board. See
+  [What it looks like](#what-it-looks-like).
+
 Planned:
 
 - **Speech** for status and link announcements, and a static node table on
@@ -68,6 +75,32 @@ Planned:
 - **Onboards from your phone** over Bluetooth, with a LAN-only web page for
   later changes.
 - **Updates itself** with signed A/B firmware images, only when you ask.
+
+## What it looks like
+
+The E290's 2.9" e-ink status screen, 296 × 128 pixels, shown here at three
+times its size. These are **host renders**: rendered from the same code that
+drives the panel, on a laptop. Photographs of the panel are pending hardware
+verification.
+
+<p align="center">
+  <img src="docs/images/display/three-legs@3x.png" width="444" alt="Host render of the status screen: callsign N0CALL and node number 123456 in large type; a tick and the word Registered with the address 192.0.2.10; three links, R 1998, T 1999 and T N0CALL-P, each with a mode symbol; and Last heard N0CALL-P."><br>
+  <em>Host render: registered, a monitor link, a transceive link and a client; the client was last heard.</em>
+</p>
+
+<p align="center">
+  <img src="docs/images/display/overflow@3x.png" width="444" alt="Host render of the status screen with eight legs: five links in two columns and the line +3 more, then Last heard N0CALL-P."><br>
+  <em>Host render: eight legs; the ones that do not fit are counted.</em>
+</p>
+
+<p align="center">
+  <img src="docs/images/display/no-wifi@3x.png" width="444" alt="Host render of the status screen without Wi-Fi: callsign and node number, a warning sign with the words No Wi-Fi, and Reconnecting."><br>
+  <em>Host render: Wi-Fi lost.</em>
+</p>
+
+Every screen is in [docs/images/display](docs/images/display/); the
+[E290 page](docs/platforms/heltec-e290.md#e-ink-status-screen) describes the
+layout and when the panel refreshes.
 
 ## Quick start
 

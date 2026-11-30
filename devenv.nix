@@ -69,6 +69,7 @@ in
       set -e
       cd "${root}/firmware"
       cargo clippy --workspace -- -D warnings
+      cargo clippy -p asterism-e290 --features display -- -D warnings
       echo "✓ firmware clippy passed"
     '';
 
@@ -81,7 +82,8 @@ in
       cd "${root}/conformance" && python -m pytest "$@"
     '';
 
-    # build-firmware [board]   (default e290)
+    # build-firmware [board] [cargo options]   (default e290), e.g.
+    # `build-firmware e290 --features display`.
     # Writes the app image, partitions.bin and a merged image (bootloader,
     # partition table and app, flashed at 0x0). The images hold no
     # credentials (config is in NVS); when a secrets file exists, the build is
@@ -89,9 +91,10 @@ in
     build-firmware.exec = ''
       set -e
       board="''${1:-${defaultBoard}}"
+      [ $# -gt 0 ] && shift
       ${boardCrate}
       cd "${root}/firmware"
-      cargo build --release -p "$crate"
+      cargo build --release -p "$crate" "$@"
       out=target/xtensa-esp32s3-espidf/release
       espflash save-image -S --chip esp32s3 "$out/$crate" "$out/$crate.bin" >/dev/null
       espflash partition-table -S --to-binary -o "$out/partitions.bin" partitions.csv

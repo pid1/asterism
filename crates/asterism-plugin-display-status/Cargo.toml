@@ -1,0 +1,20 @@
+[package]
+name = "asterism-plugin-display-status"
+version.workspace = true
+description = "Asterism status screen for small 1-bit displays: renders node status to a 296 x 128 framebuffer and decides when an e-ink panel should refresh"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.80"
+categories = ["embedded", "no-std", "graphics"]
+keywords = ["allstarlink", "e-ink", "ham-radio", "no-std"]
+
+[dependencies]
+asterism-core = { path = "../asterism-core" }
+embedded-graphics = "=0.8.2"
+profont = "=0.7.0"
+
+[dev-dependencies]
+# Host-only: writes the rendered scenes as PNG for the docs
+# (`cargo run -p asterism-plugin-display-status --example render-scenes`).
+png = "=0.18.1"
