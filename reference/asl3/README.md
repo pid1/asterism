@@ -165,13 +165,15 @@ architecture and picks the accelerator itself:
 | Host | Guest | Machine and firmware | Accelerator | Verified |
 |---|---|---|---|---|
 | macOS, Apple Silicon | `debian-13-generic-arm64.qcow2` | `virt`, QEMU's bundled EDK II (`edk2-aarch64-code.fd`, UEFI) | HVF (`kern.hv_support` = 1) | Yes |
-| Linux, x86_64 | `debian-13-generic-amd64.qcow2` | `q35`, QEMU's default SeaBIOS (the image boots from BIOS or UEFI) | KVM (`/dev/kvm` readable and writable) | Yes, in CI (`ubuntu-latest`) |
+| Linux, x86_64 | `debian-13-generic-amd64.qcow2` | `q35`, QEMU's default SeaBIOS (the image boots from BIOS or UEFI) | KVM (`/dev/kvm` readable and writable) | Yes, in CI (`ubuntu-latest`); first `up` about 80 s |
 | Linux, aarch64 | `debian-13-generic-arm64.qcow2` | `virt`, EDK II | KVM | No |
-| Anything else, or no usable hypervisor | as above | as above | TCG (full emulation) | Boot only, see below |
+| Anything else, or no usable hypervisor | as above | as above | TCG (full emulation) | amd64 guest on an Apple Silicon Mac (`ASL3_ARCH=amd64`) |
 
 Without HVF or KVM, `up` prints a warning and falls back to TCG with a longer
-boot timeout. Expect it to be several times slower, and audio timing in the
-link scenarios may not hold. `ASL3_ARCH=amd64` on an Apple Silicon Mac (or
+boot timeout. It is slower and audio timing in the link scenarios is not
+guaranteed to hold; on an Apple Silicon Mac, an amd64 guest under TCG took
+3.6 minutes for a first `up` (1.8 with HVF for arm64) and passed one full
+`conformance-suite` run, but that is not checked regularly. `ASL3_ARCH=amd64` on an Apple Silicon Mac (or
 `ASL3_ACCEL=tcg`) forces this path. A cache directory holds one VM disk for
 one architecture; `up` refuses to reuse a disk made for the other one.
 
