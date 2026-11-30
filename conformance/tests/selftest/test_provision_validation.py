@@ -1,0 +1,87 @@
+"""Validation in firmware/tools/provision.py for the settings whose syntax
+the firmware also checks (`nodes`, `dns_domain`, `allow_same_nat`). The
+firmware's own parser is unit-tested in asterism-core
+(`lookup::parse_node_table`) and asterism-plugin-lookup-asl-dns
+(`valid_domain`); these cases mirror those tests so the two agree.
+
+Only made-up values: example node numbers and documentation addresses."""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+PROVISION = Path(__file__).resolve().parents[3] / "firmware" / "tools" / "provision.py"
+
+
+@pytest.fixture(scope="module")
+def provision():
+    spec = importlib.util.spec_from_file_location("asterism_provision", PROVISION)
+    mod = importlib.util.module_from_spec(spec)
+    assert spec.loader
+    spec.loader.exec_module(mod)
+    return mod
+
+
+BASE = {"wifi_ssid": "example-network", "wifi_pass": "example-passphrase", "node_number": "123456"}
+
+
+@pytest.mark.parametrize("value", [
+    "",
+    "1998=192.0.2.10:4570",
+    "1998=192.0.2.10:4570, 1999=192.0.2.11",
+    "1998=192.0.2.10 1999=192.0.2.11:4569",
+    "1998=[2001:db8::1]:4569",
+    "1998=2001:db8::1",
+    ",".join(f"{n}=192.0.2.{n}" for n in range(1, 17)),
+])
+def test_node_table_accepted(provision, value):
+    assert provision.node_table_problem(value) is None
+    assert provision.validate({**BASE, "nodes": value}) == []
+
+
+@pytest.mark.parametrize("value, problem", [
+    ("1998", "entry 1 is not node=address"),
+    ("1998=192.0.2.1,19x9=192.0.2.2", "entry 2: not a node number"),
+    ("1998=node.example.org:4569", "entry 1: not an IP"),
+    ("1998=192.0.2.1:0", "entry 1: not an IP"),
+    ("1998=192.0.2.1:70000", "entry 1: not an IP"),
+    ("1998=[192.0.2.1]:4569", "entry 1: not an IP"),
+    ("1998=192.0.2.1,1998=192.0.2.2", "entry 2: node listed twice"),
+    (",".join(f"{n}=192.0.2.{n}" for n in range(1, 18)), "more than 16 entries"),
+])
+def test_node_table_refused(provision, value, problem):
+    got = provision.node_table_problem(value)
+    assert got is not None and problem in got
+    # Problems name positions, never addresses.
+    assert "192.0.2" not in got and "example.org" not in got
+    assert any(problem in e for e in provision.validate({**BASE, "nodes": value}))
+
+
+@pytest.mark.parametrize("domain, ok", [
+    ("nodes.allstarlink.org", True),
+    ("nodes.example.org.", True),
+    ("a-b.example", True),
+    ("localhost", False),
+    ("", False),
+    ("nodes..example.org", False),
+    ("-nodes.example.org", False),
+    ("nodes-.example.org", False),
+    ("nodes example.org", False),
+    ("a" * 64 + ".org", False),
+])
+def test_dns_domain(provision, domain, ok):
+    assert provision.valid_domain(domain) is ok
+    errs = provision.validate({**BASE, "dns_domain": domain})
+    assert (errs == []) is ok
+
+
+def test_allow_same_nat_is_a_bool(provision):
+    assert provision.validate({**BASE, "allow_same_nat": "false"}) == []
+    assert provision.validate({**BASE, "allow_same_nat": "true"}) == []
+    assert provision.validate({**BASE, "allow_same_nat": "maybe"}) == ["allow_same_nat must be true or false"]
+    assert provision.KEYS["allow_same_nat"][:2] == ("same_nat", "u8")
+    # NVS keys are at most 15 characters.
+    assert all(len(nvs) <= 15 for nvs, _t, _s in provision.KEYS.values())

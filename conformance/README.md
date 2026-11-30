@@ -167,7 +167,7 @@ The full catalog (every ID, its pass criteria and status) is in
 | HAR-CALL-01 | Implemented. Harness-local smoke test: connect, 2 s 1 kHz tone, up 5 s without remote hangup, PING and LAGRQ answered, HANGUP ACKed, received audio saved as WAV |
 | HAR-CALL-01 skips | With `ASTERISM_DUT_AUTH=none` or without client credentials |
 | LNK-01, LNK-02, LNK-04, LNK-05, TXT-01, CLI-02, BR-01 | Implemented (`test_links.py`): managed `asterism-host` plus the ASL3 VM |
-| LNK-03, BR-02, REL-01, REL-02 | Implemented (`test_links.py`): managed `asterism-host` plus scripted peers |
+| LNK-03, LNK-06, BR-02, REL-01, REL-02 | Implemented (`test_links.py`): managed `asterism-host` plus scripted peers (LNK-06 skips on a machine with no private IPv4 address) |
 | TOK-01, REG-01, REG-02, DTM-01, BR-03, TOT-01, ID-01, AUD-01 | Planned |
 
 The self-tests also run every scenario against the scripted server as a stand-in DUT, in both

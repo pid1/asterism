@@ -14,7 +14,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]  # conformance/
 USER, SECRET = "demo-client", "demo-secret-abcdefghijklmnop"
-LINK_SCENARIOS = ("LNK-01", "LNK-02", "LNK-03", "LNK-04", "LNK-05", "TXT-01", "CLI-02", "BR-01", "BR-02",
+LINK_SCENARIOS = ("LNK-01", "LNK-02", "LNK-03", "LNK-04", "LNK-05", "LNK-06", "TXT-01", "CLI-02", "BR-01", "BR-02",
                   "REL-01", "REL-02")
 
 

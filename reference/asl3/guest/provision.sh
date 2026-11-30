@@ -7,13 +7,30 @@
 set -euo pipefail
 STAGE=/tmp/asl3-ref
 DUT_PORT="${ASL3_DUT_PORT:-4570}"
+# Opt-in hardware DUT on the LAN (ASL3_DUT_ADDR on the Mac, checked there to
+# be an RFC 1918 address). Empty: the DUT is on the Mac (10.0.2.2).
+DUT_IP="${ASL3_DUT_IP:-}"
+DUT_UDP="${ASL3_DUT_UDP:-}"
+if [ -n "$DUT_IP" ]; then
+  [[ "$DUT_IP" =~ ^(10|172|192)\.[0-9]+\.[0-9]+\.[0-9]+$ && "$DUT_UDP" =~ ^[0-9]+$ ]] \
+    || { echo "provision: bad ASL3_DUT_IP/ASL3_DUT_UDP" >&2; exit 1; }
+  DUT_HOSTPORT="$DUT_IP:$DUT_UDP"
+else
+  DUT_HOSTPORT="10.0.2.2:$DUT_PORT"
+fi
 export DEBIAN_FRONTEND=noninteractive
 
 lockdown() {
   # Outbound after provisioning: loopback, the QEMU host 10.0.2.2 (where the
-  # device under test runs) and DHCP only. No DNS (10.0.2.3 would forward to
-  # the internet), so nothing can reach the public AllStarLink network.
-  cat > /etc/nftables.conf <<'NFT'
+  # device under test runs) and DHCP only, plus exactly the hardware DUT's
+  # address and UDP port when one is configured. No DNS (10.0.2.3 would
+  # forward to the internet), so nothing can reach the public AllStarLink
+  # network.
+  local dut_rule=""
+  if [ -n "$DUT_IP" ]; then
+    dut_rule="ip daddr $DUT_IP udp dport $DUT_UDP accept"
+  fi
+  cat > /etc/nftables.conf <<NFT
 #!/usr/sbin/nft -f
 flush ruleset
 table inet asl3ref {
@@ -22,6 +39,7 @@ table inet asl3ref {
     oif lo accept
     ct state established,related accept
     ip daddr 10.0.2.2 accept
+    $dut_rule
     udp dport 67 accept
     counter comment "dropped: asl3-ref allows no outbound internet after provisioning"
   }
@@ -72,7 +90,7 @@ fail() { echo "provision: $*" >&2; exit 1; }
 from_shipped() { cp -p "$SHIPPED/$1" "$ETC/$1"; }
 install_file() { # src dst-relative-to-/etc/asterisk
   mkdir -p "$(dirname "$ETC/$2")"
-  sed "s/__DUT_PORT__/$DUT_PORT/g" "$1" > "$ETC/$2"
+  sed -e "s/__DUT_HOSTPORT__/$DUT_HOSTPORT/g" -e "s/__DUT_PORT__/$DUT_PORT/g" "$1" > "$ETC/$2"
 }
 
 # rpt.conf: static node lookups only; node 1999 radioless (drop its SimpleUSB

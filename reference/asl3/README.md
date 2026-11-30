@@ -56,6 +56,7 @@ only.)
 | Asterisk IAX2 (both nodes) | host `udp 127.0.0.1:4569` -> VM `udp 4569` | `ASL3_IAX_PORT` (4569) |
 | SSH for the scripts | host `tcp 127.0.0.1:2222` -> VM `tcp 22` (key auth, key in `.cache/`) | `ASL3_SSH_PORT` (2222) |
 | Asterism DUT, node 1997 | the DUT listens on the host on `udp :4570`; the VM reaches it as `10.0.2.2:4570` | `ASL3_DUT_PORT` (4570) |
+| Hardware DUT on the LAN (opt-in) | node 1997 at that address instead of the host; see below | `ASL3_DUT_ADDR` (unset) |
 | VM memory / CPUs | | `ASL3_MEM` (2048), `ASL3_CPUS` (2) |
 | Image, disk, SSH key, logs | | `ASL3_CACHE` (`reference/asl3/.cache`) |
 | Guest architecture | | `ASL3_ARCH` (the host's: `arm64` or `amd64`) |
@@ -74,13 +75,38 @@ Host forwards bind 127.0.0.1 only. A DUT on the host that calls the VM sends to
 `ASL3_IAX_PORT`/`ASL3_SSH_PORT` needs a VM restart (`down` then `up`);
 `ASL3_DUT_PORT` only needs `up` (it rewrites `custom/rpt/asl3ref.conf`).
 
+### A hardware DUT on the LAN (`ASL3_DUT_ADDR`)
+
+To link the VM with a board on your LAN, run
+`reference/asl3/down`, then `ASL3_DUT_ADDR=<board's IPv4>:<port> reference/asl3/up`.
+Only an RFC 1918 address is accepted. Then:
+
+- `[nodes]` gives 1997 that address instead of `10.0.2.2:$ASL3_DUT_PORT`;
+- the guest firewall additionally lets out exactly that address and UDP
+  port (nothing else on the LAN or the internet);
+- the VM's IAX2 port is forwarded on the host's LAN address **instead of**
+  `127.0.0.1` (QEMU sends the guest's own datagrams from port 4569 out through
+  that forward's socket, so a loopback forward could not reach the board).
+  Anything on your LAN can reach the VM's IAX2 port while this is set. Local
+  scenarios that expect `127.0.0.1:4569` do not work in this mode.
+
+The VM's calls reach the board from the host's LAN address and port 4569, so
+give the board the static node table entry `1998=<host's LAN address>:4569`
+(`up` prints it). The board must be provisioned as node 1997 and should stay
+unregistered (no node password): the VM's node numbers are private. The full
+procedure is in
+[docs/platforms/heltec-e290.md](../../docs/platforms/heltec-e290.md#manual-check-an-asl3-node-linking-in).
+When done, `down` and `up` without `ASL3_DUT_ADDR` to go back to the
+host-only setup (`up` refuses to re-provision a running VM whose forwards
+differ, and says so).
+
 ## Node numbers (all private, 1000-1999 range)
 
 | Node | What | [nodes] entry |
 |---|---|---|
 | 1998 | ASL3 hub node (rxchannel `Local/pseudo`, no radio) | `radio@127.0.0.1/1998,NONE` |
 | 1999 | ASL3 hub node (rxchannel `Local/pseudo`, no radio) | `radio@127.0.0.1/1999,NONE` |
-| 1997 | Asterism DUT on the host | `radio@10.0.2.2:4570/1997,NONE` |
+| 1997 | Asterism DUT on the host (or the hardware DUT, with `ASL3_DUT_ADDR`) | `radio@10.0.2.2:4570/1997,NONE` |
 | 1996 | fixture for the source-IP test (TEST-NET-1 dummy interface in the VM) | `radio@192.0.2.1/1996,NONE` |
 
 Useful commands (in `reference/asl3/ssh sudo asterisk -rx '...'`):
@@ -150,12 +176,14 @@ have changed shape. `reference/asl3/ssh sudo diff -r /etc/asterisk-shipped
 - **No statpost**, no node password (`savenode.conf` stays `ENABLE=0`).
 - **No outbound internet after provisioning.** nftables in the VM drops all
   output except loopback, the QEMU host `10.0.2.2` (where the DUT runs) and
-  DHCP. DNS is blocked too. Internet is used only by apt during the first
+  DHCP, plus exactly one LAN address and UDP port when `ASL3_DUT_ADDR` is
+  set. DNS is blocked too. Internet is used only by apt during the first
   `up`, and Asterisk is not allowed to start (policy-rc.d) until our config is
   in place.
 - **Private node numbers only** (1996-1999). Do not add public node numbers or
   connect these nodes to anyone else's node.
-- QEMU user-mode networking; host forwards bind 127.0.0.1 only.
+- QEMU user-mode networking; host forwards bind 127.0.0.1 only (with
+  `ASL3_DUT_ADDR`, the IAX2 forward binds the host's LAN address instead).
 
 ## Hosts and accelerators
 

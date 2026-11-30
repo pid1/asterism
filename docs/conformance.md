@@ -75,6 +75,7 @@ here. "VM" marks scenarios that need the ASL3 reference peer. Status is
 | LNK-01 | DUT connects to ASL3 transceive (`*3`) | Link up within 3 s; `rpt nodes 1998` lists T1997 | yes | Implemented |
 | LNK-02 | ASL3 connects to the DUT | Accepted; `asl-node` accepts it with the source-IP check on | yes | Implemented |
 | LNK-03 | Source-IP mismatch | A `radio` NEW whose node resolves to another IP is REJECTed (and an unknown node); a matching one is accepted | | Implemented |
+| LNK-06 | Same-NAT source rule | A `radio` NEW from a LAN address claiming a node whose lookup address is the DUT's own public address (`public_ip`) is accepted; from loopback, for a node elsewhere, with `allow_same_nat` off or without `public_ip` it is REJECTed (skips on a machine with no private IPv4 address) | | Implemented |
 | LNK-04 | Monitor-only link (`*2`) | No DUT audio reaches ASL3; ASL3 audio reaches a client on the DUT | yes | Implemented |
 | LNK-05 | Disconnect from either side | `!!DISCONNECT!!`, HANGUP 400 ms later, ACKed; both sides' link lists update | yes | Implemented |
 | TXT-01 | Link list and keyed TEXT messages | The DUT's link text matches the commanding side of the ASL3 capture; ASL3's telemetry and link list are parsed | yes | Implemented |
@@ -91,6 +92,11 @@ here. "VM" marks scenarios that need the ASL3 reference peer. Status is
 | AUD-01 | Loopback audio quality | Speech and a 1 kHz tone looped through the DUT: μ-law loopback MOS ≥ 3.8 on the host build, SNR and THD on the tone, one-way latency ≤ 250 ms on Ethernet hardware (first targets, to be tuned) | yes | Planned |
 | FUZZ-01 | Frame parser fuzzing, time-boxed | No panics | | Partly: the target `fuzz/fuzz_targets/parse_frame.rs` exists; not yet run in CI |
 | HAR-CALL-01 | Harness smoke test: client call | Connect, 2 s tone, PING/LAGRQ answered, clean HANGUP (skips with `ASTERISM_DUT_AUTH=none` or no credentials) | | Implemented |
+
+LNK-02, LNK-03, LNK-05 and the same-NAT rule have also been run by hand
+against the E290 with the ASL3 VM pointed at it (`ASL3_DUT_ADDR`); the
+procedure and results are in
+[Heltec E290](platforms/heltec-e290.md#manual-check-an-asl3-node-linking-in).
 
 TOK-02, CLI-01, AUTH-00 and HAR-CALL-01 run against any DUT you started
 (`ASTERISM_DUT`). The other implemented scenarios are in

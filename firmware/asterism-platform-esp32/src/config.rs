@@ -9,6 +9,7 @@
 
 use core::fmt;
 
+use asterism_core::lookup::{parse_node_table, StaticLookup, TableError};
 use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs, NvsDefault};
 use esp_idf_svc::sys::{EspError, ESP_ERR_NVS_NOT_FOUND};
 
@@ -16,6 +17,9 @@ use esp_idf_svc::sys::{EspError, ESP_ERR_NVS_NOT_FOUND};
 pub const NAMESPACE: &str = "asterism";
 /// IAX2 port when `iax_port` is not set.
 pub const DEFAULT_IAX_PORT: u16 = 4569;
+/// Most entries in the `nodes` table (the owner's own nodes, not a
+/// directory).
+pub const MAX_NODE_TABLE: usize = 16;
 
 /// What the board needs to run as a node.
 #[derive(Clone, Default)]
@@ -43,6 +47,18 @@ pub struct DeviceConfig {
     pub link_allowlist: Option<Vec<String>>,
     /// Add a local echo leg (test only).
     pub echo_test: bool,
+    /// `nodes`: static node table, consulted before DNS (owner's own nodes
+    /// on the LAN). Empty when unset.
+    pub nodes: StaticLookup,
+    /// `nodes` as read, when it could not be parsed ([`DeviceConfig::check`]
+    /// refuses to start with it). Never logged: only the error is.
+    pub nodes_error: Option<TableError>,
+    /// `dns_domain`: zone for node records (default
+    /// `nodes.allstarlink.org`).
+    pub dns_domain: Option<String>,
+    /// `allow_same_nat`: accept a LAN source for a node registered at this
+    /// node's own public address (default true).
+    pub allow_same_nat: bool,
 }
 
 impl fmt::Debug for DeviceConfig {
@@ -60,6 +76,12 @@ impl fmt::Debug for DeviceConfig {
             .field("test_may_command", &self.test_may_command)
             .field("link_allowlist", &self.link_allowlist)
             .field("echo_test", &self.echo_test)
+            .field(
+                "nodes",
+                &self.nodes.iter().map(|(n, _)| n).collect::<Vec<_>>(),
+            )
+            .field("dns_domain", &self.dns_domain)
+            .field("allow_same_nat", &self.allow_same_nat)
             .finish()
     }
 }
@@ -83,6 +105,10 @@ pub enum ConfigProblem {
     /// `test_client_user` is a username another plugin owns (`radio`,
     /// `allstar-public`).
     ReservedTestUser,
+    /// `nodes` is not a valid static node table.
+    BadNodeTable(TableError),
+    /// `dns_domain` is not a DNS name.
+    BadDnsDomain,
 }
 
 impl fmt::Display for ConfigProblem {
@@ -103,6 +129,13 @@ impl fmt::Display for ConfigProblem {
             ConfigProblem::ReservedTestUser => {
                 "test_client_user must not be `radio` or `allstar-public`; run `provision`"
             }
+            ConfigProblem::BadNodeTable(e) => {
+                return write!(
+                    f,
+                    "nodes: {e} (node=ip:port entries, at most {MAX_NODE_TABLE}); run `provision`"
+                )
+            }
+            ConfigProblem::BadDnsDomain => "dns_domain is not a DNS name; run `provision`",
         })
     }
 }
@@ -116,12 +149,20 @@ impl DeviceConfig {
             Err(e) if e.code() == ESP_ERR_NVS_NOT_FOUND => {
                 return Ok(DeviceConfig {
                     iax_port: DEFAULT_IAX_PORT,
+                    allow_same_nat: true,
                     ..Default::default()
                 })
             }
             Err(e) => return Err(e),
         };
         let s = |key: &str| read_str(&nvs, key);
+        let (nodes, nodes_error) = match s("nodes")? {
+            Some(v) => match parse_node_table(&v, MAX_NODE_TABLE) {
+                Ok(t) => (t, None),
+                Err(e) => (StaticLookup::new(), Some(e)),
+            },
+            None => (StaticLookup::new(), None),
+        };
         Ok(DeviceConfig {
             wifi_ssid: s("wifi_ssid")?.filter(|v| !v.is_empty()),
             wifi_pass: s("wifi_pass")?,
@@ -134,6 +175,10 @@ impl DeviceConfig {
             test_may_command: nvs.get_u8("test_may_cmd")?.unwrap_or(0) != 0,
             link_allowlist: s("link_allow")?.map(|v| parse_allowlist(&v)),
             echo_test: nvs.get_u8("echo_test")?.unwrap_or(0) != 0,
+            nodes,
+            nodes_error,
+            dns_domain: s("dns_domain")?.filter(|v| !v.is_empty()),
+            allow_same_nat: nvs.get_u8("same_nat")?.unwrap_or(1) != 0,
         })
     }
 
@@ -172,6 +217,16 @@ impl DeviceConfig {
         ) {
             return Err(ConfigProblem::ReservedTestUser);
         }
+        if let Some(e) = self.nodes_error {
+            return Err(ConfigProblem::BadNodeTable(e));
+        }
+        if self
+            .dns_domain
+            .as_deref()
+            .is_some_and(|d| !asterism_plugin_lookup_asl_dns::valid_domain(d))
+        {
+            return Err(ConfigProblem::BadDnsDomain);
+        }
         Ok(())
     }
 
@@ -194,7 +249,7 @@ pub fn parse_allowlist(v: &str) -> Vec<String> {
 }
 
 fn read_str(nvs: &EspNvs<NvsDefault>, key: &str) -> Result<Option<String>, EspError> {
-    // NVS strings are at most 4000 bytes; ours are far shorter.
-    let mut buf = vec![0u8; 512];
+    // NVS strings are at most 4000 bytes; `provision` keeps ours to 1000.
+    let mut buf = vec![0u8; 1024];
     Ok(nvs.get_str(key, &mut buf)?.map(str::to_owned))
 }

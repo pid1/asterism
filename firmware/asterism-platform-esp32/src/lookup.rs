@@ -10,8 +10,12 @@
 //! decided ([`DeviceLookup::take_done`]). Outbound links started by DTMF
 //! are retried by the core on each tick.
 //!
+//! The static node table (`nodes`) is consulted first, as ASL3 consults
+//! its own `[nodes]`: a node in it is answered at once, with no query.
+//!
 //! With a `link_allowlist`, nodes outside it are `NotFound` without a
-//! query, so no link can be placed to them.
+//! query (and without consulting the table), so no link can be placed to
+//! them.
 
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -19,7 +23,7 @@ use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use asterism_core::lookup::{LookupResult, NodeLookup};
+use asterism_core::lookup::{LookupResult, NodeLookup, StaticLookup};
 use asterism_plugin_lookup_asl_dns::{self as asl_dns, wire, DnsCache, RecordError};
 use esp_idf_svc::hal::cpu::Core;
 
@@ -55,6 +59,7 @@ pub struct DnsStats {
 /// The device's [`NodeLookup`].
 pub struct DeviceLookup {
     domain: String,
+    table: StaticLookup,
     allow: Option<Vec<String>>,
     cache: Mutex<DnsCache>,
     queries: SyncSender<String>,
@@ -65,12 +70,19 @@ pub struct DeviceLookup {
 
 impl DeviceLookup {
     /// Starts the worker thread and returns the lookup. `allow`: the only
-    /// nodes that resolve (`link_allowlist`), or `None` for all.
-    pub fn spawn(allow: Option<Vec<String>>) -> anyhow::Result<Arc<Self>> {
+    /// nodes that resolve (`link_allowlist`), or `None` for all; `table`:
+    /// the static node table, consulted before DNS; `domain`: the zone for
+    /// DNS queries.
+    pub fn spawn(
+        allow: Option<Vec<String>>,
+        table: StaticLookup,
+        domain: &str,
+    ) -> anyhow::Result<Arc<Self>> {
         let (q_tx, q_rx) = sync_channel::<String>(QUERY_QUEUE);
         let (done_tx, done_rx) = sync_channel::<String>(DONE_QUEUE);
         let lookup = Arc::new(DeviceLookup {
-            domain: asl_dns::DOMAIN.into(),
+            domain: domain.into(),
+            table,
             allow,
             cache: Mutex::new(DnsCache::new(CACHE_ENTRIES)),
             queries: q_tx,
@@ -131,6 +143,9 @@ impl NodeLookup for DeviceLookup {
     fn lookup(&self, node: &str) -> LookupResult {
         if !self.allowed(node) {
             return LookupResult::NotFound;
+        }
+        if let r @ LookupResult::Found(_) = self.table.lookup(node) {
+            return r;
         }
         let Ok(mut cache) = self.cache.try_lock() else {
             // The worker is inserting; ask again on the next tick.

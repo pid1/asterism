@@ -9,6 +9,7 @@ all of them skip when ASTERISM_HOST_BIN is unset.
 from __future__ import annotations
 
 import asyncio
+import os
 import random
 import re
 import time
@@ -189,6 +190,73 @@ async def test_LNK_03_source_ip_mismatch_rejected(make_dut, make_peer, details):
     assert res.outcome == "accepted", f"positive control failed: {res}"
     assert await call.wait_answered(5)
     assert await call.hangup()
+
+
+def own_lan_ipv4() -> str | None:
+    """This machine's private (RFC 1918) IPv4 address, if it has one: the
+    source address of a UDP socket connected towards a documentation address
+    (connecting a UDP socket sends nothing)."""
+    import ipaddress
+    import socket
+
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("192.0.2.1", 9))
+        ip = s.getsockname()[0]
+    except OSError:
+        return None
+    finally:
+        s.close()
+    return ip if ipaddress.IPv4Address(ip).is_private and not ipaddress.IPv4Address(ip).is_loopback else None
+
+
+@pytest.mark.scenario("LNK-06")
+async def test_LNK_06_same_nat_source(make_dut, make_peer, details):
+    """Same NAT: a `radio` NEW from a LAN address claiming a node whose lookup
+    address is the DUT's own public address (`public_ip`) is accepted with
+    `allow_same_nat` (the default); the same claim from loopback, a LAN claim
+    for a node registered elsewhere, and any LAN claim with `allow_same_nat`
+    off or no `public_ip` are REJECTed."""
+    lan = own_lan_ipv4()
+    if lan is None:
+        pytest.skip("this machine has no private IPv4 address to call from")
+    port = int(os.environ.get("ASTERISM_DUT_PORT", "4570"))
+    # 203.0.113.5 plays the DUT's public address, 198.51.100.7 somewhere else.
+    table = {"1998": "203.0.113.5:4569", "1996": "198.51.100.7:4569"}
+    lan_peer = await make_peer(host=lan, name="lan")
+    lo_peer = await make_peer(host="127.0.0.1", name="loopback")
+
+    async def claim(peer, target, calling):
+        opts = CallOptions(called_number=DUT_NODE, username="radio", secret=None, calling_number=calling)
+        call, res = await peer.call(target, opts, timeout=10)
+        if res.outcome == "accepted":
+            assert await call.wait_answered(5)
+            assert await call.hangup()
+        return res
+
+    dut = make_dut(bind="0.0.0.0", port=port, nodes=table, public_ip="203.0.113.5")
+    res = await claim(lan_peer, (lan, port), "1998")
+    details["lan_claims_own_public"] = res.outcome
+    assert res.token, "no call-token exchange"
+    assert res.outcome == "accepted", f"same-NAT link refused: {res}"
+    res = await claim(lan_peer, (lan, port), "1996")
+    details["lan_claims_elsewhere"] = res.outcome
+    assert res.outcome == "rejected"
+    res = await claim(lo_peer, ("127.0.0.1", port), "1998")
+    details["loopback_claims_own_public"] = res.outcome
+    assert res.outcome == "rejected", "loopback is not the LAN"
+    dut.stop()
+
+    off = make_dut(bind="0.0.0.0", port=port, nodes=table, public_ip="203.0.113.5", allow_same_nat=False)
+    res = await claim(lan_peer, (lan, port), "1998")
+    details["allow_same_nat_off"] = res.outcome
+    assert res.outcome == "rejected"
+    off.stop()
+
+    unknown = make_dut(bind="0.0.0.0", port=port, nodes=table)
+    res = await claim(lan_peer, (lan, port), "1998")
+    details["public_ip_unknown"] = res.outcome
+    assert res.outcome == "rejected"
 
 
 @pytest.mark.scenario("LNK-04")

@@ -8,7 +8,7 @@ if is_running; then
   vm_ssh 'sudo systemctl poweroff' >/dev/null 2>&1 || true
   for _ in $(seq 1 30); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
   kill "$pid" 2>/dev/null || true
-  rm -f "$PIDFILE"
+  rm -f "$PIDFILE" "$CACHE/forwards"
   echo "VM stopped."
 else
   rm -f "$PIDFILE"

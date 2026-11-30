@@ -34,9 +34,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use asterism_core::{AuthChain, DenyAll, LegRole, NodeConfig, Secret, StatusSnapshot};
-use asterism_plugin_auth_asl_node::{AslNodeAuth, AslNodeConfig};
+use asterism_plugin_auth_asl_node::{AslNodeAuth, AslNodeConfig, OwnPublicIp};
 use asterism_plugin_auth_asl_public::AslPublicAuth;
 use asterism_plugin_auth_iaxclient::{ClientEntry, IaxClientAuth};
+use asterism_plugin_lookup_asl_dns as asl_dns;
 use asterism_plugin_reg_asl_http::{NodePassword, RegState, Registration};
 use log::{info, warn};
 
@@ -91,15 +92,19 @@ impl StatusFeed {
 }
 
 /// The `asl-node` plugin: inbound links as user `radio`, the caller's
-/// source IP checked against its DNS record, limited to `link_allowlist`.
+/// source IP checked against the node table or its DNS record (with the
+/// same-NAT rule when `allow_same_nat` is on and the node is registered),
+/// limited to `link_allowlist`.
 fn asl_node_auth(
     cfg: &DeviceConfig,
     node_number: &str,
     lookup: &Arc<DeviceLookup>,
+    own_public: &Arc<OwnPublicIp>,
 ) -> AslNodeAuth<Arc<DeviceLookup>> {
     let mut c = AslNodeConfig::new(node_number);
     c.allow = cfg.link_allowlist.clone();
-    AslNodeAuth::new(c, lookup.clone())
+    c.allow_same_nat = cfg.allow_same_nat;
+    AslNodeAuth::new(c, lookup.clone()).with_own_public_ip(own_public.clone())
 }
 
 /// Builds the auth chain: `asl-public` and `asl-node` (each handles only its
@@ -109,15 +114,20 @@ fn build_auth(
     cfg: &DeviceConfig,
     node_number: &str,
     lookup: &Arc<DeviceLookup>,
+    own_public: &Arc<OwnPublicIp>,
 ) -> anyhow::Result<AuthChain> {
     let mut chain: Vec<Box<dyn asterism_core::Auth + Send>> = vec![
         Box::new(AslPublicAuth::new(node_number)),
-        Box::new(asl_node_auth(cfg, node_number, lookup)),
+        Box::new(asl_node_auth(cfg, node_number, lookup, own_public)),
     ];
-    let links = match &cfg.link_allowlist {
-        Some(a) => format!("only from {}", a.join(",")),
-        None => "from any node".into(),
-    };
+    let links = format!(
+        "{}, same-NAT rule {}",
+        match &cfg.link_allowlist {
+            Some(a) => format!("only from {}", a.join(",")),
+            None => "from any node".into(),
+        },
+        if cfg.allow_same_nat { "on" } else { "off" }
+    );
     match cfg.test_client() {
         Some((user, secret)) => {
             if secret.len() < MIN_SECRET_LEN {
@@ -154,15 +164,38 @@ impl Running {
             .node_number
             .clone()
             .ok_or_else(|| anyhow::anyhow!("no node number"))?;
-        let lookup = DeviceLookup::spawn(cfg.link_allowlist.clone())?;
+        let domain = cfg.dns_domain.as_deref().unwrap_or(asl_dns::DOMAIN);
+        let lookup = DeviceLookup::spawn(cfg.link_allowlist.clone(), cfg.nodes.clone(), domain)?;
+        let table = if cfg.nodes.is_empty() {
+            "no static node table".to_string()
+        } else {
+            // Node numbers only: the addresses stay out of the log.
+            format!(
+                "static node table ({} {}: {}) first",
+                cfg.nodes.len(),
+                if cfg.nodes.len() == 1 {
+                    "entry"
+                } else {
+                    "entries"
+                },
+                cfg.nodes
+                    .iter()
+                    .map(|(n, _)| n)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            )
+        };
         match &cfg.link_allowlist {
             Some(a) => info!(
-                "links: DNS lookup under nodes.allstarlink.org; link_allowlist {} (outbound and inbound)",
+                "links: {table}, then DNS under {domain}; link_allowlist {} (outbound and inbound)",
                 a.join(",")
             ),
-            None => info!("links: DNS lookup under nodes.allstarlink.org; no link_allowlist"),
+            None => info!("links: {table}, then DNS under {domain}; no link_allowlist"),
         }
-        let auth = build_auth(cfg, &node_number, &lookup)?;
+        // This node's public address as the registration server sees it,
+        // for the same-NAT rule; set by the registration thread.
+        let own_public = Arc::new(OwnPublicIp::new());
+        let auth = build_auth(cfg, &node_number, &lookup, &own_public)?;
         let validator = Some(validator::Validator::spawn()?);
         let (log_tx, log_rx) = sync_channel(LOG_QUEUE);
         let stats = Arc::new(Mutex::new(NodeStats::default()));
@@ -181,16 +214,17 @@ impl Running {
             log: log_tx,
             stats: stats.clone(),
             lookup: lookup.clone(),
-            node_auth: Some(asl_node_auth(cfg, &node_number, &lookup)),
+            node_auth: Some(asl_node_auth(cfg, &node_number, &lookup, &own_public)),
             test_user: cfg.test_client_user.clone(),
             test_may_command: cfg.test_may_command,
+            own_public: own_public.clone(),
         })?;
 
         let registration = match cfg.node_password.as_deref() {
             Some(p) => {
                 let reg = Registration::new(&node_number, NodePassword::new(p), cfg.iax_port)
                     .map_err(|e| anyhow::anyhow!("registration: {e}"))?;
-                Some(registration::spawn_thread(reg)?)
+                Some(registration::spawn_thread(reg, own_public)?)
             }
             None => {
                 warn!(

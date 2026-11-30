@@ -124,6 +124,89 @@ impl NodeLookup for StaticLookup {
     }
 }
 
+/// Why a static node table in text form was refused (see
+/// [`parse_node_table`]). Carries no addresses, only the entry's position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableError {
+    /// Entry `n` (counting from 1) is not `node=address`.
+    NotAnEntry(usize),
+    /// Entry `n`'s node is not a node number.
+    BadNode(usize),
+    /// Entry `n`'s address is not an IP address with an optional port
+    /// (host names are not accepted: nothing resolves them).
+    BadAddress(usize),
+    /// Entry `n` repeats a node listed before it.
+    Duplicate(usize),
+    /// More entries than the limit.
+    TooMany {
+        /// The limit.
+        max: usize,
+    },
+}
+
+impl core::fmt::Display for TableError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            TableError::NotAnEntry(n) => write!(f, "entry {n} is not node=address"),
+            TableError::BadNode(n) => write!(f, "entry {n}: not a node number"),
+            TableError::BadAddress(n) => write!(
+                f,
+                "entry {n}: not an IP address with an optional port (no host names)"
+            ),
+            TableError::Duplicate(n) => write!(f, "entry {n}: node listed twice"),
+            TableError::TooMany { max } => write!(f, "more than {max} entries"),
+        }
+    }
+}
+
+/// Parses an IP address with an optional port (`192.0.2.10:4570`,
+/// `192.0.2.10` for port 4569, `[2001:db8::1]:4569`, `2001:db8::1`). Port 0
+/// is refused.
+pub fn parse_ip_port(s: &str) -> Option<SocketAddr> {
+    let s = s.trim();
+    let a = match s.parse::<SocketAddr>() {
+        Ok(a) => a,
+        Err(_) => SocketAddr::new(s.parse::<IpAddr>().ok()?, IAX_DEFAULT_PORT),
+    };
+    (a.port() != 0).then_some(a)
+}
+
+/// Parses a static node table written as text, for settings that hold a
+/// single string (a device's NVS): `node=address` entries separated by
+/// commas or whitespace, where `address` is an IP address with an optional
+/// port ([`parse_ip_port`]). An empty string is an empty table. At most
+/// `max` entries; a repeated node is an error rather than a silent
+/// override.
+///
+/// ```
+/// # use asterism_core::lookup::{parse_node_table, LookupResult, NodeLookup};
+/// let t = parse_node_table("1998=192.0.2.10:4569, 1999=192.0.2.11", 8).unwrap();
+/// assert_eq!(t.len(), 2);
+/// assert_eq!(t.lookup("1999"), LookupResult::Found("192.0.2.11:4569".parse().unwrap()));
+/// ```
+pub fn parse_node_table(s: &str, max: usize) -> Result<StaticLookup, TableError> {
+    let mut t = StaticLookup::new();
+    let entries = s
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|e| !e.is_empty());
+    for (i, entry) in entries.enumerate() {
+        let n = i + 1;
+        if n > max {
+            return Err(TableError::TooMany { max });
+        }
+        let (node, addr) = entry.split_once('=').ok_or(TableError::NotAnEntry(n))?;
+        if !is_node_number(node) {
+            return Err(TableError::BadNode(n));
+        }
+        let addr = parse_ip_port(addr).ok_or(TableError::BadAddress(n))?;
+        if t.lookup(node) != LookupResult::NotFound {
+            return Err(TableError::Duplicate(n));
+        }
+        t.insert(node, addr);
+    }
+    Ok(t)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,6 +227,64 @@ mod tests {
         assert_eq!(NodeLookup::lookup(&&t, "1998"), LookupResult::Found(b));
         let boxed: Box<dyn NodeLookup> = Box::new(t);
         assert_eq!(boxed.lookup("1998"), LookupResult::Found(b));
+    }
+
+    #[test]
+    fn node_table_text() {
+        let t = parse_node_table(
+            " 1998=192.0.2.10:4570,1999=192.0.2.11\n1996=[2001:db8::1]:4569 ",
+            8,
+        )
+        .unwrap();
+        assert_eq!(t.len(), 3);
+        assert_eq!(
+            t.lookup("1998"),
+            LookupResult::Found("192.0.2.10:4570".parse().unwrap())
+        );
+        assert_eq!(
+            t.lookup("1999"),
+            LookupResult::Found("192.0.2.11:4569".parse().unwrap())
+        );
+        assert_eq!(
+            t.lookup("1996"),
+            LookupResult::Found("[2001:db8::1]:4569".parse().unwrap())
+        );
+        assert!(parse_node_table("", 8).unwrap().is_empty());
+        assert!(parse_node_table(" , ", 8).unwrap().is_empty());
+        assert_eq!(parse_node_table("1998", 8), Err(TableError::NotAnEntry(1)));
+        assert_eq!(
+            parse_node_table("1998=192.0.2.1,19x9=192.0.2.2", 8),
+            Err(TableError::BadNode(2))
+        );
+        assert_eq!(
+            parse_node_table("1998=node.example.org:4569", 8),
+            Err(TableError::BadAddress(1))
+        );
+        assert_eq!(
+            parse_node_table("1998=192.0.2.1:0", 8),
+            Err(TableError::BadAddress(1))
+        );
+        assert_eq!(
+            parse_node_table("1998=192.0.2.1:70000", 8),
+            Err(TableError::BadAddress(1))
+        );
+        assert_eq!(
+            parse_node_table("1998=192.0.2.1,1998=192.0.2.2", 8),
+            Err(TableError::Duplicate(2))
+        );
+        assert_eq!(
+            parse_node_table("1=192.0.2.1,2=192.0.2.2,3=192.0.2.3", 2),
+            Err(TableError::TooMany { max: 2 })
+        );
+        assert_eq!(
+            parse_node_table("1=192.0.2.1,2=192.0.2.2", 2)
+                .unwrap()
+                .len(),
+            2
+        );
+        // Errors never echo the address.
+        let msg = alloc::format!("{}", TableError::BadAddress(3));
+        assert!(!msg.contains("192.0.2"));
     }
 
     #[test]

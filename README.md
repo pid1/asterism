@@ -52,8 +52,9 @@ Today:
 - **Accepts web-transceiver style logins** (Pocket Shack and similar), checked
   with AllStarLink's token service.
 - **Links to AllStarLink nodes** with app_rpt's DTMF commands (`*1`, `*2`,
-  `*3`, `*70`, `*76`), finding them in AllStarLink DNS, and accepts links
-  from nodes whose DNS record matches the address they call from. An
+  `*3`, `*70`, `*76`), finding them in a small static node table or
+  AllStarLink DNS, and accepts links from nodes whose address matches the
+  one they call from (with a rule for nodes behind your own router). An
   optional allowlist limits links to nodes you name.
 - **Keeps credentials out of the firmware.** Wi-Fi and the node password are
   written to the board's flash at install time; the image is the same for
@@ -68,8 +69,7 @@ Built but not yet verified on hardware:
 
 Planned:
 
-- **Speech** for status and link announcements, and a static node table on
-  the board.
+- **Speech** for status and link announcements.
 - **Encrypted settings storage**, flash encryption and Secure Boot for
   release builds.
 - **Onboards from your phone** over Bluetooth, with a LAN-only web page for

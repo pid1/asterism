@@ -30,6 +30,8 @@ lookup = "static"
 # Settings for auth "asl-node".
 [asl_node]
 enforce_source_ip = true   # false matches ASL3, which does not check this
+# allow_same_nat = true    # accept a LAN source for a node at public_ip (same NAT)
+# public_ip = "203.0.113.5" # this node's public address (the host does not register)
 # allow = ["654321"]       # only these nodes may link in
 # deny = []                # these never may
 

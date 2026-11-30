@@ -10,6 +10,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use asterism_plugin_auth_asl_node::OwnPublicIp;
 use asterism_plugin_reg_asl_http::{
     parse_response, response_shape, FailReason, RegState, Registration, Scheduler, REGISTER_URL,
 };
@@ -27,8 +28,10 @@ const MAX_BODY: usize = 4096;
 /// Shared view of the registration state, for status lines.
 pub type Shared = Arc<Mutex<RegState>>;
 
-/// Starts the registration thread.
-pub fn spawn_thread(reg: Registration) -> anyhow::Result<Shared> {
+/// Starts the registration thread. Each successful registration stores
+/// the server-perceived address in `own_public` (for the `asl-node`
+/// plugin's same-NAT rule); a failure keeps the last one.
+pub fn spawn_thread(reg: Registration, own_public: Arc<OwnPublicIp>) -> anyhow::Result<Shared> {
     let shared: Shared = Arc::new(Mutex::new(RegState::Unregistered));
     let out = shared.clone();
     spawn(
@@ -40,12 +43,12 @@ pub fn spawn_thread(reg: Registration) -> anyhow::Result<Shared> {
             stack: 12 * 1024,
             stack_in: StackIn::Psram,
         },
-        move || run(reg, out),
+        move || run(reg, out, own_public),
     )?;
     Ok(shared)
 }
 
-fn run(reg: Registration, shared: Shared) {
+fn run(reg: Registration, shared: Shared, own_public: Arc<OwnPublicIp>) {
     let mut sched = Scheduler::new();
     let mut last_shape: Option<String> = None;
     info!(
@@ -96,6 +99,9 @@ fn run(reg: Registration, shared: Shared) {
                 sched.consecutive_failures()
             ),
             _ => {}
+        }
+        if let RegState::Registered(p) = sched.state() {
+            own_public.set(Some(p.ip));
         }
         if let Ok(mut s) = shared.lock() {
             *s = sched.state().clone();

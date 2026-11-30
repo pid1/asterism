@@ -23,7 +23,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
-use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -39,7 +39,7 @@ use asterism_core::{
     Auth, AuthChain, AuthDecision, AuthTicket, DenyAll, Event, InboundCall, LegId, LegKind,
     LegRole, Node, NodeConfig, Secret, Transmit,
 };
-use asterism_plugin_auth_asl_node::{AslNodeAuth, AslNodeConfig};
+use asterism_plugin_auth_asl_node::{AslNodeAuth, AslNodeConfig, OwnPublicIp, Verdict};
 use asterism_plugin_auth_asl_public::{self as asl_public, AslPublicAuth};
 use asterism_plugin_auth_iaxclient::{ClientEntry, IaxClientAuth};
 use serde::Deserialize;
@@ -151,6 +151,15 @@ pub struct AslNodeSettings {
     /// ASL3 itself does not check this with a static table).
     #[serde(default = "default_true")]
     pub enforce_source_ip: bool,
+    /// Accept a LAN source for a node whose address is `public_ip` (both
+    /// behind the same NAT; default true). Needs `public_ip`.
+    #[serde(default = "default_true")]
+    pub allow_same_nat: bool,
+    /// This node's public address as the AllStarLink registration server
+    /// would see it (the host does not register, so it is a setting). Unset:
+    /// the same-NAT rule never applies.
+    #[serde(default)]
+    pub public_ip: Option<IpAddr>,
     /// If set, only these nodes may link in.
     #[serde(default)]
     pub allow: Option<Vec<String>>,
@@ -163,6 +172,8 @@ impl Default for AslNodeSettings {
     fn default() -> Self {
         AslNodeSettings {
             enforce_source_ip: true,
+            allow_same_nat: true,
+            public_ip: None,
             allow: None,
             deny: Vec::new(),
         }
@@ -420,9 +431,12 @@ pub fn os_random(buf: &mut [u8]) -> io::Result<()> {
 pub fn asl_node_auth(cfg: &HostConfig, lookup: Arc<HostLookup>) -> AslNodeAuth<Arc<HostLookup>> {
     let mut c = AslNodeConfig::new(cfg.node.to_string());
     c.enforce_source_ip = cfg.asl_node.enforce_source_ip;
+    c.allow_same_nat = cfg.asl_node.allow_same_nat;
     c.allow = cfg.asl_node.allow.clone();
     c.deny = cfg.asl_node.deny.clone();
-    AslNodeAuth::new(c, lookup)
+    let own = Arc::new(OwnPublicIp::new());
+    own.set(cfg.asl_node.public_ip);
+    AslNodeAuth::new(c, lookup).with_own_public_ip(own)
 }
 
 /// Builds the Auth plugin(s) the config asks for (`"asl-node"` with the
@@ -967,8 +981,8 @@ impl Host {
                 calling_name: "",
             };
             match auth.check(&call) {
-                Ok(Some(())) => true,
-                Ok(None) => {
+                Ok(Verdict::Pending) => true,
+                Ok(Verdict::Accept(_)) => {
                     done.push((
                         p.ticket,
                         AuthDecision::Accept {
@@ -1241,7 +1255,16 @@ mod tests {
             ]
         );
         assert!(!cfg.asl_node.enforce_source_ip);
+        assert!(cfg.asl_node.allow_same_nat);
+        assert_eq!(cfg.asl_node.public_ip, None);
         assert!(!cfg.client("a").unwrap().may_command);
+        let cfg = HostConfig::from_toml(
+            "node = 1997\nauth = \"asl-node\"\n[asl_node]\nallow_same_nat = false\npublic_ip = \"203.0.113.5\"\n",
+        )
+        .unwrap();
+        assert!(!cfg.asl_node.allow_same_nat);
+        assert_eq!(cfg.asl_node.public_ip, Some("203.0.113.5".parse().unwrap()));
+        assert!(HostConfig::from_toml("node = 1\n[asl_node]\npublic_ip = \"not-an-ip\"").is_err());
         // Defaults.
         let cfg = HostConfig::from_toml(
             "node = 1\n[[client]]\nusername = \"a\"\nsecret = \"b\"\nauth = \"iaxclient\"",
