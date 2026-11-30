@@ -43,11 +43,11 @@ toolchain from scratch, delete `firmware/.embuild` and `firmware/target`.
 | Command | What it does |
 |---|---|
 | `check` | `cargo fmt --check` and `cargo clippy --all-targets -D warnings` on the host workspace, `cargo fmt --check` on firmware, and `firmware/tools/version.py` (one version for both workspaces; see [Versions and releases](#versions-and-releases)) |
-| `check-firmware` | `cargo clippy -D warnings` on the firmware workspace |
+| `check-firmware` | `cargo clippy -D warnings` on the firmware workspace, then on `asterism-e290` with `--features display` |
 | `tests` | `cargo test --workspace` (host); extra arguments are passed on. Not `test`, which is a shell builtin. `devenv test` runs `check` then `tests` |
 | `conformance` | `python -m pytest` in `conformance/`; extra arguments are passed on |
 | `esp-setup` | Installs the Xtensa Rust toolchain with espup |
-| `build-firmware [board]` | Release build of a board's crate: `e290` (default, `firmware/asterism-e290`) or `generic` (`firmware/asterism-esp32s3-generic`). Writes the app image `<crate>.bin`, `partitions.bin` and `<crate>-merged.bin` (bootloader, partition table and app, flashed at 0x0). Then `firmware/tools/check_image_secrets.py` fails if the ELF, app image, merged image or bootloader contains a credential from `firmware/secrets.toml`, and `check_image_secrets_selftest.py` plants dummy credentials in copies of the images and fails unless the check catches every one |
+| `build-firmware [board] [cargo options]` | Release build of a board's crate: `e290` (default, `firmware/asterism-e290`) or `generic` (`firmware/asterism-esp32s3-generic`); cargo options such as `--features display` are passed on. Writes the app image `<crate>.bin`, `partitions.bin` and `<crate>-merged.bin` (bootloader, partition table and app, flashed at 0x0). Then `firmware/tools/check_image_secrets.py` fails if the ELF, app image, merged image or bootloader contains a credential from `firmware/secrets.toml`, and `check_image_secrets_selftest.py` plants dummy credentials in copies of the images and fails unless the check catches every one |
 | `flash [board] [--no-provision]` | Builds, flashes bootloader, `partitions.csv` and the app with espflash, then runs `provision`. `--no-provision` flashes the app only. `board` as for `build-firmware` |
 | `provision` | `firmware/tools/provision.py`: writes the settings from `firmware/secrets.toml` (asking for missing ones on a terminal) into the `nvs` partition with `espflash write-bin` (or esptool). `--secrets PATH`, `--port P`, `--check`, `--flasher`. Also runs without devenv from a virtual environment with `firmware/tools/requirements-provision.txt` |
 | `monitor` | Restarts the board and shows its serial output from the boot log on (`firmware/tools/monitor.py`). `--seconds N` stops after N seconds, `--log FILE` saves a copy, `--port P` picks the port. Ctrl+C quits |
@@ -56,6 +56,18 @@ Run any of them without entering the shell with `devenv shell -- <command>`.
 
 `cargo deny check licenses` checks that dependencies are BSD-3-Clause
 compatible (`deny.toml`). CI runs it on the host workspace.
+
+### Status screen images
+
+The e-ink status screen has golden tests: `tests` fails if any scene in
+`crates/asterism-plugin-display-status/tests/scenes/` renders differently
+from its framebuffer in `tests/golden/`. After an intended change to the
+screen, regenerate the goldens and the PNGs in `docs/images/display/` (panel
+size and 3x), and look at every PNG before committing:
+
+```sh
+cargo run -p asterism-plugin-display-status --example render-scenes
+```
 
 ## The host node (`asterism-host`)
 
@@ -162,6 +174,7 @@ generic one is what releases ship.
 | `node` | core 1, 20, task watchdog | Owns the UDP socket and the node core; ticks it every 20 ms from `esp_timer`; never blocks on HTTPS |
 | `asl-validate` | core 0, 5 | HTTPS token checks for `allstar-public` logins (5 s deadline); bounded channels to `node` |
 | `asl-register` | core 0, 4 | HTTPS registration with `register.allstarlink.org`, only with a node password |
+| `display` (only with `--features display`) | core 0, 2 | Renders the status screen and drives the e-ink panel over SPI; statuses arrive over a bounded channel, the newest wins |
 | main task | core 0, 1 | Logs node events (one line each, received over a bounded channel), a status and heap line every 60 s; keeps Wi-Fi up; LED |
 
 ESP-IDF settings that matter for audio (`firmware/sdkconfig.defaults`):

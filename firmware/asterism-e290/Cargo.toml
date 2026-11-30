@@ -12,9 +12,16 @@ publish = false
 name = "asterism-e290"
 harness = false # no test harness on the device; keeps rust-analyzer quiet
 
+[features]
+default = []
+# The e-ink status screen. Off by default until the panel driver has been
+# verified on hardware (see docs/platforms/heltec-e290.md).
+display = ["dep:asterism-plugin-display-e290"]
+
 [dependencies]
 esp-idf-svc = { workspace = true, features = ["std", "binstart"] }
 asterism-platform-esp32.workspace = true
+asterism-plugin-display-e290 = { workspace = true, optional = true }
 log.workspace = true
 anyhow.workspace = true
 

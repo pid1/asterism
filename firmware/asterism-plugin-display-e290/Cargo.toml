@@ -1,0 +1,21 @@
+[package]
+name = "asterism-plugin-display-e290"
+version.workspace = true
+description = "Asterism status screen on the Heltec Vision Master E290's 2.9 inch e-ink panel (SSD1680): panel driver and display thread"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+harness = false # no test harness on the device
+
+[dependencies]
+esp-idf-svc = { workspace = true, features = ["std"] }
+log.workspace = true
+anyhow.workspace = true
+asterism-core.workspace = true
+asterism-platform-esp32.workspace = true
+asterism-plugin-display-status.workspace = true
+asterism-plugin-reg-asl-http.workspace = true

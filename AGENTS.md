@@ -26,6 +26,7 @@ checks behavior against a real ASL3 reference peer (`reference/asl3`).
 | `firmware/` | Separate Cargo workspace for ESP32 boards (Xtensa `esp` toolchain, ESP-IDF via embuild) |
 | `firmware/asterism-e290` | Heltec Vision Master E290 firmware |
 | `firmware/asterism-esp32s3-generic` | Generic ESP32-S3 firmware (16 MB flash, 8 MB octal PSRAM): the release build |
+| `firmware/asterism-plugin-display-e290` | E290 e-ink panel driver and display thread (`display` feature, off by default) |
 | `conformance/` | pytest harness and packet captures |
 | `reference/asl3` | The ASL3 reference peer (QEMU VM) |
 | `fuzz/` | cargo-fuzz targets (own workspace, nightly) |
@@ -48,11 +49,11 @@ All commands run inside `devenv shell` (or as `devenv shell -- <command>`).
 | Command | Description |
 |---------|-------------|
 | `check` | `cargo fmt --check` + `cargo clippy -D warnings` (host), `cargo fmt --check` (firmware), one version for both workspaces (`firmware/tools/version.py`) |
-| `check-firmware` | `cargo clippy -D warnings` for `firmware/` |
+| `check-firmware` | `cargo clippy -D warnings` for `firmware/`, with and without the E290's `display` feature |
 | `tests` | `cargo test --workspace` (host). `devenv test` runs `check` and `tests` |
 | `conformance` | pytest in `conformance/` |
 | `esp-setup` | Install the Xtensa Rust toolchain (once) |
-| `build-firmware [board]` | Build a board's firmware, `e290` (default) or `generic`, plus a merged image; fails if an image contains a value from `firmware/secrets.toml`, or if the check's self-test (planted dummy values) is not caught |
+| `build-firmware [board] [cargo options]` | Build a board's firmware, `e290` (default) or `generic` (cargo options such as `--features display` are passed on), plus a merged image; fails if an image contains a value from `firmware/secrets.toml`, or if the check's self-test (planted dummy values) is not caught |
 | `flash [board] [--no-provision]` | Build, flash and provision NVS from `firmware/secrets.toml` (default `e290`); set `ESPFLASH_PORT` to pick the port |
 | `provision` | Write Wi-Fi and node settings to the board's NVS partition, no rebuild |
 | `monitor` | Restarts the board and shows its serial output; blocks until Ctrl+C (`--seconds N`, `--log FILE`, `--port P`) |

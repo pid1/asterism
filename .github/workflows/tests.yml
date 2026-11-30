@@ -61,8 +61,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # One entry per firmware/asterism-<board> crate.
-        board: [e290, generic]
+        # One entry per firmware/asterism-<board> crate, plus the E290 with
+        # its (off by default) e-ink display.
+        board: [e290, generic, "e290 --features display"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

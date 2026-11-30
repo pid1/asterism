@@ -30,7 +30,7 @@ The reference board for Asterism's first version. Firmware crate:
 | `link_allowlist` | Verified on hardware (a command to another node is refused without a DNS query) |
 | Inbound node links from an ASL3 node (`asl-node`, source IP checked) | Built in; not yet exercised on hardware (verified against the ASL3 reference VM with `asterism-host`) |
 | LED heartbeat | Firmware toggles the LED every second; not yet checked by eye |
-| E-ink status screen (`display-e290` plugin) | Planned |
+| E-ink status screen (`asterism-plugin-display-e290`, `display` feature, off by default) | Built; never run on hardware (see [E-ink status screen](#e-ink-status-screen)) |
 | SX1262 mesh receive (Meshtastic, MeshCore) | Planned, optional |
 | BLE onboarding, encrypted NVS, web UI, OTA | Planned |
 
@@ -178,7 +178,8 @@ The CPU runs at ESP-IDF's default 160 MHz.
 ## Pins
 
 From the board's published variant files (Meshtastic's `variant.h` and
-arduino-esp32's `pins_arduino.h`). Only the LED is used so far.
+arduino-esp32's `pins_arduino.h`). Default builds use only the LED; the
+`display` feature also uses the e-ink pins and Vext.
 
 | Function | GPIO |
 |---|---|
@@ -193,6 +194,100 @@ arduino-esp32's `pins_arduino.h`). Only the LED is used so far.
 
 GPIO0, 45 and 46 are ESP32-S3 strapping pins; firmware drives GPIO45 only after
 boot.
+
+## E-ink status screen
+
+Built with `--features display`; default builds and releases have no
+display code. **The panel driver has never run on hardware**: everything in
+this section is from documentation, and the bring-up checklist below is how
+it gets verified.
+
+### The panel
+
+| | | Source |
+|---|---|---|
+| Panel | DKE DEPG0290BNS800, 2.9", 128 × 296 black and white (used here landscape, 296 × 128) | Meshtastic's E290 driver header and GxEPD2 fork (GPL-3.0; read for the part numbers only, no code used) |
+| Controller | Solomon Systech SSD1680 (SSD1680Z8) | as above |
+| Command set, sequences, BUSY polarity, SPI limit (20 MHz write) | SSD1680 datasheet rev 1.4 (April 2021) | Solomon Systech |
+| Pins: SDI 1, CLK 2, CS 3, DC 4, RST 5, BUSY 6; Vext 18, high = on, powers the panel only | arduino-esp32 `variants/heltec_vision_master_e290/pins_arduino.h` (LGPL-2.1) and Meshtastic `variants/esp32s3/heltec_vision_master_e290/variant.h` (GPL-3.0); pin numbers only | |
+| The panel's first column is the controller's source 8, so its RAM window starts at byte 1 | Meshtastic's driver header (a note, no code used) | |
+
+The driver (`firmware/asterism-plugin-display-e290/src/ssd1680.rs`) was
+written from the datasheet. Each update powers the panel if needed (Vext),
+resets the controller, sets 296 gate lines, X-then-Y RAM entry and the RAM
+window, writes both RAMs, runs the OTP waveform (display mode 1, `0x22` =
+`0xF7`, for a full refresh; display mode 2, `0xFF`, for a partial one, with
+the old image in RAM `0x26`) and puts the controller into deep sleep mode 1.
+SPI2 runs at 4 MHz without DMA.
+
+What is drawn and when the panel refreshes come from
+`asterism-plugin-display-status` (see [Plugins](../plugins.md#display-status-the-status-screen));
+the screens it draws are in [docs/images/display](../images/display/). A
+`display` thread on core 0 at priority 2 (stack 8 KB in PSRAM) receives the
+node's status once a second over a bounded channel from the main task,
+keeps only the newest, and does all SPI work; the node thread on core 1
+never waits for it. A display that fails to start is logged and the node
+runs without it.
+
+### Bring-up checklist
+
+For whoever has the board. Record results on this page with the date, then
+move the status row above to *Verified on hardware*.
+
+1. **Build and flash.** `flash` builds without the feature, so build and
+   flash the app by hand; NVS (the provisioned settings) is left as it is:
+
+   ```sh
+   build-firmware e290 --features display
+   cd firmware && espflash flash --non-interactive \
+     --bootloader target/xtensa-esp32s3-espidf/release/bootloader.bin \
+     --partition-table partitions.csv \
+     target/xtensa-esp32s3-espidf/release/asterism-e290
+   ```
+
+   Then start `monitor --seconds 900 --log display.log` in the background.
+2. **First image.** The log shows `display: e-ink status screen on (SSD1680,
+   SPI 4 MHz, ...)`, then `display: full refresh N ms (...)`. The panel
+   flashes and shows the *Starting* screen (callsign and node number, then
+   *Starting*, *Joining Wi-Fi*). About 5 s later a partial refresh shows the
+   node's screen, compared with
+   [idle-registered.png](../images/display/idle-registered@3x.png):
+   - nothing at all: check Vext (GPIO18 high), then BUSY: a `refresh failed:
+     panel BUSY still high` line means the controller never finished;
+   - upside down: set `ROTATE_180` in `ssd1680.rs`;
+   - mirrored, or a band of noise or an 8-pixel shift at one long edge: the
+     RAM window offset (`RAM_X_START`, try 0) or the scan direction is wrong;
+     note which;
+   - black and white swapped: note it (the driver writes 1 = white).
+3. **Partial refresh.** From the LAN test client, link the owner's own node
+   (`*3`, with `link_allowlist` set as for any hardware link test), wait,
+   then unlink (`*1`). Each change should appear within about 5 s of the
+   last unkey, as a partial refresh (no full black-white flash). If partial
+   refreshes change nothing, or leave a visibly wrong image, the panel's OTP
+   has no usable display mode 2 waveform and the driver needs one of its
+   own; record what was seen.
+4. **Refresh times.** Note the `full refresh N ms` and `partial refresh N ms`
+   figures (BUSY time) and the init and SPI times from the log; Heltec does
+   not publish them. Add them here.
+5. **Deferral while keyed.** Send a 10 s tone from the client while a link
+   change is pending: no `display:` line may appear while the leg is keyed,
+   and one should follow within about 5 s of the unkey.
+6. **Ghosting.** Make about 30 link changes at least 5 s apart and look for
+   faint traces of earlier text; the 31st refresh is full (the log counts
+   them) and should clear them. Leave the board idle for 30 minutes after a
+   partial refresh: one full refresh should follow, then none while nothing
+   changes.
+7. **Audio timing (the issue's "Done when").** Repeat the ten-minute soak
+   above (a link and a client, a 2 s tone every 2 minutes) with link changes
+   between tones so the panel refreshes during the soak. The status line
+   should still show 0 ticks later than 5 ms and a worst lateness close to
+   the 2.4 ms measured without the display; note the internal heap low-water
+   and the display thread's least free stack (on each `display:` line).
+8. **Other screens.** With Wi-Fi off at the access point, the *No Wi-Fi*
+   screen should follow the first `Wi-Fi: reconnect failed` line (the main
+   task checks Wi-Fi every 10 s and waits out each reconnect attempt), and
+   the node screen should return once Wi-Fi is back. After `espflash erase-flash` and a flash without provisioning, the
+   *Not provisioned* screen should show.
 
 ## Flashing
 

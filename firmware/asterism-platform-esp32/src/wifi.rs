@@ -85,6 +85,15 @@ impl Station {
             .map(|i| i.ip)
     }
 
+    /// The station's IPv4 address while it is connected.
+    pub fn connected_ip(&self) -> Option<Ipv4Addr> {
+        if self.wifi.is_connected().unwrap_or(false) {
+            self.ip()
+        } else {
+            None
+        }
+    }
+
     /// Reconnects if the link dropped. Call now and then from a thread that
     /// may block.
     pub fn keep_up(&mut self) {

@@ -11,8 +11,49 @@ builds for `wasm32v1-none` as well as the host and the ESP32.
 | `asterism-plugin-auth-asl-node` | `Auth` | Inbound node links (user `radio`), source IP checked against a `NodeLookup` |
 | `asterism-plugin-lookup-asl-dns` | (`NodeLookup` building blocks) | Parser and TTL cache for AllStarLink DNS node records |
 | `asterism-plugin-reg-asl-http` | (see its crate docs) | HTTPS node registration; maintained separately |
+| `asterism-plugin-display-status` | (none; a status snapshot in, a framebuffer out) | The status screen for a 296 × 128 1-bit panel and the e-ink refresh policy |
 
 With no `Auth` plugin the core's `DenyAll` rejects every inbound call.
+
+Board-specific plugins live in the firmware workspace and use ESP-IDF:
+
+| Crate | Board | What it does |
+|---|---|---|
+| `firmware/asterism-plugin-display-e290` | Heltec Vision Master E290 | Drives the e-ink panel (SSD1680) with `asterism-plugin-display-status`; behind the `display` feature of `asterism-e290`, off by default, not yet verified on hardware |
+
+## display-status: the status screen
+
+Renders what the node is doing into a 296 × 128, 1-bit framebuffer, and
+decides when an e-ink panel should refresh. It does no I/O, so the same
+code runs on the board and on a laptop; the screens in
+[docs/images/display](images/display/) are rendered from it on a laptop
+(`cargo run -p asterism-plugin-display-status --example render-scenes`), and
+golden tests compare every scene's framebuffer, byte for byte, with the
+copies in `crates/asterism-plugin-display-status/tests/golden/`.
+
+| Part | Shows |
+|---|---|
+| Top line, large | Callsign (if set) and node number |
+| Second line | Registration as a symbol and a word (tick *Registered*, cross *Not registered*, warning sign *No network*), and the node's address on the LAN |
+| Links | Each leg as a mode symbol and letter (two arrows and `T` for transceive, one arrow in and `R` for monitor) and its node number or client name; two columns when they do not fit in one, and `+N more` when they do not fit in two |
+| Bottom line | `Last heard` and the leg last seen talking (its name only, never how long ago) |
+
+Separate screens say *Not provisioned* (with what to do), *Starting* and *No
+Wi-Fi*. Names too long for their space end in an ellipsis. Text is ProFont
+(`profont` crate, MIT) drawn with `embedded-graphics` (MIT or Apache-2.0).
+
+Refresh policy (`RefreshPolicy`, unit-tested):
+
+- redraw only when the rendered frame differs from the one on the panel;
+- never while any leg is keyed: the refresh waits until all are unkeyed;
+- at most one refresh every 5 s;
+- the first refresh after boot is full; after that partial, with a full
+  refresh instead after 30 partials or once 30 minutes have passed since the
+  last full one, and a full refresh on its own after 30 minutes if partials
+  are on the panel, to clear ghosting.
+
+The last-heard leg is taken from the snapshots the platform passes in (the
+E290 passes one a second), so a keyup shorter than that can be missed.
 
 ## auth-asl-node: inbound node links
 

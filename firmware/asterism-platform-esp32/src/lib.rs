@@ -28,11 +28,12 @@ pub mod sys;
 pub mod validator;
 pub mod wifi;
 
+use std::net::Ipv4Addr;
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use asterism_core::{AuthChain, DenyAll, LegRole, NodeConfig, Secret};
+use asterism_core::{AuthChain, DenyAll, LegRole, NodeConfig, Secret, StatusSnapshot};
 use asterism_plugin_auth_asl_node::{AslNodeAuth, AslNodeConfig};
 use asterism_plugin_auth_asl_public::AslPublicAuth;
 use asterism_plugin_auth_iaxclient::{ClientEntry, IaxClientAuth};
@@ -57,6 +58,36 @@ pub struct Running {
     registration: Option<registration::Shared>,
     station: wifi::Station,
     lookup: Arc<DeviceLookup>,
+    ip: Arc<Mutex<Option<Ipv4Addr>>>,
+}
+
+/// Read-only handles on the running node's state, for a status display.
+/// Cheap to clone; every read takes a lock for a moment.
+#[derive(Clone)]
+pub struct StatusFeed {
+    stats: Arc<Mutex<NodeStats>>,
+    registration: Option<registration::Shared>,
+    ip: Arc<Mutex<Option<Ipv4Addr>>>,
+}
+
+impl StatusFeed {
+    /// The core's latest snapshot (published once a second).
+    pub fn snapshot(&self) -> Option<StatusSnapshot> {
+        self.stats.lock().ok().and_then(|s| s.snapshot.clone())
+    }
+
+    /// The registration state; `None` when no node password is set.
+    pub fn registration(&self) -> Option<RegState> {
+        self.registration
+            .as_ref()
+            .and_then(|r| r.lock().ok().map(|s| s.clone()))
+    }
+
+    /// The station's address while Wi-Fi is connected (checked every
+    /// 10 s); `None` while it is not.
+    pub fn ip(&self) -> Option<Ipv4Addr> {
+        self.ip.lock().ok().and_then(|ip| *ip)
+    }
 }
 
 /// The `asl-node` plugin: inbound links as user `radio`, the caller's
@@ -168,13 +199,24 @@ impl Running {
                 None
             }
         };
+        let ip = Arc::new(Mutex::new(station.connected_ip()));
         Ok(Running {
             log: log_rx,
             stats,
             registration,
             station,
             lookup,
+            ip,
         })
+    }
+
+    /// Handles for a status display.
+    pub fn status_feed(&self) -> StatusFeed {
+        StatusFeed {
+            stats: self.stats.clone(),
+            registration: self.registration.clone(),
+            ip: self.ip.clone(),
+        }
     }
 
     /// Services the node forever: prints event lines, a status and heap line
@@ -199,6 +241,9 @@ impl Running {
                 each_second();
                 if seconds.is_multiple_of(10) {
                     self.station.keep_up();
+                    if let Ok(mut ip) = self.ip.lock() {
+                        *ip = self.station.connected_ip();
+                    }
                 }
             }
             if last_status.elapsed() >= STATUS_EVERY {

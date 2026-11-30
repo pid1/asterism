@@ -1,0 +1,239 @@
+//! When an e-ink panel should refresh.
+//!
+//! E-ink holds its image without power, a refresh takes a noticeable time
+//! and flashes the panel, and partial refreshes leave faint ghosts that a
+//! full refresh clears. The rules:
+//!
+//! - redraw only when the rendered frame differs from the one on the panel;
+//! - never refresh while any leg is keyed (wait until all are unkeyed), so
+//!   the panel's SPI traffic and power draw never coincide with audio;
+//! - at most one refresh every [`MIN_INTERVAL_MS`];
+//! - the first refresh is full (the panel's contents are unknown);
+//! - a full refresh instead of the next partial after
+//!   [`PARTIALS_PER_FULL`] partials, or once [`FULL_EVERY_MS`] has passed
+//!   since the last full one; and a full refresh on its own once
+//!   [`FULL_EVERY_MS`] has passed with partials on the panel, even if
+//!   nothing changed, to clear ghosting.
+
+use crate::Framebuffer;
+
+/// Shortest time between two refreshes, ms.
+pub const MIN_INTERVAL_MS: u64 = 5_000;
+/// Partial refreshes between full ones.
+pub const PARTIALS_PER_FULL: u32 = 30;
+/// Longest time between full refreshes while partials are on the panel, ms.
+pub const FULL_EVERY_MS: u64 = 30 * 60 * 1000;
+
+/// A refresh to perform.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefreshKind {
+    /// Only the pixels that changed are driven: quick, no flashing, leaves
+    /// faint ghosts.
+    Partial,
+    /// The whole panel is driven through black and white: slow, flashes,
+    /// clears ghosts.
+    Full,
+}
+
+/// The refresh state of one panel.
+#[derive(Debug, Clone, Default)]
+pub struct RefreshPolicy {
+    shown: Option<Framebuffer>,
+    last_refresh_ms: Option<u64>,
+    last_full_ms: u64,
+    partials_since_full: u32,
+}
+
+impl RefreshPolicy {
+    /// A panel whose contents are unknown.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The frame last handed out for display, if any.
+    pub fn shown(&self) -> Option<&Framebuffer> {
+        self.shown.as_ref()
+    }
+
+    /// Decides whether to show `frame` at `now_ms` (a monotonic clock).
+    /// `keyed` is true while any leg is keyed. When this returns a
+    /// refresh, the caller must perform it: the policy records `frame` as
+    /// shown.
+    pub fn decide(&mut self, now_ms: u64, frame: &Framebuffer, keyed: bool) -> Option<RefreshKind> {
+        if keyed {
+            return None;
+        }
+        let Some(last) = self.last_refresh_ms else {
+            self.record(now_ms, frame, RefreshKind::Full);
+            return Some(RefreshKind::Full);
+        };
+        if now_ms.saturating_sub(last) < MIN_INTERVAL_MS {
+            return None;
+        }
+        let changed = self.shown.as_ref() != Some(frame);
+        let full_due = now_ms.saturating_sub(self.last_full_ms) >= FULL_EVERY_MS;
+        let kind = if changed {
+            if self.partials_since_full >= PARTIALS_PER_FULL || full_due {
+                RefreshKind::Full
+            } else {
+                RefreshKind::Partial
+            }
+        } else if full_due && self.partials_since_full > 0 {
+            RefreshKind::Full
+        } else {
+            return None;
+        };
+        self.record(now_ms, frame, kind);
+        Some(kind)
+    }
+
+    fn record(&mut self, now_ms: u64, frame: &Framebuffer, kind: RefreshKind) {
+        self.last_refresh_ms = Some(now_ms);
+        match kind {
+            RefreshKind::Full => {
+                self.last_full_ms = now_ms;
+                self.partials_since_full = 0;
+            }
+            RefreshKind::Partial => self.partials_since_full += 1,
+        }
+        if self.shown.as_ref() != Some(frame) {
+            self.shown = Some(frame.clone());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(n: u32) -> Framebuffer {
+        let mut f = Framebuffer::new();
+        f.set(
+            n % crate::framebuffer::WIDTH,
+            n / crate::framebuffer::WIDTH,
+            true,
+        );
+        f
+    }
+
+    #[test]
+    fn first_refresh_is_full_then_only_on_change() {
+        let mut p = RefreshPolicy::new();
+        assert_eq!(p.decide(0, &frame(1), false), Some(RefreshKind::Full));
+        assert_eq!(p.decide(10_000, &frame(1), false), None);
+        assert_eq!(
+            p.decide(20_000, &frame(2), false),
+            Some(RefreshKind::Partial)
+        );
+        assert_eq!(p.decide(30_000, &frame(2), false), None);
+        assert_eq!(p.shown(), Some(&frame(2)));
+    }
+
+    #[test]
+    fn first_refresh_is_full_even_at_time_zero_with_a_blank_frame() {
+        let mut p = RefreshPolicy::new();
+        assert_eq!(
+            p.decide(0, &Framebuffer::new(), false),
+            Some(RefreshKind::Full)
+        );
+    }
+
+    #[test]
+    fn at_most_one_refresh_every_five_seconds() {
+        let mut p = RefreshPolicy::new();
+        p.decide(0, &frame(1), false);
+        assert_eq!(p.decide(1_000, &frame(2), false), None);
+        assert_eq!(p.decide(4_999, &frame(2), false), None);
+        assert_eq!(
+            p.decide(5_000, &frame(2), false),
+            Some(RefreshKind::Partial)
+        );
+        // A change just after is held, then shown (only the newest frame).
+        assert_eq!(p.decide(6_000, &frame(3), false), None);
+        assert_eq!(p.decide(8_000, &frame(4), false), None);
+        assert_eq!(
+            p.decide(10_000, &frame(4), false),
+            Some(RefreshKind::Partial)
+        );
+        assert_eq!(p.shown(), Some(&frame(4)));
+    }
+
+    #[test]
+    fn never_while_keyed() {
+        let mut p = RefreshPolicy::new();
+        // Not even the first refresh.
+        assert_eq!(p.decide(0, &frame(1), true), None);
+        assert_eq!(p.decide(1_000, &frame(1), false), Some(RefreshKind::Full));
+        for t in (10_000..120_000).step_by(1_000) {
+            assert_eq!(p.decide(t, &frame(2), true), None, "at {t} ms");
+        }
+        assert_eq!(
+            p.decide(120_000, &frame(2), false),
+            Some(RefreshKind::Partial)
+        );
+    }
+
+    #[test]
+    fn keyed_does_not_hold_back_a_due_full_refresh_forever() {
+        let mut p = RefreshPolicy::new();
+        p.decide(0, &frame(1), false);
+        p.decide(10_000, &frame(2), false);
+        assert_eq!(p.decide(FULL_EVERY_MS + 1, &frame(2), true), None);
+        assert_eq!(
+            p.decide(FULL_EVERY_MS + 2, &frame(2), false),
+            Some(RefreshKind::Full)
+        );
+    }
+
+    #[test]
+    fn full_after_thirty_partials() {
+        let mut p = RefreshPolicy::new();
+        let mut t = 0;
+        assert_eq!(p.decide(t, &frame(0), false), Some(RefreshKind::Full));
+        for n in 1..=PARTIALS_PER_FULL {
+            t += MIN_INTERVAL_MS;
+            assert_eq!(
+                p.decide(t, &frame(n), false),
+                Some(RefreshKind::Partial),
+                "{n}"
+            );
+        }
+        t += MIN_INTERVAL_MS;
+        assert_eq!(p.decide(t, &frame(99), false), Some(RefreshKind::Full));
+        t += MIN_INTERVAL_MS;
+        assert_eq!(p.decide(t, &frame(100), false), Some(RefreshKind::Partial));
+    }
+
+    #[test]
+    fn change_after_thirty_minutes_is_full() {
+        let mut p = RefreshPolicy::new();
+        p.decide(0, &frame(1), false);
+        assert_eq!(
+            p.decide(FULL_EVERY_MS, &frame(2), false),
+            Some(RefreshKind::Full)
+        );
+    }
+
+    #[test]
+    fn idle_panel_with_partials_gets_a_full_refresh_every_thirty_minutes() {
+        let mut p = RefreshPolicy::new();
+        p.decide(0, &frame(1), false);
+        p.decide(10_000, &frame(2), false);
+        assert_eq!(p.decide(FULL_EVERY_MS - 1, &frame(2), false), None);
+        assert_eq!(
+            p.decide(FULL_EVERY_MS, &frame(2), false),
+            Some(RefreshKind::Full)
+        );
+        // Nothing has changed since, and no partials are on the panel.
+        assert_eq!(p.decide(3 * FULL_EVERY_MS, &frame(2), false), None);
+    }
+
+    #[test]
+    fn idle_panel_after_a_full_refresh_is_left_alone() {
+        let mut p = RefreshPolicy::new();
+        p.decide(0, &frame(1), false);
+        for h in 1..24 {
+            assert_eq!(p.decide(h * 3_600_000, &frame(1), false), None);
+        }
+    }
+}
