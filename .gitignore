@@ -11,3 +11,5 @@ __pycache__/
 secrets.toml
 **/secrets.toml
 !secrets.toml.example
+# Python virtual environment for the toolchain-free install (docs/installation.md).
+.venv/

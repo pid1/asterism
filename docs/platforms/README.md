@@ -6,11 +6,60 @@ Anything short of all three is a candidate.
 
 | Platform | Status | Page |
 |---|---|---|
-| Heltec Vision Master E290 (ESP32-S3R8) | Reference board. Runs as a registered node on real hardware: client calls, bridge, HTTPS registration; no node links yet | [heltec-e290.md](heltec-e290.md) |
-| ESP32-S3, generic (16 MB flash, 8 MB octal PSRAM) | Builds in CI; hardware verification pending. The release build | [esp32-s3-generic.md](esp32-s3-generic.md) |
+| Heltec Vision Master E290 (ESP32-S3R8) | Reference board. Runs as a registered node on real hardware: client calls, bridge, HTTPS registration, outbound node links | [heltec-e290.md](heltec-e290.md) |
+| ESP32-S3, generic (16 MB flash, 8 MB octal PSRAM) | The release build. Builds in CI; verified on E290 hardware (2026-11-30); not yet run on a plain ESP32-S3 dev kit | [esp32-s3-generic.md](esp32-s3-generic.md) |
 | Host (Linux, macOS) | For CI and the conformance harness, not a deployment target | [Development](../development.md) |
 | RP2350 / Pico 2 W, STM32 + Ethernet, nRF | Candidates, not committed | |
 
 No platform is fully supported yet. The conformance harness's implemented
 scenarios (TOK-02, CLI-01, HAR-CALL-01) pass against the E290 over a LAN, but
 most of the catalog is still planned.
+
+## Tested hardware
+
+Every row is one board running one firmware image, filled in only from
+results recorded on real hardware. The per-board pages have the logs.
+
+Legend: **✓ yes** verified on that board with that image; **✗ no** tried
+and failed; **— n/a** the image or board does not have the feature; **? not
+tested** (no evidence either way). Each cell also says what was done, so no
+cell depends on the symbol alone.
+
+| Board — firmware | Chip / flash / PSRAM | Image and how it was flashed | Tested (date, version, commit) | Boots, reports hardware | Wi-Fi | Registration | App login (Pocket Shack-style) | IAX client + bridge audio | Outbound node link | Inbound node link | DTMF commands | Conformance on hardware | Status LED | Display | Soak (timing) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Heltec Vision Master E290 — E290 firmware | ESP32-S3R8 rev v0.2 / 16 MB / 8 MB octal | `asterism-e290`, `flash e290` (espflash: bootloader, partition table, app) | 2026-11-30, 0.1.0; inbound links with the firmware of #54 | ✓ yes: chip, flash, PSRAM, heap in the boot log | ✓ yes: power save off | ✓ yes: HTTPS, server-perceived address logged | ✓ yes, once: a phone app from the internet through the port forward | ✓ yes: two clients, tone bridged; echo leg | ✓ yes: to an ASL3 3.10.9 node, transceive and monitor | ✓ yes: from the ASL3 3.10.9 reference VM, audio both ways | ✓ yes: `*1`, `*2`, `*3`, `*70` (`*76` host only) | ✓ yes: TOK-02, CLI-01, HAR-CALL-01 | ? not tested: toggled by firmware, not checked by eye | ? not tested: optional `display` feature not run on hardware yet | ✓ yes: 10 min, link + client, 0 ticks > 5 ms late, worst 2.4 ms, 0 retransmits |
+| Heltec Vision Master E290 — generic firmware | ESP32-S3R8 rev v0.2 / 16 MB / 8 MB octal | `asterism-esp32s3-generic`: `flash generic` (espflash), and the merged image at 0x0 with esptool 5.6.0 from a venv | 2026-11-30, 0.1.0, e6d21e1 | ✓ yes: `on generic ESP32-S3 (16 MB flash, 8 MB octal PSRAM)`, chip rev, PSRAM 8 MB | ✓ yes | ✓ yes: after `flash generic` and after the toolchain-free install | ? not tested | ✓ yes: two aslcall clients, a 3 s 1 kHz tone from one reached the other (30 of 30 windows 1 kHz) | ? not tested | ? not tested | ✓ yes: `*70` only | ✓ yes: TOK-02, CLI-01, HAR-CALL-01 | — n/a: no `status_led_gpio` provisioned (the E290's LED pin is not on the generic build's list) | — n/a: the generic build has no display | ✓ yes: 5 min, two clients, 10 tones, 0 ticks > 5 ms late, worst 1.5 ms, 0 retransmits, internal heap low-water 173 KiB free |
+
+## How to add a board to this chart
+
+A new row (or a changed cell) needs a pull request with the evidence. Use
+only nodes you own, with `link_allowlist` set to them, and nothing from your
+secrets file in the PR: replace node numbers with 123456, addresses with
+`192.168.x.x`/`203.0.113.x`, and leave out MAC addresses and callsigns.
+
+1. **Build and flash** the image you are testing (`build-firmware <board>`,
+   `flash <board>`, or a release's merged image at 0x0), and say which and
+   how in the "Image" column. Record the date, the firmware version from the
+   boot log and the commit.
+2. **Boot and Wi-Fi**: `monitor --seconds 60 --log boot.log`; paste the
+   lines with the chip, flash, PSRAM, `Wi-Fi: connected`, `UDP bound` and,
+   with a node password, `registration: registered node …`.
+3. **Conformance on hardware**: `ASTERISM_DUT=<board>:<port>
+   ASTERISM_DUT_USER=… ASTERISM_DUT_SECRET=… ASTERISM_DUT_NODE=…
+   conformance scenarios` with the board's test client (set the variables
+   from a script, not on the command line); paste the pass/skip summary.
+4. **Client and bridge**: two IAX clients (two harness peers or a softphone
+   plus a peer); one sends a 1 kHz tone, the other records it. State how many
+   frames arrived and that the tone was received.
+5. **DTMF**: `*70` from a client with `test_may_command`; paste the
+   `command *70` line.
+6. **Node links** (if you have a second node of your own, or with the ASL3
+   reference VM as in [Heltec E290](heltec-e290.md#manual-check-an-asl3-node-linking-in)):
+   `*3`/`*1` outbound, an inbound link, audio each way.
+7. **Soak**: two clients for 5 minutes (or a link and a client for 10), a
+   2 s tone every 30 s; paste the status lines that give ticks, `late>5ms`,
+   `max late`, retransmits and heap low-water.
+8. **LED and display**: only by eye; say what you saw.
+
+Mark anything you did not do as "? not tested". A board page under
+`docs/platforms/` keeps the full logs.

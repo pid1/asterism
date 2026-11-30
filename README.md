@@ -159,7 +159,7 @@ See [Installation](docs/installation.md) for the full steps and
 | [Installation](docs/installation.md) | Flashing and provisioning a development build |
 | [Install with your AI agent](docs/agent-install.md) | Step-by-step instructions written for an AI coding agent |
 | [Configuration](docs/configuration.md) | Settings, provisioning, and the current security level |
-| [Platforms](docs/platforms/) | Supported boards and what has been verified on each |
+| [Platforms](docs/platforms/) | Supported boards and what has been verified on each, with the [tested-hardware chart](docs/platforms/README.md#tested-hardware) |
 | [Development](docs/development.md) | The dev environment, commands, toolchains and pinned versions |
 
 ## Contributing
