@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# Runs every DUT scenario against a freshly built asterism-host and the ASL3
+# reference peer, the three ways docs/conformance.md describes:
+#
+#   links  scenarios/test_links.py: managed asterism-host as node 1997 on
+#          $ASTERISM_DUT_PORT, linked with the VM's private nodes 1998/1999
+#   md5    scenarios/test_scenarios.py against asterism-host with an MD5 client
+#          (TOK-02, CLI-01, HAR-CALL-01)
+#   none   scenarios/test_scenarios.py against asterism-host with auth = "none"
+#          (TOK-02, AUTH-00)
+#
+# Unlike a plain `conformance` run, a scenario that skips here fails the run
+# (except the skips each mode expects), so a VM that is down cannot pass
+# silently. Reports, traces and pcaps go to $SUITE_REPORTS (default
+# conformance/reports/suite/<mode>/).
+#
+# Needs the VM up (reference/asl3/up). Environment, all optional:
+#   ASL3_IAX_PORT      the VM's IAX2 port on 127.0.0.1 (default 4569)
+#   ASL3_DUT_PORT      where the VM expects node 1997 (default 4570)
+#   ASL3_SSH_PORT, ASL3_CACHE   passed through to reference/asl3/ssh
+#   SUITE_REPORTS      report directory
+#
+# Usage: conformance/run-dut-suite [links|md5|none ...] [-- pytest args]
+set -uo pipefail
+
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$REPO" || exit 1
+
+modes=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    links | md5 | none) modes+=("$1"); shift ;;
+    --) shift; break ;;
+    *) echo "unknown argument: $1 (modes: links md5 none; pytest args after --)" >&2; exit 2 ;;
+  esac
+done
+[ ${#modes[@]} -gt 0 ] || modes=(links md5 none)
+
+IAX_PORT="${ASL3_IAX_PORT:-4569}"
+DUT_PORT="${ASL3_DUT_PORT:-4570}"
+REPORTS="${SUITE_REPORTS:-$REPO/conformance/reports/suite}"
+mkdir -p "$REPORTS"
+REPORTS="$(cd "$REPORTS" && pwd)"
+
+cargo build -q -p asterism-platform-host || exit 1
+HOST_BIN="$REPO/target/debug/asterism-host"
+
+# Made-up client for the md5 run; valid only for this throwaway DUT.
+MD5_USER=conformance-md5-client
+MD5_SECRET=conformance-only-secret-not-real-0003
+
+start_host() { # name port auth-toml-line [client]
+  local name="$1" port="$2" auth="$3" dir="$REPORTS/$1"
+  mkdir -p "$dir"
+  {
+    echo 'bind = "127.0.0.1"'
+    echo "port = $port"
+    echo "node = 1997"
+    echo "$auth"
+    if [ "${4:-}" = client ]; then
+      printf '[[client]]\nusername = "%s"\nsecret = "%s"\n' "$MD5_USER" "$MD5_SECRET"
+    fi
+  } > "$dir/dut.toml"
+  "$HOST_BIN" --config "$dir/dut.toml" --pcap "$dir/dut.pcap" > "$dir/dut.log" 2>&1 &
+  HOST_PID=$!
+  sleep 1
+  kill -0 "$HOST_PID" 2>/dev/null || { echo "asterism-host ($name) did not start:" >&2; cat "$dir/dut.log" >&2; return 1; }
+}
+
+stop_host() { kill "$HOST_PID" 2>/dev/null; wait "$HOST_PID" 2>/dev/null; HOST_PID=; }
+HOST_PID=
+trap '[ -n "$HOST_PID" ] && kill "$HOST_PID" 2>/dev/null' EXIT
+
+# check_report <report> <scenarios allowed to skip...>: every row must pass,
+# or be an expected skip. Prints one line per scenario.
+check_report() {
+  python - "$@" <<'PY'
+import json, sys
+path, allowed = sys.argv[1], set(sys.argv[2:])
+try:
+    rows = json.load(open(path))["results"]
+except (OSError, ValueError, KeyError) as e:
+    print(f"  no report ({e})"); sys.exit(1)
+bad = 0
+for r in rows:
+    ok = r["result"] == "pass" or (r["result"] == "skip" and r["scenario"] in allowed)
+    bad += not ok
+    note = "" if ok else f"   <-- {r.get('message') or ''}"[:200]
+    print(f"  {r['scenario']:<12} {r['result']:<5} {r['duration_s']:>7.1f}s{note}")
+sys.exit(1 if bad or not rows else 0)
+PY
+}
+
+run_mode() {
+  local mode="$1"; shift
+  local dir="$REPORTS/$mode" report rc
+  rm -rf "$dir"; mkdir -p "$dir"
+  report="$dir/conformance-report.json"
+  echo "== $mode"
+  case "$mode" in
+    links)
+      (cd conformance && ASTERISM_HOST_BIN="$HOST_BIN" ASTERISM_ASL3="127.0.0.1:$IAX_PORT" \
+        ASTERISM_DUT_PORT="$DUT_PORT" python -m pytest scenarios/test_links.py \
+        --conformance-report "$report" "$@")
+      rc=$?
+      check_report "$report" || rc=1 ;;
+    md5)
+      start_host md5 $((DUT_PORT + 1)) 'auth = "iaxclient"' client || return 1
+      (cd conformance && ASTERISM_DUT="127.0.0.1:$((DUT_PORT + 1))" ASTERISM_DUT_NODE=1997 \
+        ASTERISM_DUT_USER="$MD5_USER" ASTERISM_DUT_SECRET="$MD5_SECRET" \
+        python -m pytest scenarios/test_scenarios.py --conformance-report "$report" "$@")
+      rc=$?
+      stop_host
+      check_report "$report" AUTH-00 || rc=1 ;;
+    none)
+      start_host none $((DUT_PORT + 2)) 'auth = "none"' || return 1
+      (cd conformance && ASTERISM_DUT="127.0.0.1:$((DUT_PORT + 2))" ASTERISM_DUT_NODE=1997 \
+        ASTERISM_DUT_AUTH=none python -m pytest scenarios/test_scenarios.py \
+        --conformance-report "$report" "$@")
+      rc=$?
+      stop_host
+      check_report "$report" CLI-01 HAR-CALL-01 || rc=1 ;;
+  esac
+  return "$rc"
+}
+
+failed=()
+for m in "${modes[@]}"; do
+  run_mode "$m" "$@" || failed+=("$m")
+done
+if [ ${#failed[@]} -gt 0 ]; then
+  echo "FAILED: ${failed[*]} (reports in $REPORTS)"
+  exit 1
+fi
+echo "All DUT scenarios passed (reports in $REPORTS)"

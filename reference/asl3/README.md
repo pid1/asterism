@@ -1,10 +1,12 @@
 # ASL3 reference peer (TEST ONLY)
 
 A real AllStarLink 3 node for Asterism interoperability tests: Debian 13
-(trixie) arm64 in QEMU with HVF acceleration, running the official ASL3 apt
-packages. It hosts two radioless app_rpt nodes in one Asterisk, so it can link
-to itself, take IAX client calls, and link out to an Asterism device under test
-(DUT) running on the Mac. Testing only against the harness's own scripted
+(trixie) in QEMU, running the official ASL3 apt packages, for the host's own
+architecture (arm64 with HVF on an Apple Silicon Mac, amd64 with KVM on a
+Linux PC or CI runner; see "Hosts and accelerators"). It hosts two radioless
+app_rpt nodes in one Asterisk, so it can link to itself, take IAX client
+calls, and link out to an Asterism device under test (DUT) running on the
+host. Testing only against the harness's own scripted
 peer would be circular, so this real ASL3 node is the ground truth for
 AllStarLink behaviour.
 
@@ -39,9 +41,11 @@ reference/asl3/down --purge   # also delete the VM disk, EFI vars and cloud-init
 ```
 
 `up` is idempotent: run it again at any time to re-apply the configuration
-(always starting from the pristine packaged files) and restart Asterisk. It downloads `debian-13-generic-arm64.qcow2` from
+(always starting from the pristine packaged files) and restart Asterisk. It downloads
+`debian-13-generic-<arch>.qcow2` (`arm64` or `amd64`) from
 `cloud.debian.org/images/cloud/trixie/latest/` once and checks it against
-Debian's published `SHA512SUMS` before use. (Debian does not publish a
+Debian's published `SHA512SUMS` before use (again whenever `SHA512SUMS` is
+newer than the last check). (Debian does not publish a
 signature for that `SHA512SUMS` file, so the checksum is fetched over HTTPS
 only.)
 
@@ -51,10 +55,20 @@ only.)
 |---|---|---|
 | Asterisk IAX2 (both nodes) | host `udp 127.0.0.1:4569` -> VM `udp 4569` | `ASL3_IAX_PORT` (4569) |
 | SSH for the scripts | host `tcp 127.0.0.1:2222` -> VM `tcp 22` (key auth, key in `.cache/`) | `ASL3_SSH_PORT` (2222) |
-| Asterism DUT, node 1997 | the DUT listens on the Mac on `udp :4570`; the VM reaches it as `10.0.2.2:4570` | `ASL3_DUT_PORT` (4570) |
+| Asterism DUT, node 1997 | the DUT listens on the host on `udp :4570`; the VM reaches it as `10.0.2.2:4570` | `ASL3_DUT_PORT` (4570) |
 | VM memory / CPUs | | `ASL3_MEM` (2048), `ASL3_CPUS` (2) |
+| Image, disk, SSH key, logs | | `ASL3_CACHE` (`reference/asl3/.cache`) |
+| Guest architecture | | `ASL3_ARCH` (the host's: `arm64` or `amd64`) |
+| Accelerator | | `ASL3_ACCEL` (picked automatically: `hvf`, `kvm`, else `tcg`) |
+| Seconds to wait for SSH after boot | | `ASL3_BOOT_TIMEOUT` (360; 1800 under TCG) |
 
-Host forwards bind 127.0.0.1 only. A DUT on the Mac that calls the VM sends to
+A second, independent VM can run next to the default one: give it its own
+`ASL3_CACHE`, `ASL3_IAX_PORT`, `ASL3_SSH_PORT` and `ASL3_DUT_PORT`, and pass the
+same variables to every script (`ssh`, `status`, `down`, and the conformance
+runs, which call `ssh`). For example
+`ASL3_CACHE=/tmp/asl3b ASL3_IAX_PORT=4669 ASL3_SSH_PORT=2322 ASL3_DUT_PORT=4670`.
+
+Host forwards bind 127.0.0.1 only. A DUT on the host that calls the VM sends to
 `127.0.0.1:4569`; inside the VM it appears as `10.0.2.2`, which is the address
 [nodes] gives node 1997, so ASL3 links both ways work. Changing
 `ASL3_IAX_PORT`/`ASL3_SSH_PORT` needs a VM restart (`down` then `up`);
@@ -66,7 +80,7 @@ Host forwards bind 127.0.0.1 only. A DUT on the Mac that calls the VM sends to
 |---|---|---|
 | 1998 | ASL3 hub node (rxchannel `Local/pseudo`, no radio) | `radio@127.0.0.1/1998,NONE` |
 | 1999 | ASL3 hub node (rxchannel `Local/pseudo`, no radio) | `radio@127.0.0.1/1999,NONE` |
-| 1997 | Asterism DUT on the Mac | `radio@10.0.2.2:4570/1997,NONE` |
+| 1997 | Asterism DUT on the host | `radio@10.0.2.2:4570/1997,NONE` |
 | 1996 | fixture for the source-IP test (TEST-NET-1 dummy interface in the VM) | `radio@192.0.2.1/1996,NONE` |
 
 Useful commands (in `reference/asl3/ssh sudo asterisk -rx '...'`):
@@ -83,7 +97,7 @@ Useful commands (in `reference/asl3/ssh sudo asterisk -rx '...'`):
 
 | Field | Value |
 |---|---|
-| Server | `127.0.0.1:4569` (from the Mac) |
+| Server | `127.0.0.1:4569` (from the host) |
 | Username | `asterism-test` |
 | Secret (MD5 auth) | `asterism-test-only-secret-0001` |
 | Number to dial | `1998` or `1999` |
@@ -143,10 +157,36 @@ have changed shape. `reference/asl3/ssh sudo diff -r /etc/asterisk-shipped
   connect these nodes to anyone else's node.
 - QEMU user-mode networking; host forwards bind 127.0.0.1 only.
 
+## Hosts and accelerators
+
+`up` boots the Debian *generic* (not genericcloud) cloud image for the host's
+architecture and picks the accelerator itself:
+
+| Host | Guest | Machine and firmware | Accelerator | Verified |
+|---|---|---|---|---|
+| macOS, Apple Silicon | `debian-13-generic-arm64.qcow2` | `virt`, QEMU's bundled EDK II (`edk2-aarch64-code.fd`, UEFI) | HVF (`kern.hv_support` = 1) | Yes |
+| Linux, x86_64 | `debian-13-generic-amd64.qcow2` | `q35`, QEMU's default SeaBIOS (the image boots from BIOS or UEFI) | KVM (`/dev/kvm` readable and writable) | Yes, in CI (`ubuntu-latest`); first `up` about 80 s |
+| Linux, aarch64 | `debian-13-generic-arm64.qcow2` | `virt`, EDK II | KVM | No |
+| Anything else, or no usable hypervisor | as above | as above | TCG (full emulation) | amd64 guest on an Apple Silicon Mac (`ASL3_ARCH=amd64`) |
+
+Without HVF or KVM, `up` prints a warning and falls back to TCG with a longer
+boot timeout. It is slower and audio timing in the link scenarios is not
+guaranteed to hold; on an Apple Silicon Mac, an amd64 guest under TCG took
+3.6 minutes for a first `up` (1.8 with HVF for arm64) and passed one full
+`conformance-suite` run, but that is not checked regularly. `ASL3_ARCH=amd64` on an Apple Silicon Mac (or
+`ASL3_ACCEL=tcg`) forces this path. A cache directory holds one VM disk for
+one architecture; `up` refuses to reuse a disk made for the other one.
+
+The ASL3 apt packages are published for amd64 and arm64 (Debian 12 and 13),
+per the [ASL3 install guide](https://allstarlink.github.io/install/debian/install/).
+
+On a GitHub-hosted Linux runner, `/dev/kvm` exists but only root may open it;
+the CI job adds GitHub's documented udev rule first
+(`KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"`).
+
 ## Requirements and notes
 
-- Apple Silicon Mac (HVF). Uses the Debian *generic* (not genericcloud) arm64
-  image and QEMU's bundled `edk2-aarch64-code.fd`.
+- Nix (devenv provides QEMU, `mkisofs` and tshark), `ssh`, `curl`.
 - No DAHDI is needed: the stock `node-main` template already uses
   `rxchannel = Local/pseudo` ("No radio (hub)") and `res_timing_timerfd`;
   `dahdi-linux` userspace is installed as a dependency but no kernel module

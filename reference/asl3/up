@@ -1,11 +1,30 @@
 #!/usr/bin/env bash
-# Start the ASL3 reference peer VM (Debian 13 arm64 under QEMU/HVF) and
-# provision it. Idempotent: safe to run again; it re-applies the config.
+# Start the ASL3 reference peer VM (Debian 13 under QEMU: arm64 with HVF on an
+# Apple Silicon Mac, amd64 or arm64 with KVM on Linux) and provision it.
+# Idempotent: safe to run again; it re-applies the config.
 # Run from the repo root:  reference/asl3/up
 . "$(dirname "$0")/lib.sh"
 need_tools "$@"
 
 cd "$CACHE"
+
+ACCEL="$(pick_accel)"
+# Boot wait (seconds) before giving up on SSH; full emulation is far slower.
+if [ "$ACCEL" = tcg ]; then
+  BOOT_TIMEOUT="${ASL3_BOOT_TIMEOUT:-1800}"
+  cat >&2 <<WARN
+************************************************************************
+WARNING: no hardware acceleration for a $ASL3_ARCH guest on this
+$(uname -s)/$HOST_ARCH host: running under TCG (full emulation).
+Boot and ASL3 install will take many times longer, and audio timing in the
+link scenarios may suffer. On Linux, check /dev/kvm exists and is
+read/writable by $(id -un); on macOS, check kern.hv_support.
+************************************************************************
+WARN
+else
+  BOOT_TIMEOUT="${ASL3_BOOT_TIMEOUT:-360}"
+fi
+echo "Guest $ASL3_ARCH on $(uname -s)/$HOST_ARCH, accelerator $ACCEL, cache $CACHE"
 
 # 1. Base image: download once, always verify against Debian's SHA512SUMS.
 if [ ! -f "$DEBIAN_IMAGE" ]; then
@@ -15,19 +34,32 @@ if [ ! -f "$DEBIAN_IMAGE" ]; then
   mv "$DEBIAN_IMAGE.part" "$DEBIAN_IMAGE"
 fi
 [ -f SHA512SUMS ] || curl -sSfL -o SHA512SUMS "$DEBIAN_BASE/SHA512SUMS"
-if [ ! -f "$DEBIAN_IMAGE.verified" ] || [ "$DEBIAN_IMAGE" -nt "$DEBIAN_IMAGE.verified" ]; then
-  grep " $DEBIAN_IMAGE\$" SHA512SUMS | shasum -a 512 -c - \
+if [ ! -f "$DEBIAN_IMAGE.verified" ] || [ "$DEBIAN_IMAGE" -nt "$DEBIAN_IMAGE.verified" ] \
+    || [ SHA512SUMS -nt "$DEBIAN_IMAGE.verified" ]; then
+  grep " $DEBIAN_IMAGE\$" SHA512SUMS | sha512_check \
     || { echo "Checksum mismatch for $DEBIAN_IMAGE; delete it and retry" >&2; exit 1; }
   touch "$DEBIAN_IMAGE.verified"
 fi
 
-# 2. SSH key, overlay disk, EFI vars, cloud-init seed.
+# 2. SSH key, overlay disk, EFI vars (arm64), cloud-init seed.
+# A cache made before guest-arch was recorded holds an arm64 overlay.
+if [ -f "$OVERLAY" ]; then
+  made_for="$(cat "$ARCHFILE" 2>/dev/null || echo arm64)"
+  if [ "$made_for" != "$ASL3_ARCH" ]; then
+    echo "The VM disk in $CACHE is $made_for, not $ASL3_ARCH. Run reference/asl3/down --purge" >&2
+    echo "first, or set ASL3_CACHE to another directory for a second VM." >&2
+    exit 1
+  fi
+fi
 [ -f "$KEY" ] || ssh-keygen -q -t ed25519 -N '' -C asl3-ref -f "$KEY"
 if [ ! -f "$OVERLAY" ]; then
   qemu-img create -q -f qcow2 -F qcow2 -b "$CACHE/$DEBIAN_IMAGE" "$OVERLAY" 12G
+  echo "$ASL3_ARCH" > "$ARCHFILE"
 fi
-QEMU_SHARE="$(dirname "$(dirname "$(command -v qemu-system-aarch64)")")/share/qemu"
-[ -f "$VARS" ] || { cp "$QEMU_SHARE/edk2-arm-vars.fd" "$VARS"; chmod u+w "$VARS"; }
+QEMU_SHARE="$(dirname "$(dirname "$(command -v "$QEMU_BIN")")")/share/qemu"
+if [ "$ASL3_ARCH" = arm64 ]; then
+  [ -f "$VARS" ] || { cp "$QEMU_SHARE/edk2-arm-vars.fd" "$VARS"; chmod u+w "$VARS"; }
+fi
 if [ ! -f "$SEED" ]; then
   rm -rf seed && mkdir seed
   sed "s|__PUBKEY__|$(cat "$KEY.pub")|" "$ASL3_DIR/guest/user-data.in" > seed/user-data
@@ -35,16 +67,27 @@ if [ ! -f "$SEED" ]; then
   mkisofs -quiet -output "$SEED" -volid cidata -joliet -rock seed/user-data seed/meta-data
 fi
 
+# Machine and firmware per architecture. arm64: the "virt" machine with
+# QEMU's bundled EDK II (UEFI). amd64: q35 with QEMU's default SeaBIOS; the
+# Debian generic amd64 image boots from BIOS as well as UEFI.
+if [ "$ACCEL" = tcg ]; then CPU=max; ACCEL_OPT="tcg,thread=multi"; else CPU=host; ACCEL_OPT="$ACCEL"; fi
+case "$ASL3_ARCH" in
+  arm64)
+    MACHINE=(-machine virt -accel "$ACCEL_OPT" -cpu "$CPU"
+      -drive "if=pflash,format=raw,readonly=on,file=$QEMU_SHARE/edk2-aarch64-code.fd"
+      -drive "if=pflash,format=raw,file=$VARS") ;;
+  amd64)
+    MACHINE=(-machine q35 -accel "$ACCEL_OPT" -cpu "$CPU") ;;
+esac
+
 # 3. Boot headless. User-mode networking; host forwards bind 127.0.0.1 only.
 if is_running; then
   echo "VM already running (pid $(cat "$PIDFILE"))"
 else
   rm -f "$PIDFILE"
-  qemu-system-aarch64 \
-    -name asl3-ref -machine virt,accel=hvf -cpu host \
+  "$QEMU_BIN" \
+    -name asl3-ref "${MACHINE[@]}" \
     -smp "$ASL3_CPUS" -m "$ASL3_MEM" \
-    -drive if=pflash,format=raw,readonly=on,file="$QEMU_SHARE/edk2-aarch64-code.fd" \
-    -drive if=pflash,format=raw,file="$VARS" \
     -drive if=virtio,format=qcow2,file="$OVERLAY" \
     -drive if=virtio,format=raw,readonly=on,file="$SEED" \
     -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$ASL3_SSH_PORT-:22,hostfwd=udp:127.0.0.1:$ASL3_IAX_PORT-:4569" \
@@ -57,12 +100,15 @@ fi
 
 # 4. Wait for SSH and cloud-init.
 printf 'Waiting for SSH'
-for _ in $(seq 1 180); do
+t0=$SECONDS
+while [ $((SECONDS - t0)) -lt "$BOOT_TIMEOUT" ]; do
   if vm_ssh true 2>/dev/null; then break; fi
+  is_running || { echo; echo "QEMU exited; see $CONSOLE" >&2; exit 1; }
   printf '.'; sleep 2
 done
 echo
-vm_ssh true || { echo "SSH never came up; see $CONSOLE" >&2; exit 1; }
+vm_ssh true || { echo "SSH never came up within ${BOOT_TIMEOUT}s; see $CONSOLE" >&2; exit 1; }
+echo "SSH up after $((SECONDS - t0)) s"
 vm_ssh 'cloud-init status --wait >/dev/null 2>&1 || true'
 
 # 5. Provision: install ASL3 (first run only), then configure it in the guest
@@ -70,13 +116,17 @@ vm_ssh 'cloud-init status --wait >/dev/null 2>&1 || true'
 #    snippets/. No ASL3 or Asterisk file is copied from this repo.
 vm_ssh 'rm -rf /tmp/asl3-ref && mkdir -p /tmp/asl3-ref/snippets'
 vm_scp_to "$ASL3_DIR/guest/provision.sh" /tmp/asl3-ref/provision.sh
-COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -C "$ASL3_DIR/snippets" -cf - . | vm_ssh 'tar -C /tmp/asl3-ref/snippets -xf -'
+# bsdtar (macOS) would add AppleDouble files without these flags; GNU tar
+# has no --no-mac-metadata.
+TAR_FLAGS=()
+if tar --version 2>/dev/null | grep -q bsdtar; then TAR_FLAGS=(--no-xattrs --no-mac-metadata); fi
+COPYFILE_DISABLE=1 tar ${TAR_FLAGS[@]+"${TAR_FLAGS[@]}"} -C "$ASL3_DIR/snippets" -cf - . | vm_ssh 'tar -C /tmp/asl3-ref/snippets -xf -'
 vm_ssh "sudo ASL3_DUT_PORT=$ASL3_DUT_PORT bash /tmp/asl3-ref/provision.sh"
 
 # 6. Local reference copy of the unmodified packaged config (git-ignored).
 "$ASL3_DIR/fetch-shipped-config"
 
-echo "ASL3 reference peer is up."
+echo "ASL3 reference peer is up ($ASL3_ARCH, $ACCEL)."
 echo "  IAX2: udp 127.0.0.1:$ASL3_IAX_PORT  (VM 4569)"
-echo "  DUT node 1997 expected at Mac udp *:$ASL3_DUT_PORT (VM sees 10.0.2.2:$ASL3_DUT_PORT)"
+echo "  DUT node 1997 expected at host udp 127.0.0.1:$ASL3_DUT_PORT (VM sees 10.0.2.2:$ASL3_DUT_PORT)"
 echo "  SSH : reference/asl3/ssh <command>"

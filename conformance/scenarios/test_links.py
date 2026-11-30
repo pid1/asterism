@@ -356,12 +356,13 @@ def loud_count(frames, threshold: int = 500) -> int:
     return n
 
 
-async def wait_quiet(dut, legs: list[int], quiet_s: float = 3.0, timeout: float = 200.0) -> bool:
+async def wait_quiet(dut, legs: list[int], quiet_s: float = 3.0, timeout: float = 60.0) -> bool:
     """Waits until none of ``legs`` has been keyed for ``quiet_s``. ASL3 speaks
-    link announcements after every connect and disconnect and streams
-    silence to its links meanwhile; after many link changes in a row its
-    transmitter has been seen to stay keyed until its 180 s time-out timer
-    fires, hence the long timeout."""
+    a link announcement after every connect and disconnect (about 10 to 14 s
+    each, queued and played one after another) and streams silence to its
+    links meanwhile. The ``asl3`` fixture starts the scenario with both nodes
+    idle, so only the announcements for this scenario's own two links are
+    left to wait for."""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
     since = loop.time()
@@ -402,9 +403,11 @@ async def test_BR_01_three_legs(make_dut, make_peer, asl3, details):
     asl3_addr = _asl3_addr()
     windows = {}
     for name, node in (("1998 talks", "1998"), ("client talks", None), ("1999 talks", "1999")):
+        tq = time.monotonic()
         quiet = await wait_quiet(dut, legs)
         details.setdefault("quiet_before", {})[name] = quiet
-        assert quiet, "ASL3 kept transmitting for 200 s (see docs/conformance.md: stuck keyed hub)"
+        details.setdefault("quiet_wait_s", {})[name] = round(time.monotonic() - tq, 1)
+        assert quiet, "ASL3 kept transmitting for 60 s (see docs/conformance.md: queued link announcements)"
         t = time.time()
         if node is None:
             await call.send_tone(1000, 2.0)

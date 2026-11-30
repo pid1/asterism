@@ -52,6 +52,7 @@ All commands run inside `devenv shell` (or as `devenv shell -- <command>`).
 | `check-firmware` | `cargo clippy -D warnings` for `firmware/`, with and without the E290's `display` feature |
 | `tests` | `cargo test --workspace` (host). `devenv test` runs `check` and `tests` |
 | `conformance` | pytest in `conformance/` |
+| `conformance-suite` | Every DUT scenario against a fresh `asterism-host` and the running ASL3 VM (`reference/asl3/up`); unexpected skips fail. CI's `links` job |
 | `esp-setup` | Install the Xtensa Rust toolchain (once) |
 | `build-firmware [board] [cargo options]` | Build a board's firmware, `e290` (default) or `generic` (cargo options such as `--features display` are passed on), plus a merged image; fails if an image contains a value from `firmware/secrets.toml`, or if the check's self-test (planted dummy values) is not caught |
 | `flash [board] [--no-provision]` | Build, flash and provision NVS from `firmware/secrets.toml` (default `e290`); set `ESPFLASH_PORT` to pick the port |
