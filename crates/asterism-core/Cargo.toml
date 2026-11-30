@@ -1,6 +1,6 @@
 [package]
 name = "asterism-core"
-version = "0.1.0"
+version.workspace = true
 description = "Sans-IO IAX2 (RFC 5456) node core for the Asterism AllStarLink-compatible node: wire layer, call tokens, reliability, jitter buffer, conference bridge and G.711"
 edition.workspace = true
 license.workspace = true

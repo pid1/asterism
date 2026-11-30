@@ -1,16 +1,20 @@
 # Installation
 
-Asterism is in early development and there are no release images yet. This
-page covers flashing a development build onto a supported board and putting
-your settings on it. Installing a released image from a browser or from your
-phone is planned. If you use an AI coding agent, it can do all of this for
-you: see [Install with your AI agent](agent-install.md).
+Asterism is in early development. This page covers two ways onto a board:
+flashing a release image with Python alone, or building from source. No
+release has been published yet; the release workflow builds the generic
+ESP32-S3 image, which has not yet been verified on hardware (see
+[ESP32-S3, generic](platforms/esp32-s3-generic.md)). Installing from a
+browser or from your phone is planned. If you use an AI coding agent, it can
+do all of this for you: see [Install with your AI agent](agent-install.md).
 
 ## What you need
 
-- macOS or Linux with [Nix](https://nixos.org/download) and
-  [devenv](https://devenv.sh);
-- a supported board (see [Platforms](platforms/)) and a USB-C **data** cable;
+- macOS or Linux with Python 3.10 or newer (for a release image), or with
+  [Nix](https://nixos.org/download) and [devenv](https://devenv.sh) (to
+  build from source);
+- a board (see [Platforms](platforms/)) and a USB-C **data** cable. A release
+  image needs an ESP32-S3 with 16 MB of flash and 8 MB of octal PSRAM;
 - a 2.4 GHz Wi-Fi network name and passphrase;
 - your AllStarLink node number, the node's password from the AllStarLink
   portal, and the IAX2 port on the node's server record (4569 unless you
@@ -19,7 +23,64 @@ you: see [Install with your AI agent](agent-install.md).
   the board, on that port. Without it the node still registers and LAN
   callers can reach it.
 
-## Flash and provision
+## Install a release image
+
+A release carries the generic ESP32-S3 firmware as a merged image (flashed at
+offset 0x0), the separate bootloader, partition table and app images,
+`SHA256SUMS`, and build provenance. You need no Rust toolchain, ESP-IDF or
+devenv: provisioning uses `firmware/tools/provision.py` from the release's
+source with two pinned Python packages (`requirements-provision.txt`:
+esp-idf-nvs-partition-gen 0.1.9, esptool 5.6.0).
+
+1. Download the release's `asterism-esp32s3-generic-<version>-merged.bin`
+   and `SHA256SUMS`, and its source (the "Source code" archive, or `git
+   clone --branch v<version> https://github.com/pid1/asterism`). Check the
+   download, and optionally its provenance with the GitHub CLI:
+
+   ```sh
+   shasum -a 256 -c SHA256SUMS --ignore-missing
+   gh attestation verify asterism-esp32s3-generic-<version>-merged.bin --repo pid1/asterism
+   ```
+
+2. In the source directory, install the pinned tools into a virtual
+   environment:
+
+   ```sh
+   python3 -m venv .venv
+   .venv/bin/pip install -r firmware/tools/requirements-provision.txt
+   ```
+
+3. Flash the merged image at offset 0 (it writes the bootloader, partition
+   table and app, and **erases any settings already on the board**):
+
+   ```sh
+   .venv/bin/esptool --chip esp32s3 write-flash 0x0 asterism-esp32s3-generic-<version>-merged.bin
+   ```
+
+   With espflash instead: `espflash write-bin 0x0 asterism-esp32s3-generic-<version>-merged.bin`.
+   Add `--port <port>` to either if you have several boards.
+
+4. Write your settings, from a secrets file you fill in yourself:
+
+   ```sh
+   cp firmware/secrets.toml.example firmware/secrets.toml
+   chmod 600 firmware/secrets.toml
+   $EDITOR firmware/secrets.toml          # Wi-Fi, node number, node password, port
+   .venv/bin/python firmware/tools/provision.py
+   ```
+
+   `provision.py` builds the NVS image and writes it at 0x9000 with esptool
+   (espflash if it is on your PATH; `--flasher esptool` forces esptool). It
+   asks on the terminal for anything missing, with hidden input for secrets.
+
+5. Watch it boot: `.venv/bin/python firmware/tools/monitor.py` (Ctrl+C
+   quits). See [What a good boot looks like](#what-a-good-boot-looks-like);
+   the first line says `on generic ESP32-S3`.
+
+To update a board that is already provisioned, flash only the app image at
+`0x20000` (`asterism-esp32s3-generic-<version>-app.bin`); the settings stay.
+
+## Build, flash and provision from source
 
 ```sh
 git clone https://github.com/pid1/asterism && cd asterism
@@ -28,7 +89,7 @@ esp-setup                 # once per machine
 cp firmware/secrets.toml.example firmware/secrets.toml
 chmod 600 firmware/secrets.toml
 $EDITOR firmware/secrets.toml   # Wi-Fi, node number, node password, port
-flash e290                # build, flash, then write your settings to the board
+flash e290                # or: flash generic. Build, flash, then write your settings
 monitor                   # restart it and watch it boot; Ctrl+C quits
 ```
 
@@ -44,7 +105,7 @@ password back. Encrypted storage is planned for release builds.
 
 | Command | What it does |
 |---|---|
-| `flash e290` | Builds, flashes bootloader, partition table and app, then provisions |
+| `flash e290`, `flash generic` | Builds, flashes bootloader, partition table and app, then provisions |
 | `flash e290 --no-provision` | Flashes the app only; the settings already on the board stay |
 | `provision` | Writes the settings again without rebuilding or touching the app |
 
@@ -112,7 +173,9 @@ buttons needed.
 | `config: not provisioned (no Wi-Fi settings in NVS)` | The board has no settings (new, or erased). Run `provision` |
 | `Wi-Fi bring-up failed` and a restart 30 s later | Wrong network name or passphrase, or a 5 GHz-only network. Fix `firmware/secrets.toml` and run `provision` |
 | `registration: failed (...)` | `HTTP status` or `server refused`: check the node password and that `iax_port` matches the server record in the portal. `transport`: no internet or DNS from the board. The node keeps retrying (5 s, doubling to 5 min) |
-| `provision: error: ESP-IDF's NVS partition generator was not found` | Run `build-firmware` once; embuild installs ESP-IDF's Python tools |
+| `provision: error: ESP-IDF's NVS partition generator was not found` | Run `provision.py` with the Python where you installed `requirements-provision.txt` (`.venv/bin/python`), or, in devenv, run `build-firmware` once; embuild installs ESP-IDF's Python tools |
+| A generic board restarts in a loop with `Failed to init external RAM!` or `Detected size(…) smaller than the size in the binary image header` | The board does not have 8 MB of octal PSRAM and 16 MB of flash; the generic image does not support it (see [ESP32-S3, generic](platforms/esp32-s3-generic.md)) |
+| A generic board shows nothing on its serial port | You are on a USB-to-UART bridge port (labelled UART on a DevKitC); the log is on the ESP32-S3's own USB port |
 | `provision: error: missing ... and no terminal to ask on` | Run `provision` in a terminal, or add the keys to `firmware/secrets.toml` |
 | `command *3… refused: node … not found` | The node has no AllStarLink DNS record (not registered), or the DNS query failed (`status: dns … failed N`). With `(not in link_allowlist)`, the allowlist blocked it |
 | `config: link_allowlist must be comma-separated node numbers` | Fix `link_allowlist` in `firmware/secrets.toml` and run `provision` |
@@ -121,7 +184,7 @@ buttons needed.
 ## Erasing a board
 
 ```sh
-espflash erase-flash
+espflash erase-flash                       # or: .venv/bin/esptool --chip esp32s3 erase-flash
 ```
 
 This removes the firmware and every setting, including the Wi-Fi passphrase

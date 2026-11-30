@@ -2,8 +2,16 @@
 
 let
   root = config.env.DEVENV_ROOT;
-  # Boards that have a firmware crate, firmware/asterism-<board>.
+  # Boards that have a firmware crate: e290 (firmware/asterism-e290) and
+  # generic (firmware/asterism-esp32s3-generic, the release build).
   defaultBoard = "e290";
+  # Sets $crate from $board.
+  boardCrate = ''
+    case "$board" in
+      generic) crate=asterism-esp32s3-generic ;;
+      *) crate="asterism-$board" ;;
+    esac
+  '';
 in
 {
   # Rust comes from rustup, not from Nix: the ESP32-S3 needs the Xtensa fork
@@ -53,6 +61,7 @@ in
       # rustfmt from the pinned host toolchain, so this works before esp-setup.
       host_toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
       (cd firmware && RUSTUP_TOOLCHAIN="$host_toolchain" cargo fmt --all --check)
+      python firmware/tools/version.py >/dev/null   # one version for both workspaces
       echo "✓ check passed (host fmt + clippy, firmware fmt). Firmware clippy: check-firmware"
     '';
 
@@ -73,17 +82,25 @@ in
     '';
 
     # build-firmware [board]   (default e290)
-    # The image holds no credentials (config is in NVS); when a secrets file
-    # exists, the build is checked for its values.
+    # Writes the app image, partitions.bin and a merged image (bootloader,
+    # partition table and app, flashed at 0x0). The images hold no
+    # credentials (config is in NVS); when a secrets file exists, the build is
+    # checked for its values, and the check itself is tested with dummy ones.
     build-firmware.exec = ''
       set -e
       board="''${1:-${defaultBoard}}"
+      ${boardCrate}
       cd "${root}/firmware"
-      cargo build --release -p "asterism-$board"
+      cargo build --release -p "$crate"
       out=target/xtensa-esp32s3-espidf/release
-      espflash save-image --chip esp32s3 "$out/asterism-$board" "$out/asterism-$board.bin" >/dev/null
-      python tools/check_image_secrets.py "$out/asterism-$board" "$out/asterism-$board.bin" "$out/bootloader.bin"
-      echo "✓ firmware/$out/asterism-$board"
+      espflash save-image -S --chip esp32s3 "$out/$crate" "$out/$crate.bin" >/dev/null
+      espflash partition-table -S --to-binary -o "$out/partitions.bin" partitions.csv
+      espflash save-image -S --chip esp32s3 --merge --skip-padding \
+        --bootloader "$out/bootloader.bin" --partition-table partitions.csv \
+        "$out/$crate" "$out/$crate-merged.bin" >/dev/null
+      python tools/check_image_secrets.py "$out/$crate" "$out/$crate.bin" "$out/$crate-merged.bin" "$out/bootloader.bin"
+      python tools/check_image_secrets_selftest.py "$out/$crate.bin" "$out/$crate-merged.bin"
+      echo "✓ firmware/$out/$crate"
     '';
 
     # flash [board] [--no-provision]   (default e290). Builds, flashes
@@ -99,14 +116,15 @@ in
           *) board="$a" ;;
         esac
       done
+      ${boardCrate}
       cd "${root}/firmware"
       if [ "$provision" = 1 ]; then python tools/provision.py --check; fi
-      cargo build --release -p "asterism-$board"
+      cargo build --release -p "$crate"
       out=target/xtensa-esp32s3-espidf/release
       espflash flash --non-interactive \
         --bootloader "$out/bootloader.bin" \
         --partition-table partitions.csv \
-        "$out/asterism-$board"
+        "$out/$crate"
       if [ "$provision" = 1 ]; then python tools/provision.py; fi
     '';
 
@@ -153,8 +171,8 @@ in
     echo "  tests            cargo test --workspace   (devenv test runs check + tests)"
     echo "  conformance      pytest in conformance/"
     echo "  esp-setup        install the Xtensa Rust toolchain (once)"
-    echo "  build-firmware   build a board's firmware (default ${defaultBoard})"
-    echo "  flash            build, flash and provision a board (default ${defaultBoard})"
+    echo "  build-firmware   build a board's firmware: e290 (default) or generic"
+    echo "  flash            build, flash and provision a board: e290 (default) or generic"
     echo "  provision        write Wi-Fi and node settings to the board's NVS"
     echo "  monitor          restart the board and show its serial output (Ctrl+C quits)"
     echo ""

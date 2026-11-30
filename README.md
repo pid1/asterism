@@ -43,6 +43,9 @@ Today:
   binary per board.
 - **Boots on the Heltec Vision Master E290** and reports chip, flash, PSRAM and
   heap over USB.
+- **Builds a generic ESP32-S3 image** for any board with 16 MB of flash and
+  8 MB of octal PSRAM, the image releases ship. It builds in CI; hardware
+  verification is pending.
 - **Runs as an AllStarLink node** on Wi-Fi: registers over HTTPS (certificate
   checked against ESP-IDF's CA bundle) and accepts IAX2 clients, with call
   tokens and MD5, into a bridge of up to eight legs.
@@ -84,15 +87,18 @@ file or a hidden prompt yourself; they never go through the chat.
 
 ### Or do it by hand
 
-Development builds only for now. With [Nix](https://nixos.org) and
-[devenv](https://devenv.sh) installed:
+No release has been published yet. Release images (the generic ESP32-S3
+build) are flashed and provisioned with Python alone, no Rust toolchain: see
+[Installation](docs/installation.md#install-a-release-image). To build from
+source, with [Nix](https://nixos.org) and [devenv](https://devenv.sh)
+installed:
 
 ```sh
 git clone https://github.com/pid1/asterism && cd asterism
 devenv shell
 esp-setup          # once: the Xtensa Rust toolchain
 cp firmware/secrets.toml.example firmware/secrets.toml   # then edit it yourself
-flash e290         # build, flash, and write your settings to the board
+flash e290         # build, flash, and write your settings (or: flash generic)
 monitor            # restart the board and watch it boot (Ctrl+C quits)
 ```
 

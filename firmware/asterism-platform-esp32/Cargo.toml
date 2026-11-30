@@ -1,6 +1,6 @@
 [package]
 name = "asterism-platform-esp32"
-version = "0.1.0"
+version.workspace = true
 description = "Asterism on ESP32 (ESP-IDF, std): node thread, UDP, HTTPS registration and token validation, NVS config"
 edition.workspace = true
 license.workspace = true

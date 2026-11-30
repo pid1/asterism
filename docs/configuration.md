@@ -34,6 +34,7 @@ The node password and Wi-Fi passphrase are never printed by the firmware, by
 | `test_may_command` | `test_may_cmd` (u8) | no | `true` lets the test client run DTMF link commands (`*1`, `*2`, `*3`, `*70`, `*76`). Default `false` |
 | `link_allowlist` | `link_allow` | no | Comma-separated node numbers. When set, the node links out only to these nodes and accepts inbound node links only from them. Unset: no restriction |
 | `echo_test` | `echo_test` (u8) | no | `true` adds an echo leg: a single caller hears itself 1 s after it stops talking. Testing only |
+| `status_led_gpio` | `status_led_gpio` (u8) | no | Generic ESP32-S3 build only: the GPIO of a plain status LED (lit when high), which then blinks once a second. One of 1, 2, 4 to 18, 21, 38 to 42, 47, 48. Unset: no LED, no GPIO touched. The E290 build ignores it (its LED is fixed) |
 
 NVS keys are limited to 15 characters, hence the shorter names for the test
 client and the link settings. `provision` refuses a `link_allowlist` that is
@@ -133,11 +134,25 @@ provision --port /dev/cu.usbmodem1101
 ```
 
 `provision` builds an NVS partition image with ESP-IDF's NVS partition
-generator (`esp_idf_nvs_partition_gen` 0.1.9, from the Python environment
-that embuild installs with ESP-IDF in `firmware/.embuild`, so run
-`build-firmware` once first) and writes it to the `nvs` partition (offset
-0x9000, 64 KiB, from `firmware/partitions.csv`) with `espflash write-bin`.
-The app is not touched. The board restarts and reads the new settings.
+generator (`esp_idf_nvs_partition_gen` 0.1.9) and writes it to the `nvs`
+partition (offset 0x9000, 64 KiB, from `firmware/partitions.csv`) with
+`espflash write-bin`, or `esptool write-flash` when espflash is not on the
+PATH (`--flasher esptool|espflash` picks one). The app is not touched. The
+board restarts and reads the new settings.
+
+The generator comes from the Python that runs `provision.py` if it has it,
+otherwise from the Python environment embuild installs with ESP-IDF in
+`firmware/.embuild` (so in devenv, run `build-firmware` once first). Without
+devenv or a build, for example to provision a release image, install the
+pinned tools and run the script directly:
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -r firmware/tools/requirements-provision.txt
+.venv/bin/python firmware/tools/provision.py [--secrets PATH] [--port P]
+```
+
+Both routes build the same image byte for byte.
 
 The generated CSV and image hold your secrets. They are written to a private
 temporary directory that is deleted when `provision` exits, also on errors

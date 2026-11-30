@@ -42,14 +42,14 @@ toolchain from scratch, delete `firmware/.embuild` and `firmware/target`.
 
 | Command | What it does |
 |---|---|
-| `check` | `cargo fmt --check` and `cargo clippy --all-targets -D warnings` on the host workspace, `cargo fmt --check` on firmware |
+| `check` | `cargo fmt --check` and `cargo clippy --all-targets -D warnings` on the host workspace, `cargo fmt --check` on firmware, and `firmware/tools/version.py` (one version for both workspaces; see [Versions and releases](#versions-and-releases)) |
 | `check-firmware` | `cargo clippy -D warnings` on the firmware workspace |
 | `tests` | `cargo test --workspace` (host); extra arguments are passed on. Not `test`, which is a shell builtin. `devenv test` runs `check` then `tests` |
 | `conformance` | `python -m pytest` in `conformance/`; extra arguments are passed on |
 | `esp-setup` | Installs the Xtensa Rust toolchain with espup |
-| `build-firmware [board]` | Release build of `firmware/asterism-<board>` (default `e290`), then `firmware/tools/check_image_secrets.py`: fails if the ELF, app image or bootloader contains a credential from `firmware/secrets.toml` |
-| `flash [board] [--no-provision]` | Builds, flashes bootloader, `partitions.csv` and the app with espflash, then runs `provision`. `--no-provision` flashes the app only |
-| `provision` | `firmware/tools/provision.py`: writes the settings from `firmware/secrets.toml` (asking for missing ones on a terminal) into the `nvs` partition with `espflash write-bin`. `--secrets PATH`, `--port P`, `--check` |
+| `build-firmware [board]` | Release build of a board's crate: `e290` (default, `firmware/asterism-e290`) or `generic` (`firmware/asterism-esp32s3-generic`). Writes the app image `<crate>.bin`, `partitions.bin` and `<crate>-merged.bin` (bootloader, partition table and app, flashed at 0x0). Then `firmware/tools/check_image_secrets.py` fails if the ELF, app image, merged image or bootloader contains a credential from `firmware/secrets.toml`, and `check_image_secrets_selftest.py` plants dummy credentials in copies of the images and fails unless the check catches every one |
+| `flash [board] [--no-provision]` | Builds, flashes bootloader, `partitions.csv` and the app with espflash, then runs `provision`. `--no-provision` flashes the app only. `board` as for `build-firmware` |
+| `provision` | `firmware/tools/provision.py`: writes the settings from `firmware/secrets.toml` (asking for missing ones on a terminal) into the `nvs` partition with `espflash write-bin` (or esptool). `--secrets PATH`, `--port P`, `--check`, `--flasher`. Also runs without devenv from a virtual environment with `firmware/tools/requirements-provision.txt` |
 | `monitor` | Restarts the board and shows its serial output from the boot log on (`firmware/tools/monitor.py`). `--seconds N` stops after N seconds, `--log FILE` saves a copy, `--port P` picks the port. Ctrl+C quits |
 
 Run any of them without entering the shell with `devenv shell -- <command>`.
@@ -85,7 +85,7 @@ Node links against the reference peer: run the host as node 1997 on UDP 4570
 ## Firmware
 
 ```sh
-build-firmware e290
+build-firmware e290              # or generic
 flash e290                       # picks the port, or set ESPFLASH_PORT
 monitor
 ```
@@ -101,6 +101,11 @@ The firmware workspace's settings:
 | `firmware/.cargo/config.toml` | Target `xtensa-esp32s3-espidf`, `ldproxy` linker, build-std, the ESP-IDF version, where ESP-IDF is installed |
 | `firmware/sdkconfig.defaults` | ESP-IDF options: 16 MB flash (QIO), 8 MB octal PSRAM, USB Serial/JTAG console, CA bundle, task stacks |
 | `firmware/partitions.csv` | Flash layout, passed to espflash by `flash` |
+
+Every board crate shares one `sdkconfig.defaults` and one `partitions.csv`:
+the boards so far are all 16 MB flash, 8 MB octal PSRAM ESP32-S3s, and one
+ESP-IDF build in `firmware/target` serves every crate. Board differences
+(pins, LED, display) live in the board crate.
 | `firmware/espflash.toml` | Flash mode, size and frequency for espflash |
 
 ### Flash layout
@@ -146,7 +151,11 @@ reads no secrets, and `build-firmware` checks every image for the values in
 ### Firmware structure
 
 `firmware/asterism-platform-esp32` is the ESP32 platform library;
-`firmware/asterism-e290` is the thin board binary (pins, boot report, LED).
+`firmware/asterism-e290` is the thin board binary for the E290 (pins, boot
+report, LED), and `firmware/asterism-esp32s3-generic` the one for any
+ESP32-S3 with 16 MB flash and 8 MB octal PSRAM (no fixed pins; an optional
+status LED from `status_led_gpio`; it shares the E290's boot report). The
+generic one is what releases ship.
 
 | Thread | Core, priority | What it does |
 |---|---|---|
@@ -172,7 +181,9 @@ buffers in PSRAM).
 | esp-idf-hal | 0.48.0 | `firmware/Cargo.toml` |
 | esp-idf-sys | 0.39.0 | `firmware/Cargo.toml` |
 | embuild | 0.33.7 | `firmware/Cargo.toml` |
-| esp-idf-nvs-partition-gen (used by `provision`) | 0.1.9 | ESP-IDF v5.5.5's Python environment in `firmware/.embuild` |
+| esp-idf-nvs-partition-gen (used by `provision`) | 0.1.9 | ESP-IDF v5.5.5's Python environment in `firmware/.embuild`; `firmware/tools/requirements-provision.txt` for use without devenv |
+| esptool (flashing and provisioning without devenv) | 5.6.0 | `firmware/tools/requirements-provision.txt` |
+| GitHub Actions | by full commit SHA, version in a comment | `.github/workflows/*.yml` |
 | nixpkgs | nixpkgs-unstable, locked in `devenv.lock` | `devenv.yaml` |
 | espflash | 4.7.0 | nixpkgs |
 | espup | 0.19.0 | nixpkgs |
@@ -186,6 +197,39 @@ ESP-IDF v5.5.5 is esp-idf-sys 0.39's default. ESP-IDF v6 is supported by those
 crates too, but switches the C library to picolibc and needs
 `--cfg espidf_picolibc` in the rustflags; moving to it is a deliberate change.
 The four ESP crates move together.
+
+## Versions and releases
+
+Asterism has one version, `[workspace.package] version` in the root
+`Cargo.toml`. Every host crate inherits it (`version.workspace = true`). The
+firmware workspace cannot inherit across workspaces, so `firmware/Cargo.toml`
+repeats it and its crates inherit that; `check` runs
+`firmware/tools/version.py`, which fails if the two differ or a crate sets
+its own. The firmware logs it at boot (`Asterism 0.1.0 on …`).
+
+A release is the generic ESP32-S3 firmware (`asterism-esp32s3-generic`),
+built by `.github/workflows/release.yml`. Board builds such as the E290 stay
+in the repo but are not release artifacts. The workflow builds from scratch
+(no cache), runs the image secret check and its self-test on the files it
+ships, writes `SHA256SUMS`, records build provenance with GitHub artifact
+attestations, and creates a **draft** release with the merged image, the
+app, bootloader and partition table images, the ELF and `SHA256SUMS`.
+
+### Cutting a release
+
+1. Bump the version in both `Cargo.toml` and `firmware/Cargo.toml` (and the
+   lock files: `cargo update -w` in the root and in `firmware/`), run
+   everything CI runs, and merge that change to `main`.
+2. Optional: run the Release workflow by hand on `main` (Actions → Release
+   → Run workflow). That dry run builds and uploads the files as a workflow
+   artifact and creates no release.
+3. Tag the merge commit and push the tag: `git tag -s v<version> && git push
+   origin v<version>`. The workflow refuses a tag that is not
+   `v<version>`.
+4. Review the draft release: the notes (from `.github/release-notes.md`,
+   with the checksums appended), the attached files, and the provenance
+   (`gh attestation verify <file> --repo pid1/asterism`). Edit the notes
+   for anything new in this release, then publish it.
 
 ## Fuzzing
 

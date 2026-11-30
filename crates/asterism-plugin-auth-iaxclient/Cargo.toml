@@ -1,6 +1,6 @@
 [package]
 name = "asterism-plugin-auth-iaxclient"
-version = "0.1.0"
+version.workspace = true
 description = "Asterism Auth plugin: named IAX2 clients with MD5 challenge/response"
 edition.workspace = true
 license.workspace = true

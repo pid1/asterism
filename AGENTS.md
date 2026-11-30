@@ -25,6 +25,7 @@ checks behavior against a real ASL3 reference peer (`reference/asl3`).
 | `crates/asterism-core` | Platform-agnostic core: IAX2, call tokens, μ-law, traits |
 | `firmware/` | Separate Cargo workspace for ESP32 boards (Xtensa `esp` toolchain, ESP-IDF via embuild) |
 | `firmware/asterism-e290` | Heltec Vision Master E290 firmware |
+| `firmware/asterism-esp32s3-generic` | Generic ESP32-S3 firmware (16 MB flash, 8 MB octal PSRAM): the release build |
 | `conformance/` | pytest harness and packet captures |
 | `reference/asl3` | The ASL3 reference peer (QEMU VM) |
 | `fuzz/` | cargo-fuzz targets (own workspace, nightly) |
@@ -46,12 +47,12 @@ All commands run inside `devenv shell` (or as `devenv shell -- <command>`).
 
 | Command | Description |
 |---------|-------------|
-| `check` | `cargo fmt --check` + `cargo clippy -D warnings` (host), `cargo fmt --check` (firmware) |
+| `check` | `cargo fmt --check` + `cargo clippy -D warnings` (host), `cargo fmt --check` (firmware), one version for both workspaces (`firmware/tools/version.py`) |
 | `check-firmware` | `cargo clippy -D warnings` for `firmware/` |
 | `tests` | `cargo test --workspace` (host). `devenv test` runs `check` and `tests` |
 | `conformance` | pytest in `conformance/` |
 | `esp-setup` | Install the Xtensa Rust toolchain (once) |
-| `build-firmware [board]` | Build a board's firmware (default `e290`); fails if the image contains a value from `firmware/secrets.toml` |
+| `build-firmware [board]` | Build a board's firmware, `e290` (default) or `generic`, plus a merged image; fails if an image contains a value from `firmware/secrets.toml`, or if the check's self-test (planted dummy values) is not caught |
 | `flash [board] [--no-provision]` | Build, flash and provision NVS from `firmware/secrets.toml` (default `e290`); set `ESPFLASH_PORT` to pick the port |
 | `provision` | Write Wi-Fi and node settings to the board's NVS partition, no rebuild |
 | `monitor` | Restarts the board and shows its serial output; blocks until Ctrl+C (`--seconds N`, `--log FILE`, `--port P`) |
@@ -128,10 +129,14 @@ check
 tests
 conformance
 build-firmware e290     # when you touched firmware/ or anything it links
+build-firmware generic  # likewise
 check-firmware          # likewise
 ```
 
-CI (`.github/workflows/tests.yml`) runs the same devenv scripts. A firmware
+CI (`.github/workflows/tests.yml`) runs the same devenv scripts. Releases
+(`.github/workflows/release.yml`, on a `v*` tag) ship only the generic
+build, as a draft for the maintainer to publish; never push a tag or
+publish a release yourself. A firmware
 change that was not flashed and watched on a real board must say so in the PR.
 
 ### 6. Keep Docs in Sync

@@ -1,6 +1,6 @@
 [package]
 name = "asterism-plugin-lookup-asl-dns"
-version = "0.1.0"
+version.workspace = true
 description = "Asterism NodeLookup plugin: AllStarLink node records under nodes.allstarlink.org (parser and TTL cache)"
 edition.workspace = true
 license.workspace = true

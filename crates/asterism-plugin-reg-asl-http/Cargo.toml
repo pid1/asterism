@@ -1,6 +1,6 @@
 [package]
 name = "asterism-plugin-reg-asl-http"
-version = "0.1.0"
+version.workspace = true
 description = "Asterism plugin: AllStarLink HTTPS node registration (request body, response parser, retry scheduler), sans-IO"
 edition.workspace = true
 license.workspace = true

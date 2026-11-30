@@ -1,6 +1,6 @@
 [package]
 name = "asterism-plugin-auth-asl-node"
-version = "0.1.0"
+version.workspace = true
 description = "Asterism Auth plugin: inbound AllStarLink node links (user radio) checked against the node lookup"
 edition.workspace = true
 license.workspace = true

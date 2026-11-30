@@ -7,6 +7,10 @@ members = ["crates/*"]
 exclude = ["firmware", "fuzz"]
 
 [workspace.package]
+# The release version, for both workspaces: firmware/Cargo.toml repeats it
+# (`check` fails if they differ) and a release tag is v<this>. See
+# docs/development.md, "Cutting a release".
+version = "0.1.0"
 edition = "2021"
 license = "BSD-3-Clause"
 repository = "https://github.com/pid1/asterism"

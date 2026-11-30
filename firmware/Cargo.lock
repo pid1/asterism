@@ -66,6 +66,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "asterism-esp32s3-generic"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "asterism-platform-esp32",
+ "embuild",
+ "esp-idf-svc",
+ "log",
+]
+
+[[package]]
 name = "asterism-platform-esp32"
 version = "0.1.0"
 dependencies = [
