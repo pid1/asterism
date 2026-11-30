@@ -114,7 +114,8 @@ in
       echo "✓ firmware/$out/$crate"
     '';
 
-    # flash [board] [--no-provision]   (default e290). Builds, flashes
+    # flash [board] [--no-provision] [cargo options]   (default e290), e.g.
+    # `flash e290 --features display --no-provision`. Builds, flashes
     # bootloader, partition table and app, then provisions NVS from
     # firmware/secrets.toml (asking for anything missing). Set ESPFLASH_PORT to
     # skip port selection.

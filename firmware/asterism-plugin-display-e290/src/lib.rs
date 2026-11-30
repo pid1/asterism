@@ -11,8 +11,9 @@
 //!   newest, and refreshes the panel when the refresh policy says so. The
 //!   20 ms node thread on core 1 never touches the panel or waits for it.
 //!
-//! Not verified on hardware yet: see the bring-up checklist on the
-//! platform page (docs/platforms/heltec-e290.md).
+//! Driven on hardware (refresh timing, frames identical to the host render,
+//! no late ticks); what the panel shows has not been checked by eye yet. See
+//! the bring-up results on the platform page (docs/platforms/heltec-e290.md).
 
 pub mod ssd1680;
 

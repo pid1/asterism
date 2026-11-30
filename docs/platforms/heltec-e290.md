@@ -32,7 +32,7 @@ The reference board for Asterism's first version. Firmware crate:
 | Static node table (`nodes`), `dns_domain` | Verified on hardware (outbound and inbound links through a table entry; DNS under another domain) |
 | Same-NAT rule (`allow_same_nat`) | Verified on hardware with the scripted peer (accepted from the LAN when on, refused when off); one router observed |
 | LED heartbeat | Firmware toggles the LED every second; not yet checked by eye |
-| E-ink status screen (`asterism-plugin-display-e290`, `display` feature, off by default) | Built; never run on hardware (see [E-ink status screen](#e-ink-status-screen)) |
+| E-ink status screen (`asterism-plugin-display-e290`, `display` feature, off by default) | Driven on hardware 2026-11-30: BUSY timing, full and partial refreshes, frames identical to the host render, deferral while keyed, no tick later than 5 ms. **What the panel shows has not been checked by eye yet** (see [Bring-up results](#bring-up-results-2026-11-30)) |
 | SX1262 mesh receive (Meshtastic, MeshCore) | Planned, optional |
 | BLE onboarding, encrypted NVS, web UI, OTA | Planned |
 
@@ -330,9 +330,10 @@ boot.
 ## E-ink status screen
 
 Built with `--features display`; default builds and releases have no
-display code. **The panel driver has never run on hardware**: everything in
-this section is from documentation, and the bring-up checklist below is how
-it gets verified.
+display code. The driver has run on the E290 (see [Bring-up
+results](#bring-up-results-2026-11-30)); the panel's picture itself has not
+been looked at yet, so orientation, column offset, ghosting and how clean a
+partial refresh looks are still open.
 
 ### The panel
 
@@ -366,18 +367,18 @@ runs without it.
 For whoever has the board. Record results on this page with the date, then
 move the status row above to *Verified on hardware*.
 
-1. **Build and flash.** `flash` builds without the feature, so build and
-   flash the app by hand; NVS (the provisioned settings) is left as it is:
+1. **Build and flash.** NVS (the provisioned settings) is left as it is:
 
    ```sh
-   build-firmware e290 --features display
-   cd firmware && espflash flash --non-interactive \
-     --bootloader target/xtensa-esp32s3-espidf/release/bootloader.bin \
-     --partition-table partitions.csv \
-     target/xtensa-esp32s3-espidf/release/asterism-e290
+   flash e290 --features display --no-provision
    ```
 
    Then start `monitor --seconds 900 --log display.log` in the background.
+   Every refresh logs, besides its timing, `display: frame fnv1a 0x… (panel
+   RAM fnv1a 0x…); scene …`. Paste the scene into `cargo run -p
+   asterism-plugin-display-status --example frame-checksum -- '<scene>'`
+   (add `--pbm frame.pbm` to see it): the checksum must match the board's.
+   That checks the rendering on the board, not what the panel shows.
 2. **First image.** The log shows `display: e-ink status screen on (SSD1680,
    SPI 4 MHz, ...)`, then `display: full refresh N ms (...)`. The panel
    flashes and shows the *Starting* screen (callsign and node number, then
@@ -420,6 +421,40 @@ move the status row above to *Verified on hardware*.
    task checks Wi-Fi every 10 s and waits out each reconnect attempt), and
    the node screen should return once Wi-Fi is back. After `espflash erase-flash` and a flash without provisioning, the
    *Not provisioned* screen should show.
+
+### Bring-up results (2026-11-30)
+
+Firmware 0.1.0 at main with this change, `--features display`. For link
+changes without touching another owner's node, the board ran as the ASL3
+reference VM's private node 1997 (unregistered, static table entry for
+1998, as in [Manual check](#manual-check-an-asl3-node-linking-in)); a LAN
+test client stayed connected and linked and unlinked 1998 every 9 s,
+25 times, with a 2 s tone every fourth cycle (about 10 minutes, 55
+refreshes).
+
+Measured from the board (no panel inspection):
+
+| | Result |
+|---|---|
+| Panel answers (BUSY goes high on master activation and back low) | Yes: 55 of 55 refreshes, no `refresh failed`, no BUSY timeout |
+| Full refresh (display mode 1, BUSY high) | 3311 to 3312 ms (2 refreshes) |
+| Partial refresh (display mode 2, BUSY high) | 238 to 243 ms (53 refreshes): far shorter than a full one, so the controller ran a distinct, shorter waveform from its OTP |
+| Reset and initial settings | 83 ms on the first update (Vext power-up), 32 to 33 ms after |
+| Writing both RAMs (9.5 KB at 4 MHz) | 23 to 24 ms |
+| Refresh pattern | First full, 30 partials, the 31st full, then partials: as the policy says |
+| Frames sent vs host render | 55 of 55 identical (7 distinct scenes: *Starting*, idle unregistered, one client, client and link, last-heard after a tone, …), by `frame-checksum` |
+| Deferral while keyed | Unlink sent, then the client keyed for 10 s: no refresh while keyed; the partial refresh followed 0.8 s after the unkey |
+| 20 ms ticks during the run | 33 000, 0 later than 5 ms, worst 4.7 ms (2.4 to 3.8 ms in runs without the display); 0 node retransmissions |
+| Display thread stack | 4.9 KB least free of 8 KB (in PSRAM) |
+| Internal heap used at peak | 218 KiB by the status line's count (197 KiB in the link soak without the display): about 21 KiB more, mostly frame buffers |
+| Deep sleep after each update | Command sent every time; current draw not measured |
+
+Not checked (needs eyes on the panel): whether anything is visible at
+all, orientation (`ROTATE_180`), the one-byte RAM X offset (`RAM_X_START`)
+and edge noise, black and white the right way round, ghosting after 30
+partial refreshes, whether a partial refresh looks clean or leaves traces,
+and the 30-minute idle full refresh (not run). The reference images are in
+[docs/images/display](../images/display/).
 
 ## Flashing
 
