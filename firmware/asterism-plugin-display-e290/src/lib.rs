@@ -11,8 +11,9 @@
 //!   newest, and refreshes the panel when the refresh policy says so. The
 //!   20 ms node thread on core 1 never touches the panel or waits for it.
 //!
-//! Not verified on hardware yet: see the bring-up checklist on the
-//! platform page (docs/platforms/heltec-e290.md).
+//! Driven on hardware (refresh timing, frames identical to the host render,
+//! no late ticks); what the panel shows has not been checked by eye yet. See
+//! the bring-up results on the platform page (docs/platforms/heltec-e290.md).
 
 pub mod ssd1680;
 
@@ -145,6 +146,10 @@ fn run(mut panel: Panel, rx: Receiver<Status>) {
             continue;
         };
         let frame = frame.clone();
+        // What was drawn, so the frame can be checked against a host render
+        // of the same scene (`--example frame-checksum` in
+        // asterism-plugin-display-status) without seeing the panel.
+        let scene = asterism_plugin_display_status::scene::describe(status, display.last_heard());
         match panel.update(kind, &frame, previous.as_ref()) {
             Ok(t) => {
                 match kind {
@@ -163,6 +168,13 @@ fn run(mut panel: Panel, rx: Receiver<Status>) {
                     counts.0,
                     counts.1,
                     stack_free(),
+                );
+                info!(
+                    "display: frame fnv1a 0x{:08x} (panel RAM fnv1a 0x{:08x}); scene {scene}",
+                    frame.checksum(),
+                    asterism_plugin_display_status::framebuffer::fnv1a32(&ssd1680::to_panel(
+                        &frame
+                    )),
                 );
             }
             Err(e) => warn!("display: refresh failed: {e:#}"),

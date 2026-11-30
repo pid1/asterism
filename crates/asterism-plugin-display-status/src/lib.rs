@@ -28,6 +28,7 @@ extern crate alloc;
 pub mod framebuffer;
 pub mod policy;
 mod render;
+pub mod scene;
 
 use alloc::string::String;
 use alloc::vec::Vec;
