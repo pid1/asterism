@@ -61,6 +61,25 @@ pub const QUERY_TIMEOUT_MS: u64 = 5_000;
 /// Default cache size.
 pub const DEFAULT_CACHE_ENTRIES: usize = 64;
 
+/// True if `domain` can be used as the zone for node records: a DNS name
+/// of letters, digits and hyphens in dot-separated labels of 1 to 63
+/// characters, no label starting or ending with a hyphen, at most 253
+/// characters (one trailing dot allowed), with at least two labels.
+pub fn valid_domain(domain: &str) -> bool {
+    let d = domain.strip_suffix('.').unwrap_or(domain);
+    if d.is_empty() || d.len() > 253 || !d.contains('.') {
+        return false;
+    }
+    d.split('.').all(|label| {
+        (1..=63).contains(&label.len())
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+    })
+}
+
 /// The DNS name of a node's record, or `None` if `node` is not a node
 /// number or the domain is empty.
 pub fn record_name(node: &str, domain: &str) -> Option<String> {
@@ -401,6 +420,24 @@ impl DnsCache {
 mod tests {
     use super::*;
     use alloc::vec;
+
+    #[test]
+    fn domain_names() {
+        assert!(valid_domain(DOMAIN));
+        assert!(valid_domain("nodes.example.org."));
+        assert!(valid_domain("a-b.example"));
+        assert!(!valid_domain(""));
+        assert!(!valid_domain("localhost"));
+        assert!(!valid_domain("nodes..example.org"));
+        assert!(!valid_domain("-nodes.example.org"));
+        assert!(!valid_domain("nodes-.example.org"));
+        assert!(!valid_domain("nodes.example.org/x"));
+        assert!(!valid_domain("nodes example.org"));
+        let long_label = "a".repeat(64) + ".org";
+        assert!(!valid_domain(&long_label));
+        let long_name = "a.".repeat(127) + "org";
+        assert!(!valid_domain(&long_name));
+    }
 
     // Live answers for a registered node on 2026-11-30, with the node number
     // and address replaced by 123456 and a documentation address.

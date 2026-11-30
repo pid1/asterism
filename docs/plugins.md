@@ -66,7 +66,23 @@ and accepts a link when:
    list if one is set;
 3. with `enforce_source_ip` (default on), CALLING NUMBER resolves through the
    node lookup to the IP address the NEW came from. The port is not
-   compared (NAT changes it).
+   compared (NAT changes it). The one exception is the same-NAT rule below.
+
+**Same NAT** (`allow_same_nat`, default on). Two nodes behind one router
+share its public address, so AllStarLink DNS gives the calling node that
+address; but a router that does not rewrite the source of NAT-loopback
+(hairpinned) traffic delivers the NEW from the caller's LAN address. When
+the caller's looked-up address equals *this* node's own public address (as
+the registration server saw it; `OwnPublicIp`, set by the platform) and the
+NEW comes from an RFC 1918 private or link-local address, the link is
+accepted. Loopback, CGNAT (100.64/10) and public sources are not; neither is
+a caller that resolves anywhere else; and nothing changes until the node
+knows its public address. The rule is the pure function `source_check`.
+
+The trade-off: with the rule on, any host on your own LAN can claim to be any
+node registered at your public address. If you do not trust every device on
+your LAN, set `allow_same_nat = false` and give your other node a static
+table entry with its LAN address instead.
 
 A lookup that is still in progress answers `Pending`; the core then emits
 `Event::AuthPending` and the platform finishes the decision with
@@ -131,6 +147,8 @@ to other legs. `*2`/`*3` on an existing link changes its mode.
 | `dns_domain` | `nodes.allstarlink.org` | Zone for `lookup = "dns"` |
 | `[nodes]` | empty | `<node> = "host:port"` (port defaults to 4569) |
 | `[asl_node] enforce_source_ip` | `true` | Reject links whose source IP is not the node's |
+| `[asl_node] allow_same_nat` | `true` | Accept a LAN source for a node whose address is `public_ip` (same NAT) |
+| `[asl_node] public_ip` | unset | This node's public address as the registration server would see it (the host does not register); the same-NAT rule needs it |
 | `[asl_node] allow` | unset | Only these node numbers may link in |
 | `[asl_node] deny` | `[]` | These may never link in |
 | `[[client]] may_command` | `true` | The client may run DTMF commands |

@@ -85,6 +85,16 @@ rpt.conf: node_lookup_method = dns (default); [nodes] 1999 = radio@127.0.0.1/199
 
 rpt_http_registrations.conf ships an ACTIVE sample `register =>` line pointing at the public registration server (commented out by provisioning).
 
+## ASL3 and a hardware DUT
+
+2026-11-30, the VM with `ASL3_DUT_ADDR` pointing 1997 at an E290 on the LAN
+(details in docs/platforms/heltec-e290.md): `rpt fun 1998 *31997` linked in
+and the DUT received `!NEWKEY1!`, `T 1998 COMPLETE`, `L ` and `T 1998
+CONNECTED,1998,1997` within 60 ms of leg up; after the DUT linked out to 1998,
+`rpt nodes 1998` listed the DUT's own links too (`T1997, THWTEST-P`), and a
+`*21997` link was listed as `R1997, RHWTEST-P`. Nothing here contradicts the
+facts above.
+
 ## Not verified
 
-CONTROL KEY form; ASL3<->real DUT link; DNS-lookup source-IP path; non-ulaw codecs; meaning of CODEC_PREFS "DGC" and IE 57; one run showed ANSWER ~500 ms after ACCEPT for the 192.0.2.1 mismatch call (srcip 724-726), not reproduced with debug on.
+CONTROL KEY form; DNS-lookup source-IP path; non-ulaw codecs; meaning of CODEC_PREFS "DGC" and IE 57; one run showed ANSWER ~500 ms after ACCEPT for the 192.0.2.1 mismatch call (srcip 724-726), not reproduced with debug on.

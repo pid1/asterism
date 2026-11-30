@@ -66,7 +66,10 @@ The board runs the same core and plugins as `asterism-host`: auth chain
 by AllStarLink DNS (TXT over UDP on an `asl-dns` thread, codec in
 `asterism-plugin-lookup-asl-dns::wire`); DTMF link commands from legs with
 `may_command`. Device settings beyond the host's are provisioning keys
-(`test_may_command`, `link_allowlist`; see docs/configuration.md). The
+(`test_may_command`, `link_allowlist`, `nodes`, `dns_domain`,
+`allow_same_nat`; see docs/configuration.md). To link the ASL3 VM with the
+board, follow "Manual check" in docs/platforms/heltec-e290.md: for that test
+the board runs as the VM's private node 1997, unregistered. The
 `monitor` command restarts the board, so start one long `monitor --seconds N
 --log FILE` in the background and run tests while it records. Never pass a
 value from `firmware/secrets.toml` on a command line (process listings show

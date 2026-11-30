@@ -56,11 +56,14 @@ class DutConfig:
     clients: list[tuple[str, str, bool]] = field(default_factory=list)  # (user, secret, may_command)
     max_legs: int = 8
     enforce_source_ip: bool = True
+    allow_same_nat: bool = True
+    public_ip: str | None = None  # [asl_node] public_ip: the DUT's own "public" address
+    bind: str = "127.0.0.1"
 
     def toml(self) -> str:
         auth = ", ".join(json.dumps(a) for a in self.auth)
         lines = [
-            'bind = "127.0.0.1"',
+            f"bind = {json.dumps(self.bind)}",
             f"port = {self.port}",
             f"node = {self.node}",
             f"max_legs = {self.max_legs}",
@@ -69,6 +72,8 @@ class DutConfig:
             *(f'{n} = "{a}"' for n, a in self.nodes.items()),
             "[asl_node]",
             f"enforce_source_ip = {'true' if self.enforce_source_ip else 'false'}",
+            f"allow_same_nat = {'true' if self.allow_same_nat else 'false'}",
+            *([f"public_ip = {json.dumps(self.public_ip)}"] if self.public_ip else []),
         ]
         for user, secret, may in self.clients:
             lines += ["[[client]]", f"username = {json.dumps(user)}", f"secret = {json.dumps(secret)}",

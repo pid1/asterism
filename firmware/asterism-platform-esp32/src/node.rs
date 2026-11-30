@@ -13,13 +13,16 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use asterism_core::jitter::Pcm;
+use asterism_core::lookup::{LookupResult, NodeLookup};
 use asterism_core::node::{CAUSE_NO_AUTHORITY, Q850_NOT_SUBSCRIBED};
 use asterism_core::token::TokenKey;
 use asterism_core::{
     Auth, AuthChain, AuthDecision, AuthTicket, Event, InboundCall, LegId, LegKind, LegRole, Node,
     NodeConfig, StatusSnapshot, Transmit,
 };
-use asterism_plugin_auth_asl_node::{self as asl_node, AslNodeAuth};
+use asterism_plugin_auth_asl_node::{
+    self as asl_node, AslNodeAuth, OwnPublicIp, SourceMatch, Verdict,
+};
 use asterism_plugin_auth_asl_public as asl_public;
 use esp_idf_svc::hal::cpu::Core;
 
@@ -90,6 +93,9 @@ pub struct NodeSetup {
     pub test_user: Option<String>,
     /// That client may run DTMF commands.
     pub test_may_command: bool,
+    /// This node's public address as the registration server saw it (for
+    /// noting same-NAT links in the log).
+    pub own_public: Arc<OwnPublicIp>,
 }
 
 /// Inbound node links waiting for their lookup, at most.
@@ -234,6 +240,7 @@ struct Runner {
     pending_node_auth: Vec<PendingNodeAuth>,
     test_user: Option<String>,
     test_may_command: bool,
+    own_public: Arc<OwnPublicIp>,
 }
 
 impl Runner {
@@ -272,6 +279,25 @@ impl Runner {
                         " (jitter <=1 s before: received {} late {} lost {} concealed {}; node tx retransmits so far {})",
                         j.received, j.late, j.lost, j.concealed, self.stats.tx_retransmits
                     ));
+                }
+            }
+            if let Event::LegUp {
+                kind: LegKind::Node,
+                peer,
+                calling_number,
+                ..
+            } = &e
+            {
+                // Note links let in by the same-NAT rule (the lookup answers
+                // from its table or cache here; it never blocks).
+                if let LookupResult::Found(a) = self.lookup.lookup(calling_number) {
+                    if asl_node::source_check(peer.ip(), a.ip(), self.own_public.get())
+                        == SourceMatch::SameNat
+                    {
+                        line.push_str(
+                            " (same NAT: the lookup gives this node's own public address)",
+                        );
+                    }
                 }
             }
             if let Event::DtmfCommand {
@@ -355,8 +381,14 @@ impl Runner {
                 calling_name: "",
             };
             match auth.check(&call) {
-                Ok(Some(())) => true,
-                Ok(None) => {
+                Ok(Verdict::Pending) => true,
+                Ok(Verdict::Accept(how)) => {
+                    let how = match how {
+                        Some(SourceMatch::SameNat) => {
+                            "lookup gives this node's own public address and the source is on the LAN (same NAT)"
+                        }
+                        _ => "lookup matches",
+                    };
                     done.push((
                         p.ticket,
                         AuthDecision::Accept {
@@ -364,7 +396,7 @@ impl Runner {
                             kind: LegKind::Node,
                         },
                         format!(
-                            "node {} link from {}: lookup matches, accepted",
+                            "node {} link from {}: {how}, accepted",
                             p.calling_number, p.from
                         ),
                     ));
@@ -498,6 +530,7 @@ fn run(setup: NodeSetup, socket: UdpSocket) -> io::Result<()> {
         pending_node_auth: Vec::new(),
         test_user: setup.test_user,
         test_may_command: setup.test_may_command,
+        own_public: setup.own_public,
     };
     let wdt = sys::watchdog_subscribe();
     r.say(format!(

@@ -35,13 +35,17 @@ The node password and Wi-Fi passphrase are never printed by the firmware, by
 | `link_allowlist` | `link_allow` | no | Comma-separated node numbers. When set, the node links out only to these nodes and accepts inbound node links only from them. Unset: no restriction |
 | `echo_test` | `echo_test` (u8) | no | `true` adds an echo leg: a single caller hears itself 1 s after it stops talking. Testing only |
 | `status_led_gpio` | `status_led_gpio` (u8) | no | Generic ESP32-S3 build only: the GPIO of a plain status LED (lit when high), which then blinks once a second. One of 1, 2, 4 to 18, 21, 38 to 42, 47, 48. Unset: no LED, no GPIO touched. The E290 build ignores it (its LED is fixed) |
+| `nodes` | `nodes` | no | Static node table, consulted before DNS: comma-separated `node=ip:port` entries (port defaults to 4569; IP addresses only, no host names; at most 16 entries). For your own nodes on your LAN. See [The static node table](#the-static-node-table) |
+| `dns_domain` | `dns_domain` | no | Zone for node records, default `nodes.allstarlink.org` |
+| `allow_same_nat` | `same_nat` (u8) | no | Default `true`. Accept an inbound node link from a LAN address when the calling node's address is this node's own public address. See [Same NAT](#same-nat) |
 
 NVS keys are limited to 15 characters, hence the shorter names for the test
 client and the link settings. `provision` refuses a `link_allowlist` that is
-not a list of node numbers, and a `test_client_user` of `radio` or
-`allstar-public` (those usernames belong to node links and web logins); the
-firmware refuses to start with either rather than run without the
-restriction.
+not a list of node numbers, a `nodes` table it cannot parse (it names the
+entry, never the address), a `dns_domain` that is not a DNS name, and a
+`test_client_user` of `radio` or `allstar-public` (those usernames belong
+to node links and web logins); the firmware refuses to start with any of
+them rather than run without the restriction.
 
 What the node does with them:
 
@@ -61,17 +65,19 @@ Inbound calls are accepted from:
 - AllStarLink web-transceiver style logins (`allstar-public`, checked with
   AllStarLink's validation service);
 - other AllStarLink nodes linking in (`asl-node`, IAX2 user `radio`): the
-  caller's node number must resolve in AllStarLink DNS to the IP address the
-  call comes from (the port is not compared), and be in `link_allowlist` if
-  that is set;
+  caller's node number must resolve (static node table first, then
+  AllStarLink DNS) to the IP address the call comes from (the port is not
+  compared), or pass the [same-NAT rule](#same-nat), and be in
+  `link_allowlist` if that is set;
 - the test client, when configured.
 
 Everything else is rejected.
 
 ## Node links and DNS commands
 
-The node looks node numbers up in AllStarLink DNS: the TXT record of
-`<node>.nodes.allstarlink.org`, which carries the node's IP address and IAX2
+The node looks node numbers up in its static node table (`nodes`) first,
+then in AllStarLink DNS: the TXT record of `<node>.nodes.allstarlink.org`
+(or `<node>.<dns_domain>`), which carries the node's IP address and IAX2
 port. The query runs on its own low-priority thread, sent over UDP to the DNS
 server the board got from DHCP; answers are cached for the record's TTL
 (clamped to 30 s to 1 h; "no such node" for 60 s, a failed query for 10 s; at
@@ -95,10 +101,51 @@ result (`command *3123456 from leg…: connecting 123456 at …`), and the
 60-second status lines list every link with its direction, mode and the
 other node's own link list.
 
-There is no static node table on the board yet (planned): a node must be in
-AllStarLink DNS to be linked, in either direction. Nodes behind the same
-router as the board are reached through their public address, so the router
-must support NAT loopback (hairpinning).
+### The static node table
+
+`nodes = "654321=192.0.2.10:4569, 654322=192.0.2.11"` maps node numbers to
+addresses on the board itself, as ASL3's `[nodes]` stanza does. The board
+consults it before DNS, for links in both directions: a `*3654321` goes
+straight to 192.0.2.10:4569 with no DNS query, and an inbound link from
+654321 must come from 192.0.2.10. It is meant for your own nodes on your own
+LAN, so they link without NAT loopback; it is not a directory, and node
+numbers still come from AllStarLink. Entries are IP addresses (IPv4 or IPv6,
+`[v6]:port` with a port), not host names; at most 16. `link_allowlist`
+still applies to nodes in the table. The board logs the table's node numbers
+at start (`links: static node table (1 entry: 654321) first, then DNS under
+nodes.allstarlink.org; ...`), never its addresses.
+
+Without a table entry, a node behind the same router as the board is reached
+through its public address, so the router must support NAT loopback
+(hairpinning).
+
+### Same NAT
+
+When two nodes share a router, AllStarLink DNS gives the other node the
+router's public address, the same address the registration server reports
+for this board. What source address a hairpinned NEW arrives from depends on
+the router: some rewrite it to the public address (then the normal check
+passes), others deliver it from the caller's LAN address (or the router's).
+
+With `allow_same_nat` on (the default), the board also accepts an inbound
+node link when all of these hold: the board is registered and knows its
+public address; the calling node resolves to exactly that address; and the
+NEW comes from an RFC 1918 private or link-local address. Loopback, CGNAT
+(100.64.0.0/10) and public sources never qualify, and a node that resolves
+anywhere else gets the strict check. The board notes such links in the log
+(`leg up ... (same NAT: the lookup gives this node's own public address)`).
+
+The trade-off, plainly: with the rule on, **any host on your LAN can claim to
+be any node registered at your public address** and link in. If you do not
+trust every device on your LAN, set `allow_same_nat = "false"` and give
+your other node a `nodes` entry with its LAN address instead.
+
+Verified on one router (2026-11-30, see
+[Heltec E290](platforms/heltec-e290.md#same-nat-and-nat-loopback)): it
+rewrote hairpinned traffic to its public address, so the rule was not
+needed there; the rule itself was exercised on hardware with a table entry
+placing a node at the board's public address. Routers differ; one router's
+behaviour is not a general answer.
 
 `link_allowlist` is a safety rail for testing: with it set, a command to
 link to any other node is refused (`node … not found (not in
@@ -186,6 +233,8 @@ keys:
 | `dns_domain` | `nodes.allstarlink.org` | Zone for `lookup = "dns"` |
 | `[nodes]` | empty | `<node> = "host:port"` (port defaults to 4569), consulted first |
 | `[asl_node] enforce_source_ip` | `true` | Reject inbound links whose source IP is not the node's |
+| `[asl_node] allow_same_nat` | `true` | The [same-NAT rule](#same-nat), with `public_ip` as this node's public address |
+| `[asl_node] public_ip` | unset | This node's public address (the host does not register, so it is a setting); without it the same-NAT rule never applies |
 | `[asl_node] allow` | unset | Only these node numbers may link in |
 | `[asl_node] deny` | `[]` | These may never link in |
 | `[[client]] may_command` | `true` | That client may run DTMF commands |
@@ -199,6 +248,4 @@ See `crates/asterism-platform-host/example.toml` and [Plugins](plugins.md).
 - **Encrypted NVS, flash encryption and Secure Boot** for release builds.
 - **A LAN-only web page** for later changes, behind an admin password.
 - **Export and import** of the configuration as JSON, without secrets.
-- **A static node table and a DNS domain setting** on the board (the host
-  has both).
 - **Speech for `*70`** and link announcements.

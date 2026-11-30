@@ -28,7 +28,9 @@ The reference board for Asterism's first version. Firmware crate:
 | DTMF commands `*1`, `*2`, `*3`, `*70` from the test client (`test_may_command`) | Verified on hardware (`*76` in host tests only) |
 | Outbound node link to an ASL3 3.10.9 node, transceive and monitor | Verified on hardware |
 | `link_allowlist` | Verified on hardware (a command to another node is refused without a DNS query) |
-| Inbound node links from an ASL3 node (`asl-node`, source IP checked) | Built in; not yet exercised on hardware (verified against the ASL3 reference VM with `asterism-host`) |
+| Inbound node links from an ASL3 node (`asl-node`, source IP checked) | Verified on hardware against the ASL3 3.10.9 reference VM (transceive and monitor, audio both ways, disconnect from either side); not yet from the owner's own ASL3 node |
+| Static node table (`nodes`), `dns_domain` | Verified on hardware (outbound and inbound links through a table entry; DNS under another domain) |
+| Same-NAT rule (`allow_same_nat`) | Verified on hardware with the scripted peer (accepted from the LAN when on, refused when off); one router observed |
 | LED heartbeat | Firmware toggles the LED every second; not yet checked by eye |
 | E-ink status screen (`asterism-plugin-display-e290`, `display` feature, off by default) | Built; never run on hardware (see [E-ink status screen](#e-ink-status-screen)) |
 | SX1262 mesh receive (Meshtastic, MeshCore) | Planned, optional |
@@ -137,6 +139,98 @@ I (379974) …: leg down leg3755: hung up locally
   update. `*2` (monitor only) came up the same way.
 - The ASL3 node's own log showed no warnings for any of this.
 
+### Inbound node link from ASL3 (reference VM) and the static node table
+
+2026-11-30, this firmware with the ASL3 reference VM (`reference/asl3`,
+ASL3 3.10.9) on a Mac on the same LAN, started with
+`ASL3_DUT_ADDR=<board's LAN address>:4570 reference/asl3/up` (see
+[Manual check: an ASL3 node linking in](#manual-check-an-asl3-node-linking-in)).
+The board was provisioned for the test as the VM's private node 1997,
+**unregistered** (no `node_password`, so nothing was registered with the
+AllStarLink service), with `link_allowlist = "1998"` and
+`nodes = "1998=<Mac's LAN address>:4569"`. The VM's traffic reaches the LAN
+from the Mac's address (QEMU user networking), so that table entry is also
+what the source check compares against. Addresses shortened:
+
+```
+I (738) asterism_e290: config (from NVS): DeviceConfig { ..., node_number: Some("1997"), node_password: "unset", iax_port: 4570, ..., link_allowlist: Some(["1998"]), echo_test: false, nodes: ["1998"], dns_domain: None, allow_same_nat: true }
+I (4932) …: links: static node table (1 entry: 1998) first, then DNS under nodes.allstarlink.org; link_allowlist 1998 (outbound and inbound)
+I (4933) …: auth: asl-public + asl-node (radio, source IP checked, only from 1998, same-NAT rule on) + iaxclient (test client "example-client", DTMF commands allowed)
+W (4937) …: registration: no node_password in NVS; node 1997 runs UNREGISTERED (reachable on the LAN only). Add it with `provision`.
+I (308439) …: leg up leg21897 from 192.168.x.x:4569 kind=Node role=Transceive user="radio" calling="1998" name=""
+I (308489) …: text leg21897 "!NEWKEY1!"
+I (308492) …: text leg21897 "T 1998 COMPLETE"
+I (308494) …: text leg21897 "L "
+I (308496) …: text leg21897 "T 1998 CONNECTED,1998,1997"
+I (359026) …: leg up leg4531 from 192.168.x.x:55882 kind=Client role=Transceive user="example-client" calling="0" name="HWTEST"
+I (364951) …: status: leg21897 192.168.x.x:4569 node link in id=1998 Transceive may_command=false remote links [] rx_keyed=true tx_keyed=false jitter received 213 late 0 lost 0 concealed 0 depth 2
+I (376303) …: command *70 from leg4531: node 1997: T1998,THWTEST-P
+I (380304) …: text leg21897 "!!DISCONNECT!!"
+I (380709) …: leg down leg21897: peer hung up (jitter <=1 s before: received 786 late 0 lost 0 concealed 1; node tx retransmits so far 0)
+I (385620) …: command *31998 from leg4531: connecting 1998 at 192.168.x.x:4569 (leg13913)
+I (385641) …: leg up leg13913 from 192.168.x.x:4569 kind=Node role=Transceive user="radio" calling="1998" name=""
+I (406242) …: command *11998 from leg4531: disconnecting 1998
+I (406660) …: leg down leg13913: hung up locally (jitter <=1 s before: received 872 late 0 lost 0 concealed 0; node tx retransmits so far 0)
+```
+
+| Step | Result |
+|---|---|
+| `rpt fun 1998 *31997` in the VM (inbound, transceive) | Accepted by `asl-node` with the source check on (table entry matches); `!NEWKEY1!`, telemetry and link list at once; VM `rpt nodes 1998`: `T1997` |
+| Audio ASL3 to the board (`rpt playback 1998 rpt/goodafternoon`) | A LAN test client on the board received 299 voice frames; the link's jitter buffer: 0 late, 0 lost |
+| Audio board to ASL3 (2 s 1 kHz tone from the client, 100 frames) | 108 mini voice frames from the board captured inside the VM |
+| `*70` from the client | `T1998,THWTEST-P` |
+| Disconnect from ASL3 (`rpt fun 1998 *11997`) | `!!DISCONNECT!!`, HANGUP about 400 ms later; VM `rpt nodes 1998`: `<NONE>` |
+| `*31998` from the client (outbound through the table entry, no DNS, no NAT loopback) | Up in 21 ms; VM `rpt nodes 1998`: `T1997, THWTEST-P`; audio both ways as above (299 frames in, 108 out) |
+| Disconnect from the board (`*11998`) | Down 418 ms after the command; VM `rpt nodes 1998`: `<NONE>` |
+| `rpt fun 1998 *21997` (ASL3 monitors the board) | Up; VM `rpt nodes 1998`: `R1997, RHWTEST-P`; then `*11997` took it down |
+| Retransmissions by the board | 0 throughout |
+
+The same day, with `link_allowlist = "1998,1996,1995"`,
+`nodes = "1998=<Mac>:4569,1996=192.0.2.1:4569"` and
+`dns_domain = "nodes.invalid"`, `radio` NEWs from the Mac (scripted peer)
+gave LNK-03's results on hardware:
+
+| Claimed node | Board's lookup | Result |
+|---|---|---|
+| 1996 | table: 192.0.2.1, elsewhere | REJECT (cause 50); `auth rejected ... denied` |
+| 1995 | not in the table; DNS under `nodes.invalid` answers no record | `auth pending ... (node lookup)`, then `node 1995 link from ...: refused (UnknownNode)`, REJECT |
+| 1994 | not in `link_allowlist` | REJECT without a lookup |
+| 1998 | table: the Mac, matches | Accepted (positive control) |
+
+### Same NAT and NAT loopback
+
+Measured 2026-11-30 on one consumer router, the board registered as the
+owner's node on UDP 4570 with a port forward. From a Mac on the same LAN,
+the LAN test client called the board three times:
+
+| Called address | Source address the board saw |
+|---|---|
+| The router's public address (NAT loopback) | The router's public address; the source port was kept |
+| The board's LAN address | The Mac's LAN address |
+| The public address again | The public address |
+
+So this router rewrites the source of hairpinned traffic to its public
+address: a node behind it that links to the board through DNS passes the
+strict source check without the same-NAT rule. Other routers deliver
+hairpinned traffic from the caller's LAN address; that is what
+`allow_same_nat` is for (see [Configuration](../configuration.md#same-nat)).
+
+The rule was exercised on hardware by provisioning the board (registered,
+so it knew its public address) with `link_allowlist` = the owner's other
+node and 1998, and `nodes = "1998=<the board's own public address>:4569"`,
+which is what DNS gives a node behind the same router. `radio` NEWs from the
+scripted peer on the Mac, claiming node 1998:
+
+| `allow_same_nat` | Sent to | Board saw | Result |
+|---|---|---|---|
+| on | LAN address | the Mac's LAN address | Accepted: `leg up ... calling="1998" name="" (same NAT: the lookup gives this node's own public address)` |
+| on | public address | the public address | Accepted (exact match) |
+| on | LAN address, claiming 1995 (not allowed) | | REJECT |
+| off | LAN address | the Mac's LAN address | REJECT (`auth rejected ... denied`) |
+| off | public address | the public address | Accepted (exact match) |
+
+Afterwards the board was provisioned back to its normal settings.
+
 ### Ten-minute soak with a link up
 
 The link above plus one LAN client, a 2 s 1 kHz tone from the client every
@@ -174,6 +268,44 @@ project's internal-RAM budget of 280 KB. Most of the rest is ESP-IDF, Wi-Fi
 and lwIP.
 
 The CPU runs at ESP-IDF's default 160 MHz.
+
+## Manual check: an ASL3 node linking in
+
+What the inbound-link results above were produced with, to repeat after a
+change to links or auth. It needs only the board, a Mac on the same LAN and
+the ASL3 reference VM; the board runs as the VM's private node 1997 and is
+never registered.
+
+1. Make a separate provisioning file (gitignored names end in `.local.toml`)
+   from your `firmware/secrets.toml`: `node_number = "1997"`, **no
+   `node_password`**, `link_allowlist = "1998"`, and
+   `nodes = "1998=<the Mac's LAN address>:4569"`. Keep Wi-Fi, `iax_port` and
+   the test client.
+2. `flash e290 --no-provision`, then
+   `provision --secrets firmware/secrets.<name>.local.toml`.
+3. `reference/asl3/down`, then
+   `ASL3_DUT_ADDR=<board's LAN address>:<iax_port> reference/asl3/up`. The VM's
+   node table then sends 1997 to the board, its firewall lets out exactly
+   that address and port (still nothing else), and its IAX2 port is
+   forwarded on the Mac's LAN address instead of 127.0.0.1. `up` prints the
+   table entry to give the board.
+4. Start `monitor --seconds 900 --log board.log` in another terminal.
+5. In the VM: `reference/asl3/ssh "sudo asterisk -rx 'rpt fun 1998 *31997'"`.
+   Expect `leg up ... kind=Node ... calling="1998"`, `!NEWKEY1!` and the
+   link list on the board, and `T1997` in `rpt nodes 1998`.
+6. Connect the LAN test client to the board; check its link list is
+   `L T1998`; `rpt playback 1998 rpt/goodafternoon` in the VM must reach it,
+   and a tone from it must reach the VM (`tcpdump` in the VM, UDP from port
+   `iax_port`).
+7. Disconnect from the VM (`*11997`), relink from the board (`*31998` from the
+   client: goes through the table entry), disconnect from the board (`*11998`).
+   Repeat with `*21997` for a monitor link.
+8. Restore: `provision` (your normal settings), `reference/asl3/down`, and
+   `reference/asl3/up` without `ASL3_DUT_ADDR`. Delete the test file.
+
+The rejections (LNK-03) and the same-NAT rule are checked with `radio` NEWs
+from the scripted peer (`asterism_conformance.peer`), as in the tables above;
+on the host they are scenarios LNK-03 and LNK-06.
 
 ## Pins
 

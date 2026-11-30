@@ -76,9 +76,14 @@ KEYS: dict[str, tuple[str, str, bool]] = {
     "link_allowlist": ("link_allow", "string", False),
     "echo_test": ("echo_test", "u8", False),
     "status_led_gpio": ("status_led_gpio", "u8", False),
+    "nodes": ("nodes", "string", False),
+    "dns_domain": ("dns_domain", "string", False),
+    "allow_same_nat": ("same_nat", "u8", False),
 }
 # u8 keys written as 1 or 0 from true/false.
-BOOL_KEYS = ("echo_test", "test_may_command")
+BOOL_KEYS = ("echo_test", "test_may_command", "allow_same_nat")
+# Most entries in `nodes` (MAX_NODE_TABLE in the firmware's config.rs).
+MAX_NODE_TABLE = 16
 
 # GPIOs the generic ESP32-S3 build accepts for `status_led_gpio` (see
 # firmware/asterism-esp32s3-generic/src/board.rs).
@@ -137,6 +142,65 @@ def truthy(v: str) -> bool:
     return v.strip().lower() in ("1", "true", "yes", "on")
 
 
+def split_list(v: str) -> list[str]:
+    return [e for e in v.replace(",", " ").split() if e]
+
+
+def parse_ip_port(addr: str) -> tuple[str, int] | None:
+    """`ip`, `ip:port`, `[v6]:port` or a bare IPv6 address; port 4569 by
+    default, 1 to 65535. Host names are refused (the board does not resolve
+    them). Same rules as asterism_core::lookup::parse_ip_port."""
+    import ipaddress
+
+    host, port = addr, str(DEFAULT_IAX_PORT)
+    if addr.startswith("["):
+        end = addr.find("]")
+        if end < 0 or addr[end + 1:end + 2] != ":":
+            return None
+        host, port = addr[1:end], addr[end + 2:]
+    elif addr.count(":") == 1:
+        host, port = addr.split(":")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return None
+    if addr.startswith("[") and ip.version != 6:
+        return None
+    if not (port.isascii() and port.isdigit() and 1 <= int(port) <= 65535):
+        return None
+    return str(ip), int(port)
+
+
+def node_table_problem(v: str) -> str | None:
+    """Why a `nodes` value is unusable (positions only, never addresses)."""
+    seen: set[str] = set()
+    entries = split_list(v)
+    if len(entries) > MAX_NODE_TABLE:
+        return f"nodes has more than {MAX_NODE_TABLE} entries"
+    for i, e in enumerate(entries, 1):
+        node, sep, addr = e.partition("=")
+        if not sep:
+            return f"nodes entry {i} is not node=address"
+        if not (node.isascii() and node.isdigit() and 1 <= len(node) <= 10):
+            return f"nodes entry {i}: not a node number"
+        if parse_ip_port(addr) is None:
+            return f"nodes entry {i}: not an IP address with an optional port (no host names)"
+        if node in seen:
+            return f"nodes entry {i}: node listed twice"
+        seen.add(node)
+    return None
+
+
+def valid_domain(d: str) -> bool:
+    """Same rules as asterism_plugin_lookup_asl_dns::valid_domain."""
+    import re
+
+    d = d[:-1] if d.endswith(".") else d
+    if not d or len(d) > 253 or "." not in d:
+        return False
+    return all(re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label) for label in d.split("."))
+
+
 def validate(values: dict[str, str]) -> list[str]:
     """Problems, by key name only (never values)."""
     errs = []
@@ -161,8 +225,14 @@ def validate(values: dict[str, str]) -> list[str]:
         errs.append("test_client_user and test_client_secret go together")
     if values.get("test_client_user") in ("radio", "allstar-public"):
         errs.append("test_client_user must not be radio or allstar-public")
+    if "nodes" in values:
+        problem = node_table_problem(values["nodes"])
+        if problem:
+            errs.append(problem)
+    if "dns_domain" in values and not valid_domain(values["dns_domain"]):
+        errs.append("dns_domain is not a DNS name")
     if "link_allowlist" in values:
-        nodes = [n for n in values["link_allowlist"].replace(",", " ").split() if n]
+        nodes = split_list(values["link_allowlist"])
         if not nodes or not all(n.isascii() and n.isdigit() and 1 <= len(n) <= 10 for n in nodes):
             errs.append("link_allowlist must be comma-separated node numbers")
     if "status_led_gpio" in values:
@@ -326,8 +396,8 @@ def build_image(values: dict[str, str], workdir: Path, size: int) -> Path:
             v = values[k]
             if k in BOOL_KEYS:
                 v = "1" if truthy(v) else "0"
-            elif k == "link_allowlist":
-                v = ",".join(n for n in v.replace(",", " ").split() if n)
+            elif k in ("link_allowlist", "nodes"):
+                v = ",".join(split_list(v))
             elif k == "status_led_gpio":
                 v = str(int(v))
             w.writerow([nvs_key, "data", enc, v])

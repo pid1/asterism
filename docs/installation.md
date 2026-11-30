@@ -179,7 +179,7 @@ buttons needed.
 | `provision: error: missing ... and no terminal to ask on` | Run `provision` in a terminal, or add the keys to `firmware/secrets.toml` |
 | `command *3… refused: node … not found` | The node has no AllStarLink DNS record (not registered), or the DNS query failed (`status: dns … failed N`). With `(not in link_allowlist)`, the allowlist blocked it |
 | `config: link_allowlist must be comma-separated node numbers` | Fix `link_allowlist` in `firmware/secrets.toml` and run `provision` |
-| A link to a node on your own network never comes up (`leg down …: not answered in time`) | The board reaches nodes by their public address; your router must support NAT loopback (hairpinning). A static node table is planned |
+| A link to a node on your own network never comes up (`leg down …: not answered in time`) | Without a table entry the board reaches nodes by their public address, so your router must support NAT loopback (hairpinning). Add the other node's LAN address to `nodes` in `firmware/secrets.toml` and run `provision` (see [Configuration](configuration.md#the-static-node-table)) |
 
 ## Erasing a board
 

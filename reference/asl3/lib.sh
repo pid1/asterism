@@ -17,6 +17,13 @@ ASL3_SSH_PORT="${ASL3_SSH_PORT:-2222}"   # host TCP -> VM TCP 22 (scripts only)
 # Port the device under test (private node 1997) listens on, on the host.
 # The VM reaches it as 10.0.2.2:$ASL3_DUT_PORT through QEMU user networking.
 ASL3_DUT_PORT="${ASL3_DUT_PORT:-4570}"
+# Opt-in: a hardware DUT on the LAN, as <private IPv4>:<port>. Unset (the
+# default): the DUT is on the host and the VM can reach nothing but the host.
+# Set: [nodes] 1997 points at that address, the guest firewall lets out
+# exactly that address and UDP port, and the VM's IAX2 port is also
+# forwarded on the host's LAN address so the DUT can link to 1998/1999.
+# Changing it needs `down` then `up`.
+ASL3_DUT_ADDR="${ASL3_DUT_ADDR:-}"
 ASL3_MEM="${ASL3_MEM:-2048}"
 ASL3_CPUS="${ASL3_CPUS:-2}"
 
@@ -80,6 +87,35 @@ need_tools() {
   export ASL3_IN_NIX=1
   exec "$NIX" --extra-experimental-features 'nix-command flakes' shell \
     nixpkgs#qemu nixpkgs#cdrtools nixpkgs#wireshark-cli -c "$0" "$@"
+}
+
+# Checks ASL3_DUT_ADDR (when set) and sets DUT_IP, DUT_UDP and MAC_LAN_IP
+# (the host's own address on the route to the DUT). Exits on a bad value: only
+# an RFC 1918 IPv4 address with a port is accepted, so the VM can never be
+# pointed at the internet.
+check_dut_addr() {
+  DUT_IP=""; DUT_UDP=""; MAC_LAN_IP=""
+  [ -n "$ASL3_DUT_ADDR" ] || return 0
+  local out
+  out="$(python3 -I - "$ASL3_DUT_ADDR" <<'PY'
+import ipaddress, socket, sys
+v = sys.argv[1]
+ip, sep, port = v.rpartition(":")
+try:
+    a = ipaddress.IPv4Address(ip)
+except ValueError:
+    sys.exit("ASL3_DUT_ADDR must be <IPv4>:<port>")
+if not sep or not port.isdigit() or not 1 <= int(port) <= 65535:
+    sys.exit("ASL3_DUT_ADDR must be <IPv4>:<port>")
+if not (a.is_private and not a.is_loopback and not a.is_link_local
+        and any(a in ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))):
+    sys.exit("ASL3_DUT_ADDR must be an RFC 1918 (LAN) address")
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.connect((ip, int(port)))  # UDP connect: picks the route, sends nothing
+print(ip, port, s.getsockname()[0])
+PY
+)" || exit 1
+  read -r DUT_IP DUT_UDP MAC_LAN_IP <<<"$out"
 }
 
 is_running() {

@@ -80,17 +80,34 @@ case "$ASL3_ARCH" in
     MACHINE=(-machine q35 -accel "$ACCEL_OPT" -cpu "$CPU") ;;
 esac
 
-# 3. Boot headless. User-mode networking; host forwards bind 127.0.0.1 only.
+# 3. Boot headless. User-mode networking; host forwards bind 127.0.0.1 only,
+#    except that with ASL3_DUT_ADDR the IAX2 port is forwarded on the
+#    host's LAN address INSTEAD of 127.0.0.1. QEMU sends the guest's own datagrams
+#    from port 4569 out through that forward's socket, so only one IAX2
+#    forward can exist: a loopback one cannot reach the LAN.
+check_dut_addr
+LOCAL_FWD="hostfwd=tcp:127.0.0.1:$ASL3_SSH_PORT-:22,hostfwd=udp:127.0.0.1:$ASL3_IAX_PORT-:4569"
+FWD="$LOCAL_FWD"
+if [ -n "$DUT_IP" ]; then
+  FWD="hostfwd=tcp:127.0.0.1:$ASL3_SSH_PORT-:22,hostfwd=udp:$MAC_LAN_IP:$ASL3_IAX_PORT-:4569"
+fi
 if is_running; then
   echo "VM already running (pid $(cat "$PIDFILE"))"
+  # A VM started before `forwards` was recorded has the local ones only.
+  running_fwd="$(cat "$CACHE/forwards" 2>/dev/null || printf '%s' "$LOCAL_FWD")"
+  if [ "$running_fwd" != "$FWD" ]; then
+    echo "The running VM has other port forwards (ASL3_DUT_ADDR changed?): run reference/asl3/down, then up again." >&2
+    exit 1
+  fi
 else
   rm -f "$PIDFILE"
+  printf '%s' "$FWD" > "$CACHE/forwards"
   "$QEMU_BIN" \
     -name asl3-ref "${MACHINE[@]}" \
     -smp "$ASL3_CPUS" -m "$ASL3_MEM" \
     -drive if=virtio,format=qcow2,file="$OVERLAY" \
     -drive if=virtio,format=raw,readonly=on,file="$SEED" \
-    -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$ASL3_SSH_PORT-:22,hostfwd=udp:127.0.0.1:$ASL3_IAX_PORT-:4569" \
+    -netdev "user,id=n0,$FWD" \
     -device virtio-net-pci,netdev=n0 \
     -device virtio-rng-pci \
     -display none -serial "file:$CONSOLE" -monitor none \
@@ -121,12 +138,18 @@ vm_scp_to "$ASL3_DIR/guest/provision.sh" /tmp/asl3-ref/provision.sh
 TAR_FLAGS=()
 if tar --version 2>/dev/null | grep -q bsdtar; then TAR_FLAGS=(--no-xattrs --no-mac-metadata); fi
 COPYFILE_DISABLE=1 tar ${TAR_FLAGS[@]+"${TAR_FLAGS[@]}"} -C "$ASL3_DIR/snippets" -cf - . | vm_ssh 'tar -C /tmp/asl3-ref/snippets -xf -'
-vm_ssh "sudo ASL3_DUT_PORT=$ASL3_DUT_PORT bash /tmp/asl3-ref/provision.sh"
+vm_ssh "sudo ASL3_DUT_PORT=$ASL3_DUT_PORT ASL3_DUT_IP=$DUT_IP ASL3_DUT_UDP=$DUT_UDP bash /tmp/asl3-ref/provision.sh"
 
 # 6. Local reference copy of the unmodified packaged config (git-ignored).
 "$ASL3_DIR/fetch-shipped-config"
 
 echo "ASL3 reference peer is up ($ASL3_ARCH, $ACCEL)."
-echo "  IAX2: udp 127.0.0.1:$ASL3_IAX_PORT  (VM 4569)"
-echo "  DUT node 1997 expected at host udp 127.0.0.1:$ASL3_DUT_PORT (VM sees 10.0.2.2:$ASL3_DUT_PORT)"
+if [ -n "$DUT_IP" ]; then
+  echo "  IAX2: udp $MAC_LAN_IP:$ASL3_IAX_PORT (the host's LAN address; not on 127.0.0.1 in this mode)"
+  echo "  DUT node 1997 expected at $DUT_IP:$DUT_UDP on the LAN (hardware DUT; the VM may send only there)"
+  echo "  The VM's calls reach the DUT from $MAC_LAN_IP:$ASL3_IAX_PORT; give the DUT the table entry 1998=$MAC_LAN_IP:$ASL3_IAX_PORT"
+else
+  echo "  IAX2: udp 127.0.0.1:$ASL3_IAX_PORT  (VM 4569)"
+  echo "  DUT node 1997 expected at host udp 127.0.0.1:$ASL3_DUT_PORT (VM sees 10.0.2.2:$ASL3_DUT_PORT)"
+fi
 echo "  SSH : reference/asl3/ssh <command>"

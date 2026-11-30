@@ -602,6 +602,62 @@ fn source_ip_mismatch_is_refused() {
     assert!(sb.counters.auth_failures >= 1);
 }
 
+/// This machine's own private (RFC 1918) IPv4 address, if it has one: the
+/// source address of a UDP socket connected towards a documentation
+/// address (connecting a UDP socket sends nothing).
+fn own_lan_ipv4() -> Option<std::net::Ipv4Addr> {
+    let s = UdpSocket::bind("0.0.0.0:0").ok()?;
+    s.connect("192.0.2.1:9").ok()?;
+    match s.local_addr().ok()?.ip() {
+        std::net::IpAddr::V4(v4) if v4.is_private() => Some(v4),
+        _ => None,
+    }
+}
+
+/// Same NAT: node 1998's table entry on 1997 is 1997's own public address
+/// (`public_ip`, a documentation address here), and 1998's NEW arrives from
+/// this machine's LAN address. Accepted with `allow_same_nat` (the
+/// default), refused with it off and when `public_ip` is unknown. Skips
+/// (passes) on a machine with no private IPv4 address.
+#[test]
+fn same_nat_link_from_a_lan_address() {
+    let Some(lan) = own_lan_ipv4() else {
+        eprintln!("skipped: no private IPv4 address on this machine");
+        return;
+    };
+    for (extra, expect_up) in [
+        ("public_ip = \"203.0.113.5\"\n", true),
+        (
+            "public_ip = \"203.0.113.5\"\nallow_same_nat = false\n",
+            false,
+        ),
+        ("", false),
+    ] {
+        let (pa, pb) = (free_port(), free_port());
+        let (a, ctl_a) = start_host(&format!(
+            "bind = \"{lan}\"\nnode = 1998\nport = {pa}\n[nodes]\n1997 = \"{lan}:{pb}\"\n"
+        ));
+        let (b, _ctl_b) = start_host(&format!(
+            "bind = \"0.0.0.0\"\nnode = 1997\nport = {pb}\nauth = \"asl-node\"\n\
+             [nodes]\n1998 = \"203.0.113.5:4569\"\n[asl_node]\n{extra}"
+        ));
+        ctl_a.send("connect 1997".into()).unwrap();
+        std::thread::sleep(Duration::from_millis(1500));
+        let sa = finish(a);
+        let sb = finish(b);
+        if expect_up {
+            assert_eq!(sb.legs.len(), 1, "{extra}: {sb:?}");
+            assert_eq!(sb.legs[0].id, "1998");
+            assert!(!sb.legs[0].outbound);
+            assert_eq!(sa.legs.len(), 1, "{extra}: {sa:?}");
+        } else {
+            assert!(sb.legs.is_empty(), "{extra}: {sb:?}");
+            assert!(sb.counters.auth_failures >= 1, "{extra}");
+            assert!(sa.legs.is_empty(), "{extra}: {sa:?}");
+        }
+    }
+}
+
 /// With lookup = "dns", an inbound link from a node missing from [nodes]
 /// waits for DNS (Event::AuthPending, resolved off the UDP thread) and is
 /// refused when the record does not exist. `nodes.invalid` never resolves
