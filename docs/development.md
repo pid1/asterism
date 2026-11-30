@@ -48,7 +48,7 @@ toolchain from scratch, delete `firmware/.embuild` and `firmware/target`.
 | `conformance` | `python -m pytest` in `conformance/`; extra arguments are passed on |
 | `conformance-suite [links\|md5\|none] [-- pytest args]` | Builds `asterism-host` and runs every DUT scenario against it and the running ASL3 reference VM, failing on unexpected skips (`conformance/run-dut-suite`); what CI's `links (ASL3 reference peer)` job runs. See [Conformance](conformance.md#ways-to-run-it) |
 | `esp-setup` | Installs the Xtensa Rust toolchain with espup |
-| `build-firmware [board] [cargo options]` | Release build of a board's crate: `e290` (default, `firmware/asterism-e290`) or `generic` (`firmware/asterism-esp32s3-generic`); cargo options such as `--features display` are passed on. Writes the app image `<crate>.bin`, `partitions.bin` and `<crate>-merged.bin` (bootloader, partition table and app, flashed at 0x0). Then `firmware/tools/check_image_secrets.py` fails if the ELF, app image, merged image or bootloader contains a credential from `firmware/secrets.toml`, and `check_image_secrets_selftest.py` plants dummy credentials in copies of the images and fails unless the check catches every one |
+| `build-firmware [board] [cargo options]` | Release build of a board's crate: `e290` (default, `firmware/asterism-e290`) or `generic` (`firmware/asterism-esp32s3-generic`); cargo options such as `--features display` are passed on. Writes the app image `<crate>.bin`, `partitions.bin` and `<crate>-merged.bin` (bootloader, partition table and app, flashed at 0x0). Then `firmware/tools/check_image_secrets.py` fails if the ELF, app image, merged image or bootloader contains a credential from `firmware/secrets.toml`, and `check_image_secrets_selftest.py` plants dummy credentials in copies of the images and fails unless the check catches every one. Last, `firmware/tools/ram_report.py` prints the image's static internal RAM (IRAM and DRAM), so a change shows up in review (`--top N` lists the largest symbols) |
 | `flash [board] [--no-provision]` | Builds, flashes bootloader, `partitions.csv` and the app with espflash, then runs `provision`. `--no-provision` flashes the app only. `board` as for `build-firmware` |
 | `provision` | `firmware/tools/provision.py`: writes the settings from `firmware/secrets.toml` (asking for missing ones on a terminal) into the `nvs` partition with `espflash write-bin` (or esptool). `--secrets PATH`, `--port P`, `--check`, `--flasher`. Also runs without devenv from a virtual environment with `firmware/tools/requirements-provision.txt` |
 | `monitor` | Restarts the board and shows its serial output from the boot log on (`firmware/tools/monitor.py`). `--seconds N` stops after N seconds, `--log FILE` saves a copy, `--port P` picks the port. Ctrl+C quits |
@@ -116,7 +116,7 @@ The firmware workspace's settings:
 |---|---|
 | `firmware/rust-toolchain.toml` | The `esp` toolchain |
 | `firmware/.cargo/config.toml` | Target `xtensa-esp32s3-espidf`, `ldproxy` linker, build-std, the ESP-IDF version, where ESP-IDF is installed |
-| `firmware/sdkconfig.defaults` | ESP-IDF options: 16 MB flash (QIO), 8 MB octal PSRAM, USB Serial/JTAG console, CA bundle, task stacks |
+| `firmware/sdkconfig.defaults` | ESP-IDF options: 16 MB flash (QIO), 8 MB octal PSRAM, USB Serial/JTAG console, CA bundle, task stacks, internal-RAM savings (see [Heltec E290](platforms/heltec-e290.md#memory)) |
 | `firmware/partitions.csv` | Flash layout, passed to espflash by `flash` |
 
 Every board crate shares one `sdkconfig.defaults` and one `partitions.csv`:
@@ -186,7 +186,16 @@ ESP-IDF settings that matter for audio (`firmware/sdkconfig.defaults`):
 `CONFIG_FREERTOS_HZ=1000` (the node thread's socket timeout is the tick
 timer), `CONFIG_LWIP_UDP_RECVMBOX_SIZE=32`, Wi-Fi power save off at run time,
 `CONFIG_ESP_TASK_WDT_PANIC=y`, and `CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y` (TLS
-buffers in PSRAM).
+buffers in PSRAM). To save internal RAM, Wi-Fi's receive and transmit paths
+run from flash rather than IRAM; the ten-minute link soak showed no tick
+later than 5 ms with that.
+
+The status line every 60 s reports, besides the node's counters: the worst
+tick lateness since boot and in the last minute; the least free stack of the
+node's own threads and of ESP-IDF's tasks (`ESP-IDF task stacks, least
+free`), which is what the stack sizes in `sdkconfig.defaults` are sized
+from; and the heap, with internal totals that count ESP-IDF's 32 KiB DMA
+reserve once.
 
 ## Pinned versions
 

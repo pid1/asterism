@@ -297,11 +297,12 @@ impl Running {
             None => registration::describe(&RegState::Unregistered) + " (no password)",
         };
         info!(
-            "status: up {} s, ticks {} late>5ms {} max late {} us skipped {}, rx {} tx {} retransmits tx {} rx {}, send errors {}, log dropped {}, validation timeouts {}; registration {reg}",
+            "status: up {} s, ticks {} late>5ms {} max late {} us (last minute {} us) skipped {}, rx {} tx {} retransmits tx {} rx {}, send errors {}, log dropped {}, validation timeouts {}; registration {reg}",
             sys::now_ms() / 1000,
             st.ticks,
             st.late_ticks,
             st.max_late_us,
+            st.max_late_minute_us,
             st.skipped_ticks,
             st.rx,
             st.tx,
@@ -372,6 +373,10 @@ impl Running {
             ld(&d.not_found),
             ld(&d.failed),
             ld(&d.dropped),
+        );
+        info!(
+            "status: ESP-IDF task stacks, least free (bytes): {}",
+            sys::system_task_stacks()
         );
         sys::log_heap("status");
     }

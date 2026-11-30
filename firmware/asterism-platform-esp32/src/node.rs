@@ -48,6 +48,10 @@ pub struct NodeStats {
     pub late_ticks: u64,
     /// Worst tick lateness, µs.
     pub max_late_us: u64,
+    /// Worst tick lateness in the last complete minute (3000 ticks), µs.
+    pub max_late_minute_us: u64,
+    /// Worst tick lateness in the minute in progress, µs.
+    pub max_late_window_us: u64,
     /// Ticks skipped because the thread fell a whole period behind.
     pub skipped_ticks: u64,
     /// Datagrams received.
@@ -127,10 +131,11 @@ pub fn spawn_thread(setup: NodeSetup) -> anyhow::Result<()> {
             name: c"node",
             core: Core::Core1,
             priority: PRIORITY,
-            // Measured on the E290: about 6.9 KB used at most (a node link,
-            // a client, DTMF commands and DNS lookups over a 10-minute soak);
-            // 12 KB keeps about 1.75x of that.
-            stack: 12 * 1024,
+            // Measured on the E290: 7.0 KB used at most (a node link, two
+            // clients and DTMF commands over a 10-minute soak; 6.9 KB with
+            // DNS lookups in an earlier one); 10 KB keeps about 1.45x of
+            // that. Stays in internal RAM: this is the audio thread.
+            stack: 10 * 1024,
             stack_in: StackIn::Internal,
         },
         move || {
@@ -548,6 +553,11 @@ fn run(setup: NodeSetup, socket: UdpSocket) -> io::Result<()> {
             let late = now_us - next_tick_us;
             r.stats.ticks += 1;
             r.stats.max_late_us = r.stats.max_late_us.max(late);
+            r.stats.max_late_window_us = r.stats.max_late_window_us.max(late);
+            if r.stats.ticks.is_multiple_of(3_000) {
+                r.stats.max_late_minute_us = r.stats.max_late_window_us;
+                r.stats.max_late_window_us = 0;
+            }
             if late > LATE_US {
                 r.stats.late_ticks += 1;
             }

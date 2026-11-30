@@ -249,23 +249,87 @@ The link above plus one LAN client, a 2 s 1 kHz tone from the client every
 
 ### Memory
 
-| | Before (client calls only) | Now (with node links and DNS) |
-|---|---|---|
-| Internal heap used at peak, idle 1 minute after boot | 217 KiB | 190 KiB |
-| Internal heap used at peak, under load | 230 KiB (two clients, 5 min) | 197 KiB (link + client, 10 min; 2 KB more with the 12 KB node stack) |
-| Static internal RAM (IRAM code, DRAM data, BSS) | about 131 KB | not re-measured (the new code is in flash) |
+The project's budget is 280 KiB of the ESP32-S3's 512 KiB internal SRAM
+with Bluetooth off, so BLE onboarding, the web server and I2S buffers still
+fit later. Internal RAM in use is **static** (IRAM code and DRAM data, from
+the ELF; `build-firmware` prints it) plus the **internal heap used at peak**
+(the status line's `used at peak`).
 
-What changed: the HTTPS and DNS threads' stacks are in PSRAM; the main task
-stack went from 16 to 8 KB and the node thread's from 16 to 12 KB, sized
-from measured high-water marks (the status line reports them); and Wi-Fi and
-lwIP allocate their dynamic buffers from PSRAM
-(`CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP`), with the static Wi-Fi buffers held
-at 10 RX and 10 TX (that option otherwise raises them to 16 each, which costs
-more internal RAM than it saves). Audio timing did not change (above).
+Measured 2026-11-30 on this board, firmware 0.1.0 with #54's links, under
+the standard load: a node link (the board linked out to the ASL3 reference
+VM's node 1998 through its static node table) and two LAN clients, a 2 s
+1 kHz tone every 30 s, for 10 minutes. "Before" is that firmware with only
+the measurement changes below. "Measured" adds every setting tried,
+including two that were then left out (FreeRTOS and heap functions in
+flash, see below). "Shipped" is what `sdkconfig.defaults` now holds: its
+static figures are from the ELF; its heap use is the measured build's,
+since the two options left out move code only (**not yet re-measured on
+the board**).
 
-Together that is about 330 KB of the 512 KB internal SRAM, still over the
-project's internal-RAM budget of 280 KB. Most of the rest is ESP-IDF, Wi-Fi
-and lwIP.
+| | Before | Measured | Shipped |
+|---|---|---|---|
+| Static IRAM | 88.0 KiB | 54.5 KiB | 70.2 KiB |
+| Static DRAM (data + bss) | 40.5 KiB (22 821 + 18 632 B) | 39.5 KiB (21 965 + 18 464 B) | 40.3 KiB (22 805 + 18 464 B) |
+| Internal heap available | 339 KiB | 373 KiB | about 356 KiB |
+| Internal heap used at peak | 165 KiB | 153 KiB | 153 KiB (expected) |
+| **Internal RAM in use at peak** | **293.5 KiB** | **247.5 KiB** | **about 263.6 KiB** |
+| Registered node with two clients, no link | 294.5 KiB | not completed (see below) | |
+| 20 ms ticks later than 5 ms | 0 of 33 000 | 0 of 33 000, in each of two runs | not measured |
+| Worst tick lateness | 3.8 ms | 4.6 ms, 2.6 ms (see below) | not measured |
+| Retransmissions, node to peers / peers to node | 0 / 0 | 0 / 0 | not measured |
+| Least free stack: node thread, main task | 5.2 KB of 12 KB, 4.6 KB of 8 KB | 3.2 KB of 10 KB, 2.6 KB of 6 KB | same stacks |
+
+The worst lateness is reached in the minute the link and the clients are set
+up; in the steady state every minute's worst was 1.4 to 2.6 ms with the
+measured build (the status line now reports the worst of the last minute
+too). Its first run's 4.6 ms was in its set-up minute; a later run, set up
+the same way, peaked at 2.6 ms. No tick was ever later than 5 ms.
+
+**Why two settings were left out.** With the measured build, two of five
+soak starts failed at the very first client call (the board logged `auth
+rejected`, the harness saw INVAL after AUTHREQ; neither reproduced in seven
+targeted attempts), and after one restart by `monitor` the board kept
+running on the network but its USB console stopped answering, so it could
+no longer be reset or flashed over USB. Neither was seen with the "before"
+firmware in this session, although a first call through NAT loopback had
+also failed once, unexplained, with the original firmware. The cause is not
+known. `CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH` and
+`CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH` change the most low-level code of
+the settings tried, so they were dropped; the budget is met without them.
+
+The earlier figure of "about 330 KB" added the status line's old "used at
+peak", which counted ESP-IDF's internal DMA reserve twice: with PSRAM in the
+heap, ESP-IDF allocates 32 KiB of internal RAM at boot
+(`CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL`) and adds it back as a region of
+its own, so it appeared both as used and as part of the total. The status
+line now counts it once (the same "before" firmware reads 197 KiB used at
+peak the old way, 165 KiB the new way).
+
+What changed (`firmware/sdkconfig.defaults`):
+
+| Change | Saves |
+|---|---|
+| Wi-Fi's hot paths run from flash: `CONFIG_ESP_WIFI_IRAM_OPT=n`, `CONFIG_ESP_WIFI_RX_IRAM_OPT=n` | 17.8 KiB of IRAM |
+| (Measured, then left out: FreeRTOS and heap functions in flash, `CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH`, `CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH`) | (16.6 KiB of IRAM) |
+| Unused Wi-Fi features off: access point, WPA2-Enterprise | about 1 KiB of DRAM (and flash) |
+| Task stacks sized from measured high-water marks, at least 1.45x the most used: main 8 → 6 KB, idle tasks 4 → 1.5 KB each, system event task 4 → 3 KB, esp_timer task 3.5 → 2 KB, node thread 12 → 10 KB | about 11.5 KiB of heap |
+
+Not changed: the static Wi-Fi buffers stay at 10 RX and 10 TX (about 32 KiB;
+fewer could cost packets at eight legs, which BR-03 (#25) will show);
+Bluetooth is not enabled in this build, so it reserves nothing; TLS, Wi-Fi
+and lwIP dynamic buffers were already in PSRAM; log levels were left alone
+(their strings are in flash). The node thread's stack stays in internal RAM
+because it is the audio thread.
+
+The largest remaining consumers: ESP-IDF's static Wi-Fi buffers and Wi-Fi
+task, lwIP, the Rust allocations smaller than 16 KiB (ESP-IDF serves those
+from internal RAM first, `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL`), and the
+node thread's stack. `python firmware/tools/ram_report.py <elf> --top 20`
+lists the largest IRAM and DRAM symbols.
+
+Earlier figures, for the record: with client calls only, 230 KiB of internal
+heap used at peak by the old count (two clients, 5 minutes); with node links
+and DNS, 197 KiB (link and client, 10 minutes); static about 131 KB.
 
 The CPU runs at ESP-IDF's default 160 MHz.
 

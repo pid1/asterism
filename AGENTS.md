@@ -54,7 +54,7 @@ All commands run inside `devenv shell` (or as `devenv shell -- <command>`).
 | `conformance` | pytest in `conformance/` |
 | `conformance-suite` | Every DUT scenario against a fresh `asterism-host` and the running ASL3 VM (`reference/asl3/up`); unexpected skips fail. CI's `links` job |
 | `esp-setup` | Install the Xtensa Rust toolchain (once) |
-| `build-firmware [board] [cargo options]` | Build a board's firmware, `e290` (default) or `generic` (cargo options such as `--features display` are passed on), plus a merged image; fails if an image contains a value from `firmware/secrets.toml`, or if the check's self-test (planted dummy values) is not caught |
+| `build-firmware [board] [cargo options]` | Build a board's firmware, `e290` (default) or `generic` (cargo options such as `--features display` are passed on), plus a merged image; fails if an image contains a value from `firmware/secrets.toml`, or if the check's self-test (planted dummy values) is not caught; prints the static internal RAM (`firmware/tools/ram_report.py`) |
 | `flash [board] [--no-provision]` | Build, flash and provision NVS from `firmware/secrets.toml` (default `e290`); set `ESPFLASH_PORT` to pick the port |
 | `provision` | Write Wi-Fi and node settings to the board's NVS partition, no rebuild |
 | `monitor` | Restarts the board and shows its serial output; blocks until Ctrl+C (`--seconds N`, `--log FILE`, `--port P`) |
