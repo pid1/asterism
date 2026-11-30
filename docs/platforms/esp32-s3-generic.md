@@ -1,10 +1,14 @@
 # ESP32-S3, generic
 
-**Status: builds in CI; hardware verification pending.** This firmware has
-not been run on a real board yet. Under this project's definition of
-[supported](README.md), a platform needs a hardware conformance pass, so this
-one is not supported yet. Everything below about behavior on a board is what
-the code and ESP-IDF's settings say, not something observed.
+**Status: builds in CI; verified on E290 hardware (2026-11-30); not yet run
+on a plain ESP32-S3 dev kit.** On a Heltec Vision Master E290 (an ESP32-S3R8
+with 16 MB flash, so the hardware this build targets, without using its
+display or radio) it booted, registered, passed TOK-02, CLI-01 and
+HAR-CALL-01, bridged two clients and ran a 5-minute soak with no late ticks
+(see [Verified](#verified) and the [tested-hardware chart](README.md#tested-hardware)).
+A DevKitC-class board or a WROOM module has not been tried. The table of
+what happens on other flash and PSRAM configurations below is still what
+ESP-IDF's startup code says, not something observed.
 
 Firmware crate: `firmware/asterism-esp32s3-generic` (`build-firmware
 generic`, `flash generic`). This is the build that releases ship: the core
@@ -42,9 +46,11 @@ needed for this board).
 | Firmware builds (`build-firmware generic`, clippy) | In CI on every pull request |
 | Image holds no credentials | Checked by `build-firmware`, and the check's self-test plants dummy credentials and must catch them |
 | Merged release image, checksums, build provenance | Release workflow (`.github/workflows/release.yml`); no release published yet |
-| Boot, Wi-Fi, NVS settings, registration, calls, links | Same core, platform crate and plugins as the [E290](heltec-e290.md), where they are verified on hardware. **Not run on a generic board yet** |
-| Optional status LED (`status_led_gpio`) | Not run on hardware |
-| Conformance (TOK-02, CLI-01, HAR-CALL-01) on a generic board | Pending |
+| Boot, Wi-Fi, NVS settings, registration | Verified on E290 hardware, from `flash generic` and from the merged image installed without the toolchain |
+| Client calls, two-client bridge, `*70` | Verified on E290 hardware |
+| Node links | Same code as the E290 build, where they are verified; **not run with this image** |
+| Optional status LED (`status_led_gpio`) | Not run on hardware (the E290's LED is on GPIO 45, which this build does not allow) |
+| Conformance (TOK-02, CLI-01, HAR-CALL-01) | Pass on E290 hardware; **not run on a plain dev kit** |
 | BLE onboarding, web UI, OTA | Planned |
 
 ## What it runs
@@ -106,6 +112,37 @@ On a host, without a board (2026-11-30):
   to the one the devenv `provision` builds, and ESP-IDF's `nvs_tool.py`
   reads it back with every key and a good CRC.
 
-On hardware: nothing yet. To be recorded here, with the board and module,
-when a generic board has been flashed from the release files, provisioned,
-and has passed TOK-02, CLI-01 and HAR-CALL-01.
+On hardware, 2026-11-30: a Heltec Vision Master E290 (ESP32-S3R8 rev v0.2,
+16 MB flash, 8 MB octal PSRAM), firmware 0.1.0 at commit e6d21e1, the
+board's normal settings (a registered node on UDP 4570). Node number and
+addresses replaced.
+
+Installed two ways: `flash generic` (espflash: bootloader, partition table
+and app), and, as a release would be, the merged image at 0x0 with
+`.venv/bin/esptool --chip esp32s3 write-flash 0x0 …-merged.bin` from a fresh
+virtual environment (Homebrew Python 3.15, `requirements-provision.txt`
+only), then `.venv/bin/python firmware/tools/provision.py` (esptool wrote
+NVS; no espflash on the PATH) and `.venv/bin/python firmware/tools/monitor.py`.
+Both came up registered; the steps behaved as written in
+[Installation](../installation.md#install-a-release-image).
+
+```
+I (26) boot.esp32s3: SPI Flash Size : 16MB
+I (257) esp_psram: Found 8MB PSRAM device
+I (697) asterism_esp32s3_generic: Asterism 0.1.0 on generic ESP32-S3 (16 MB flash, 8 MB octal PSRAM)
+I (698) asterism_esp32s3_generic::sysinfo: Chip: ESP32-S3 rev v0.2, 2 cores, Wi-Fi: yes, BLE: yes
+I (698) asterism_esp32s3_generic::sysinfo: PSRAM: 8 MB initialised
+I (4942) asterism_platform_esp32::wifi: Wi-Fi: connected, IP 192.168.x.x gateway 192.168.x.x
+I (4948) asterism_platform_esp32::node: node 123456: UDP bound on 192.168.x.x:4570
+I (7987) asterism_platform_esp32::registration: registration: registered node 123456; server sees 203.0.113.x:4570 refresh 179 s (next in 179 s)
+```
+
+| Test | Result |
+|---|---|
+| Conformance from a Mac on the LAN | TOK-02, CLI-01, HAR-CALL-01 pass; AUTH-00 skipped (needs a build without auth) |
+| Two aslcall clients (Pocket Shack's IAX stack, MD5) | Both connected at once and saw each other in the link list; a 3 s 1 kHz tone from one reached the other (30 of 30 active 100 ms windows dominated by 1 kHz); the board's jitter buffer: 150 received, 0 late, 0 lost |
+| `*70` from a client | `command *70 from leg…: node 123456: TDTMFTEST-P` |
+| Five-minute soak: two clients, a 2 s tone every 30 s | 18 000 ticks, 0 later than 5 ms, worst 1.5 ms since boot, 0 skipped; retransmissions 0 / 0; send errors 0; listener received 10 of 10 tones (1091 frames); internal heap low-water 173 KiB free of 371 KiB (197 KiB used at peak), PSRAM low-water 8056 KiB; least free stack: node 6.3 KB, register 7.6 KB, main 4.6 KB |
+
+The heap figures match the E290 build's under the same load: the two
+images differ only in the board crate.
