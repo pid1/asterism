@@ -104,8 +104,10 @@ _ASL3_STATE: dict = {}
 
 
 @pytest.fixture
-async def asl3():
-    """The ASL3 reference peer, with nodes 1998 and 1999 unlinked before and after."""
+async def asl3(details):
+    """The ASL3 reference peer, with nodes 1998 and 1999 unlinked before and
+    after, and idle (no links, transmitter and receiver unkeyed, so no queued
+    link announcements) when the scenario starts."""
     target = os.environ.get("ASTERISM_ASL3")
     if not target:
         pytest.skip("ASTERISM_ASL3 is not set (host:port of the ASL3 reference peer)")
@@ -117,6 +119,10 @@ async def asl3():
         pytest.skip(_ASL3_STATE["why"])
     a: Asl3 = _ASL3_STATE["asl3"]
     await a.unlink_all()
+    idle, waited, why = await a.wait_idle()
+    details["asl3_idle_wait_s"] = waited
+    if not idle:
+        pytest.fail(f"ASL3 reference nodes not idle after {waited} s: {', '.join(why)}")
     yield a
     await a.unlink_all()
 

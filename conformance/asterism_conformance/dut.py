@@ -270,6 +270,66 @@ class Asl3:
     async def playback(self, node: str, sound: str = "rpt/goodafternoon") -> None:
         await self.rx(f"rpt playback {node} {sound}")
 
+    def node_state_sync(self, timeout: float = 20) -> dict[str, dict[str, str]]:
+        """``rpt show variables`` for 1998 and 1999 in one SSH round trip:
+        {"1998": {"RPT_TXKEYED": "0", "RPT_NUMLINKS": "0", ...}, ...}."""
+        script = "; ".join(f"echo '== {n}'; sudo asterisk -rx 'rpt show variables {n}'" for n in ASL3_NODES)
+        out = subprocess.run([self.ssh, script], capture_output=True, text=True, timeout=timeout).stdout
+        state: dict[str, dict[str, str]] = {}
+        cur: dict[str, str] | None = None
+        for line in out.splitlines():
+            line = line.strip()
+            if line.startswith("== "):
+                cur = state.setdefault(line[3:], {})
+            elif cur is not None and "=" in line and line.startswith("RPT_"):
+                k, _, v = line.partition("=")
+                cur[k] = v
+        return state
+
+    @staticmethod
+    def _busy(state: dict[str, dict[str, str]]) -> list[str]:
+        """Why the reference nodes are not idle (empty when they are)."""
+        why = []
+        for n in ASL3_NODES:
+            v = state.get(n)
+            if v is None:
+                why.append(f"{n}: no state")
+                continue
+            for key, label in (("RPT_TXKEYED", "transmitting"), ("RPT_RXKEYED", "receiving"),
+                               ("RPT_NUMLINKS", "linked")):
+                if v.get(key, "0") not in ("", "0"):
+                    why.append(f"{n}: {label} ({key}={v[key]})")
+        return why
+
+    async def wait_idle(self, quiet_s: float = 3.0, timeout: float = 240.0) -> tuple[bool, float, list[str]]:
+        """Waits until neither 1998 nor 1999 transmits, receives or has a link
+        for ``quiet_s`` in a row. Returns (idle, seconds waited, last reasons).
+
+        app_rpt queues a spoken announcement for every link change ("node
+        1998 connected to node 1997", "remote disconnected"; about 10 to 14 s
+        each) and plays them one after another, keeping its transmitter keyed
+        and streaming to its links meanwhile. Scenarios change links faster
+        than that, so without this wait the queue grows across the suite and
+        a later scenario's audio waits behind minutes of announcements (see
+        docs/conformance.md and issue #6). The default timeout is above the
+        hub's 180 s time-out timer."""
+        loop = asyncio.get_running_loop()
+        start = loop.time()
+        since: float | None = None
+        why: list[str] = ["not polled"]
+        while True:
+            why = self._busy(await asyncio.to_thread(self.node_state_sync))
+            now = loop.time()
+            if why:
+                since = None
+            elif since is None:
+                since = now
+            if since is not None and now - since >= quiet_s:
+                return True, round(now - start, 1), []
+            if now - start > timeout:
+                return False, round(now - start, 1), why
+            await asyncio.sleep(0.5)
+
 
 # ---------------------------------------------------------------------------
 # pcap reading (the DUT's own --pcap: LINKTYPE_RAW, IPv4/UDP)

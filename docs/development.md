@@ -32,7 +32,7 @@ The first `devenv shell` installs the pinned stable Rust through rustup.
 | Xtensa Rust (`esp` toolchain) and its clang | `~/.rustup/toolchains/esp`, symlink `~/.espup/esp-clang` | `esp-setup` (espup) |
 | espup's environment file (`LIBCLANG_PATH`) | `.devenv/export-esp.sh`, loaded by the shell | `esp-setup` |
 | ESP-IDF, its GCC, CMake, Ninja and Python env | `firmware/.embuild/` (gitignored, about 4.5 GB) | embuild, on the first firmware build |
-| Everything else (espflash, ldproxy, cargo-fuzz, cargo-deny, Python, QEMU, tcpdump, tshark) | Nix store | devenv |
+| Everything else (espflash, ldproxy, cargo-fuzz, cargo-deny, Python, QEMU, mkisofs, tcpdump, tshark) | Nix store | devenv |
 
 The shell unsets `IDF_PATH`, so an ESP-IDF installed elsewhere (for example an
 old `~/esp/esp-idf` or `~/.espressif`) is never used. To start the firmware
@@ -46,6 +46,7 @@ toolchain from scratch, delete `firmware/.embuild` and `firmware/target`.
 | `check-firmware` | `cargo clippy -D warnings` on the firmware workspace, then on `asterism-e290` with `--features display` |
 | `tests` | `cargo test --workspace` (host); extra arguments are passed on. Not `test`, which is a shell builtin. `devenv test` runs `check` then `tests` |
 | `conformance` | `python -m pytest` in `conformance/`; extra arguments are passed on |
+| `conformance-suite [links\|md5\|none] [-- pytest args]` | Builds `asterism-host` and runs every DUT scenario against it and the running ASL3 reference VM, failing on unexpected skips (`conformance/run-dut-suite`); what CI's `links (ASL3 reference peer)` job runs. See [Conformance](conformance.md#ways-to-run-it) |
 | `esp-setup` | Installs the Xtensa Rust toolchain with espup |
 | `build-firmware [board] [cargo options]` | Release build of a board's crate: `e290` (default, `firmware/asterism-e290`) or `generic` (`firmware/asterism-esp32s3-generic`); cargo options such as `--features display` are passed on. Writes the app image `<crate>.bin`, `partitions.bin` and `<crate>-merged.bin` (bootloader, partition table and app, flashed at 0x0). Then `firmware/tools/check_image_secrets.py` fails if the ELF, app image, merged image or bootloader contains a credential from `firmware/secrets.toml`, and `check_image_secrets_selftest.py` plants dummy credentials in copies of the images and fails unless the check catches every one |
 | `flash [board] [--no-provision]` | Builds, flashes bootloader, `partitions.csv` and the app with espflash, then runs `provision`. `--no-provision` flashes the app only. `board` as for `build-firmware` |
@@ -85,6 +86,10 @@ cargo run -p asterism-platform-host --bin asterism-host -- \
 | `--echo` | Adds a test echo leg: a single client hears itself 1 s after it unkeys |
 | `--control` | Reads one command per line on stdin and answers on stdout: `connect <node> [transceive\|monitor]`, `disconnect <node>`, `disconnect-all`, `status` (one line of JSON), `quit`. Every node event is printed as `event ...`. For tests only |
 | `--pcap <file>` | Records every datagram sent and received (synthetic IPv4/UDP headers; `tshark -d udp.port==4570,iax2`) |
+
+The reference peer runs on macOS (Apple Silicon, HVF) and on Linux (KVM;
+amd64 is what CI uses), with TCG as a slow fallback: see
+[reference/asl3/README.md](../reference/asl3/README.md#hosts-and-accelerators).
 
 Node links against the reference peer: run the host as node 1997 on UDP 4570
 (the address the VM's `[nodes]` table gives 1997), with
@@ -204,6 +209,9 @@ buffers in PSRAM).
 | cargo-deny | 0.22.2 | nixpkgs |
 | Python | 3.12.16, with pytest 9.1.1, pytest-asyncio 1.4.1, pyserial 3.5 | nixpkgs |
 | QEMU | 11.1.2 | nixpkgs |
+| cdrtools (mkisofs, for the reference VM's cloud-init seed) | 3.02a09 | nixpkgs |
+| Debian cloud image for the ASL3 reference VM | `debian-13-generic-{arm64,amd64}.qcow2` from `trixie/latest`, checked against Debian's `SHA512SUMS` (not pinned to a dated build) | `reference/asl3/lib.sh` |
+| GitHub Actions | checkout v7.0.1, install-nix-action v32.1.0, cache v6.1.0, upload-artifact v7.0.2, each by commit SHA | `.github/workflows/tests.yml` |
 | tcpdump / tshark | 4.99.7 / 4.6.10 | nixpkgs |
 
 ESP-IDF v5.5.5 is esp-idf-sys 0.39's default. ESP-IDF v6 is supported by those

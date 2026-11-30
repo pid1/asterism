@@ -6,13 +6,14 @@ has a scripted IAX2 peer and runs the scenarios in the catalog below.
 Details of the peer and every RFC ambiguity are in
 [conformance/README.md](../conformance/README.md).
 
-## Three ways to run it
+## Ways to run it
 
 | What | How | Needs |
 |---|---|---|
 | Self-tests | `conformance` | Nothing. Every DUT scenario skips |
 | Scenarios against a running DUT | `ASTERISM_DUT=127.0.0.1:4571 ASTERISM_DUT_USER=... ASTERISM_DUT_SECRET=... ASTERISM_DUT_NODE=1997 conformance scenarios` | Any IAX2 node you started (TOK-02, CLI-01, AUTH-00, HAR-CALL-01) |
 | Link scenarios with a managed DUT | `ASTERISM_HOST_BIN=$PWD/target/debug/asterism-host ASTERISM_ASL3=127.0.0.1:4569 conformance scenarios/test_links.py` | A built `asterism-host`; the ASL3 VM for the scenarios marked VM below |
+| Every DUT scenario, as CI runs it | `conformance-suite` | The ASL3 VM running (`reference/asl3/up`) |
 
 Managed-DUT scenarios start their own `asterism-host` as node 1997 on UDP
 4570 (`ASTERISM_DUT_PORT`), with `--control` (commands on stdin) and
@@ -22,6 +23,40 @@ The ASL3 reference peer runs as described in
 `reference/asl3/up`. Scenarios that need it skip when `ASTERISM_ASL3` is
 unset or the VM does not answer over SSH. They only ever use the VM's
 private nodes 1998 and 1999.
+
+`conformance-suite` (`conformance/run-dut-suite`) builds `asterism-host` and
+runs all three: `test_links.py` against the VM, then `test_scenarios.py`
+against an `asterism-host` with an MD5 client (TOK-02, CLI-01, HAR-CALL-01)
+and against one with `auth = "none"` (TOK-02, AUTH-00). Unlike a plain
+`conformance` run, a scenario that skips fails it, except AUTH-00 in the MD5
+run and CLI-01 and HAR-CALL-01 in the `auth = "none"` run. Reports, traces and
+pcaps go to `conformance/reports/suite/<links|md5|none>/` (or
+`$SUITE_REPORTS`). It reads the VM's ports from `ASL3_IAX_PORT` and
+`ASL3_DUT_PORT`, so it works with a second VM on other ports.
+
+### In CI
+
+The `links (ASL3 reference peer)` job in `.github/workflows/tests.yml` runs
+`conformance-suite` on every pull request and push to `main`: it enables KVM
+on the `ubuntu-latest` runner, boots and provisions the VM (Debian amd64
+under KVM, see [reference/asl3/README.md](../reference/asl3/README.md#hosts-and-accelerators)),
+builds `asterism-host` and fails on any failing or unexpectedly skipped
+scenario. Each run uploads `conformance/reports/suite/` (the three JSON
+reports, every trace and pcap, and the DUTs' own pcaps) as the artifact
+`conformance-links-<attempt>`; they hold only private test identities. When
+the job fails it also uploads `reference/asl3/status` and the tail of the
+VM's Asterisk log. Only the verified Debian base image is cached between runs,
+keyed by its published SHA-512; ASL3 is installed from its apt repository on
+every run.
+
+### Isolation between scenarios
+
+Every scenario that uses the VM starts with nodes 1998 and 1999 unlinked and
+idle: the `asl3` fixture drops their links, then polls `rpt show variables`
+until `RPT_TXKEYED`, `RPT_RXKEYED` and `RPT_NUMLINKS` are 0 on both for 3 s
+in a row (up to 240 s; the wait is recorded as `asl3_idle_wait_s` in the
+report). This is what keeps BR-01 deterministic in suite order (issue #6;
+see the last items below).
 
 ## Scenario catalog
 
@@ -96,13 +131,21 @@ for the DUT-side file.
 - `rpt fun` commands run asynchronously in app_rpt; a `*1` for a link that is
   not up can still be queued when the next link comes up and then drop it.
   The fixtures therefore only unlink links that `rpt nodes` lists.
-- ASL3 hub nodes (duplex 2, `Local/pseudo`) speak link announcements
-  ("node 1 9 9 7 connected to node 1 9 9 8", "remote disconnected") on their
-  own transmitter and stream digital silence to every link while keyed. After
-  many link changes in a row, node 1998's transmitter stayed keyed until its
-  180 s time-out timer fired (`rpt stats 1998`: "Time outs since system
-  initialization" went from 0 to 3 in one afternoon of scenario runs), while
-  the DUT had sent it no audio. BR-01 therefore waits up to 200 s for both
-  ASL3 legs to be quiet and counts only audible frames.
+- ASL3 hub nodes (duplex 2, `Local/pseudo`) speak a link announcement on
+  their own transmitter for every link change a node makes or sees ("node 1
+  9 9 8 connected to node 1 9 9 7", "remote disconnected", each about 10 to
+  14 s with the courtesy tone), and stream digital silence to every link
+  while keyed. Announcements are queued and played one after another, and
+  the transmitter stays keyed between them. The link scenarios change links
+  every few seconds, so in a full `test_links.py` run without isolation the
+  queue grew to minutes: the VM's verbose log showed announcements for
+  scenarios that had already finished still playing more than 100 s into
+  BR-01, node 1998's `rpt stats` showed a time-out (180 s time-out timer)
+  after a single suite run on a freshly provisioned VM, and BR-01's
+  `rpt playback` waited behind the queue, so a leg heard nothing in its
+  window. This was earlier read as the hub being "stuck keyed"; it is the
+  queue. Asterism sent no audio meanwhile. Waiting for both nodes to be idle
+  before each scenario (above) removes it; BR-01 now waits at most 60 s for
+  its own legs to be quiet (3.2 s in practice) instead of 200 s.
 - If the DUT disappears without `!!DISCONNECT!!`, ASL3 keeps the link in
   state `C` (connecting) and reconnects when the DUT next links in.

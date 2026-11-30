@@ -32,6 +32,7 @@ in
     # serial monitor.
     (python312.withPackages (ps: [ ps.pytest ps.pytest-asyncio ps.pyserial ]))
     qemu
+    cdrtools # mkisofs, for the reference VM's cloud-init seed
     tcpdump
     wireshark-cli
   ];
@@ -80,6 +81,13 @@ in
 
     conformance.exec = ''
       cd "${root}/conformance" && python -m pytest "$@"
+    '';
+
+    # conformance-suite [links|md5|none ...] [-- pytest args]: every DUT
+    # scenario against a fresh asterism-host and the running ASL3 reference
+    # VM (reference/asl3/up); unexpected skips fail. What CI's links job runs.
+    conformance-suite.exec = ''
+      "${root}/conformance/run-dut-suite" "$@"
     '';
 
     # build-firmware [board] [cargo options]   (default e290), e.g.
@@ -173,6 +181,7 @@ in
     echo "  check-firmware   clippy -D warnings for firmware/ (needs esp-setup)"
     echo "  tests            cargo test --workspace   (devenv test runs check + tests)"
     echo "  conformance      pytest in conformance/"
+    echo "  conformance-suite  every DUT scenario vs asterism-host + the ASL3 VM"
     echo "  esp-setup        install the Xtensa Rust toolchain (once)"
     echo "  build-firmware   build a board's firmware: e290 (default) or generic"
     echo "  flash            build, flash and provision a board: e290 (default) or generic"

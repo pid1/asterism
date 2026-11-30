@@ -73,6 +73,11 @@ ASTERISM_HOST_BIN=$PWD/target/debug/asterism-host ASTERISM_ASL3=127.0.0.1:4569 \
   conformance scenarios/test_links.py
 ```
 
+`conformance-suite` (`run-dut-suite`) does all of this in one go, as CI does: it builds
+`asterism-host`, runs `test_links.py`, then `test_scenarios.py` against an MD5 and an
+`auth = "none"` asterism-host, and fails on any unexpected skip. See
+[docs/conformance.md](../docs/conformance.md#ways-to-run-it).
+
 Only point the harness at the ASL3 reference peer, your own node or the scripted server. Never at a
 public node.
 
@@ -250,8 +255,8 @@ Call tokens (not in the RFC):
 ## Unverified
 
 - TOK-02 passes against the local ASL3 reference peer (`reference/asl3`, 2026-11-30).
-- The `test_links.py` scenarios were run against `asterism-host` and the ASL3 VM on 2026-11-30
-  (see docs/conformance.md); they are not in CI yet (CI has no VM).
+- The `test_links.py` scenarios run against `asterism-host` and the ASL3 VM on every pull request
+  (CI job `links (ASL3 reference peer)`, via `conformance-suite`; see docs/conformance.md).
 - CLI-01, AUTH-00 and HAR-CALL-01 pass against `asterism-host` (2026-11-30); they have not been
   run against ASL3.
 - IPv6 is not supported (targets are resolved to IPv4).
