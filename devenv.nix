@@ -139,6 +139,12 @@ in
     if [ -f "${root}/.devenv/export-esp.sh" ]; then
       . "${root}/.devenv/export-esp.sh"
     fi
+    ${lib.optionalString pkgs.stdenv.isLinux ''
+      # espup's prebuilt Xtensa clang is a generic Linux binary: bindgen
+      # loads its libclang.so, which needs libstdc++ and friends from
+      # outside the Nix store's default search path.
+      export LD_LIBRARY_PATH="${lib.makeLibraryPath [ pkgs.stdenv.cc.cc.lib pkgs.zlib pkgs.libxml2 ]}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    ''}
 
     echo "Asterism development environment"
     echo ""
