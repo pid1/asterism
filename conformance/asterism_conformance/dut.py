@@ -1,0 +1,306 @@
+"""Drivers for scenarios that need more than a socket: a managed
+``asterism-host`` DUT (spawned with ``--control``) and the ASL3 reference
+peer VM (driven over ``reference/asl3/ssh``).
+
+Both are optional; scenarios skip when they are not available:
+
+  ASTERISM_HOST_BIN  path to the asterism-host binary (managed-DUT scenarios
+                     skip when unset)
+  ASTERISM_DUT_PORT  UDP port for the managed DUT (default 4570, where the
+                     ASL3 VM expects node 1997)
+  ASTERISM_ASL3      host:port of the ASL3 reference peer (e.g.
+                     127.0.0.1:4569); VM scenarios skip when unset or when the
+                     VM does not answer over SSH
+  ASTERISM_ASL3_SSH  the VM's ssh wrapper (default: reference/asl3/ssh in this
+                     repository)
+
+The managed DUT is always node 1997 (the number the VM maps to the Mac) and
+only ever links to the VM's private nodes 1998 and 1999 or to scripted peers.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import queue
+import re
+import shlex
+import subprocess
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+DUT_NODE = "1997"
+ASL3_NODES = ("1998", "1999")
+# Made-up credentials for the managed DUT only (never valid anywhere else).
+LINK_CLIENT = ("conformance-client", "conformance-only-secret-not-real-0001")
+LINK_CLIENT_NOCMD = ("conformance-listener", "conformance-only-secret-not-real-0002")
+
+
+# ---------------------------------------------------------------------------
+# Managed asterism-host
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class DutConfig:
+    """What goes into the DUT's TOML file."""
+
+    port: int = 4570
+    node: str = DUT_NODE
+    auth: list[str] = field(default_factory=lambda: ["asl-node", "iaxclient"])
+    nodes: dict[str, str] = field(default_factory=dict)
+    clients: list[tuple[str, str, bool]] = field(default_factory=list)  # (user, secret, may_command)
+    max_legs: int = 8
+    enforce_source_ip: bool = True
+
+    def toml(self) -> str:
+        auth = ", ".join(json.dumps(a) for a in self.auth)
+        lines = [
+            'bind = "127.0.0.1"',
+            f"port = {self.port}",
+            f"node = {self.node}",
+            f"max_legs = {self.max_legs}",
+            f"auth = [{auth}]",
+            "[nodes]",
+            *(f'{n} = "{a}"' for n, a in self.nodes.items()),
+            "[asl_node]",
+            f"enforce_source_ip = {'true' if self.enforce_source_ip else 'false'}",
+        ]
+        for user, secret, may in self.clients:
+            lines += ["[[client]]", f"username = {json.dumps(user)}", f"secret = {json.dumps(secret)}",
+                      f"may_command = {'true' if may else 'false'}"]
+        return "\n".join(lines) + "\n"
+
+
+class DutHost:
+    """An ``asterism-host --control --pcap`` process.
+
+    ``cmd()`` writes one control line; replies and events are collected from
+    stdout. ``status()`` returns the parsed ``status`` JSON.
+    """
+
+    def __init__(self, binary: str, cfg: DutConfig, workdir: Path, name: str = "dut"):
+        self.binary = binary
+        self.cfg = cfg
+        workdir.mkdir(parents=True, exist_ok=True)
+        self.config_path = workdir / f"{name}.toml"
+        self.pcap_path = workdir / f"{name}.pcap"
+        self.log_path = workdir / f"{name}.log"
+        self.config_path.write_text(cfg.toml())
+        self.lines: list[str] = []
+        self._q: queue.Queue[str] = queue.Queue()
+        self.proc: subprocess.Popen | None = None
+
+    @property
+    def addr(self) -> tuple[str, int]:
+        return ("127.0.0.1", self.cfg.port)
+
+    def start(self) -> "DutHost":
+        log = open(self.log_path, "w")
+        self.proc = subprocess.Popen(
+            [self.binary, "--config", str(self.config_path), "--control", "--pcap", str(self.pcap_path)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, text=True, bufsize=1,
+        )
+        threading.Thread(target=self._reader, daemon=True).start()
+        # Ready once it answers a status request.
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            if self.proc.poll() is not None:
+                raise RuntimeError(f"asterism-host exited: {self.log_path.read_text()[-2000:]}")
+            try:
+                self.status_sync(timeout=0.5)
+                return self
+            except TimeoutError:
+                continue
+        raise RuntimeError("asterism-host did not answer on its control interface")
+
+    def _reader(self) -> None:
+        assert self.proc and self.proc.stdout
+        for line in self.proc.stdout:
+            line = line.rstrip("\n")
+            self.lines.append(line)
+            self._q.put(line)
+
+    def cmd(self, line: str) -> None:
+        assert self.proc and self.proc.stdin
+        self.proc.stdin.write(line + "\n")
+        self.proc.stdin.flush()
+
+    def status_sync(self, timeout: float = 3.0) -> dict:
+        n = len(self.lines)
+        self.cmd("status")
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            for line in self.lines[n:]:
+                if line.startswith("status "):
+                    return json.loads(line[len("status "):])
+            time.sleep(0.02)
+        raise TimeoutError("no status reply")
+
+    async def status(self) -> dict:
+        return await asyncio.to_thread(self.status_sync)
+
+    async def wait_status(self, pred, timeout: float) -> dict:
+        """Polls ``status`` until ``pred(status)`` is true; returns the last status."""
+        deadline = asyncio.get_running_loop().time() + timeout
+        st = await self.status()
+        while not pred(st):
+            if asyncio.get_running_loop().time() > deadline:
+                return st
+            await asyncio.sleep(0.2)
+            st = await self.status()
+        return st
+
+    async def wait_line(self, pattern: str, timeout: float, start: int = 0) -> str | None:
+        rx = re.compile(pattern)
+        deadline = asyncio.get_running_loop().time() + timeout
+        while True:
+            for line in self.lines[start:]:
+                if rx.search(line):
+                    return line
+            if asyncio.get_running_loop().time() > deadline:
+                return None
+            await asyncio.sleep(0.05)
+
+    def stop(self) -> None:
+        if not self.proc:
+            return
+        if self.proc.poll() is None:
+            try:
+                # Leave ASL3 clean: drop links with !!DISCONNECT!! first, or
+                # app_rpt keeps trying to reconnect to node 1997.
+                self.cmd("disconnect-all")
+                time.sleep(0.8)
+                self.cmd("quit")
+                self.proc.wait(timeout=3)
+            except (BrokenPipeError, subprocess.TimeoutExpired, OSError):
+                self.proc.kill()
+                self.proc.wait()
+        self.proc = None
+
+
+def node_legs(status: dict, node: str, *, up_only: bool = True) -> list[dict]:
+    """Legs whose link id is ``node``."""
+    return [leg for leg in status.get("legs", []) if leg.get("id") == node]
+
+
+# ---------------------------------------------------------------------------
+# ASL3 reference peer
+# ---------------------------------------------------------------------------
+
+
+class Asl3:
+    """The ASL3 VM's CLI over ``reference/asl3/ssh`` (read and drive only
+    private nodes 1998 and 1999)."""
+
+    def __init__(self, target: tuple[str, int], ssh: str | None = None):
+        self.target = target
+        self.ssh = ssh or os.environ.get("ASTERISM_ASL3_SSH") or str(REPO / "reference" / "asl3" / "ssh")
+
+    def available(self) -> tuple[bool, str]:
+        if not Path(self.ssh).exists():
+            return False, f"{self.ssh} not found"
+        try:
+            out = subprocess.run([self.ssh, "sudo asterisk -rx 'core show version'"],
+                                 capture_output=True, text=True, timeout=20)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return False, f"ASL3 VM not reachable: {e}"
+        if out.returncode != 0 or "Asterisk" not in out.stdout:
+            return False, f"ASL3 VM not running ({out.stderr.strip()[:200] or out.stdout.strip()[:200]})"
+        return True, out.stdout.strip().splitlines()[0]
+
+    def rx_sync(self, command: str, timeout: float = 20) -> str:
+        if re.search(r"\*[123]\d+", command):
+            m = re.findall(r"\*[123](\d+)", command)
+            assert all(n in ("1996", "1997", "1998", "1999") for n in m), f"refusing non-private node in {command!r}"
+        out = subprocess.run([self.ssh, f"sudo asterisk -rx {shlex.quote(command)}"],
+                             capture_output=True, text=True, timeout=timeout)
+        return out.stdout
+
+    async def rx(self, command: str) -> str:
+        return await asyncio.to_thread(self.rx_sync, command)
+
+    async def rpt_nodes(self, node: str) -> list[str]:
+        """Entries of ``rpt nodes <node>`` (e.g. ["T1997", "T1999"]); [] for <NONE>."""
+        out = await self.rx(f"rpt nodes {node}")
+        entries: list[str] = []
+        for line in out.splitlines():
+            line = line.strip()
+            if not line or "CONNECTED NODES" in line or line == "<NONE>":
+                continue
+            entries += [e.strip() for e in line.split(",") if e.strip()]
+        return entries
+
+    async def wait_nodes(self, node: str, pred, timeout: float) -> list[str]:
+        deadline = asyncio.get_running_loop().time() + timeout
+        nodes = await self.rpt_nodes(node)
+        while not pred(nodes) and asyncio.get_running_loop().time() < deadline:
+            await asyncio.sleep(0.5)
+            nodes = await self.rpt_nodes(node)
+        return nodes
+
+    async def fun(self, node: str, digits: str) -> None:
+        await self.rx(f"rpt fun {node} {digits}")
+
+    async def unlink_all(self) -> None:
+        """Drops every link of 1998 and 1999 that exists (to the DUT and to
+        each other) and waits until both list none.
+
+        Only links that are listed get a ``*1`` command: app_rpt runs
+        ``rpt fun`` asynchronously, so a blanket ``*11997`` can still be
+        queued when the next scenario links, and then drops that link."""
+        for _ in range(3):
+            pending = False
+            for n in ASL3_NODES:
+                for entry in await self.rpt_nodes(n):
+                    other = entry[1:] if entry[:1] in "TRC" else entry
+                    if other in ("1997", "1998", "1999") and other != n:
+                        await self.fun(n, f"*1{other}")
+                        pending = True
+            if not pending:
+                return
+            await self.wait_nodes("1998", lambda v: not v, 8)
+            await self.wait_nodes("1999", lambda v: not v, 8)
+            await asyncio.sleep(1.0)
+
+    async def playback(self, node: str, sound: str = "rpt/goodafternoon") -> None:
+        await self.rx(f"rpt playback {node} {sound}")
+
+
+# ---------------------------------------------------------------------------
+# pcap reading (the DUT's own --pcap: LINKTYPE_RAW, IPv4/UDP)
+# ---------------------------------------------------------------------------
+
+
+def read_pcap(path: Path) -> list[tuple[float, tuple[str, int], tuple[str, int], bytes]]:
+    """(time, src, dst, udp payload) for every packet of a LINKTYPE_RAW or
+    Ethernet pcap written by asterism-host or trace.py."""
+    import struct
+
+    data = Path(path).read_bytes()
+    if len(data) < 24:
+        return []
+    magic = struct.unpack("<I", data[:4])[0]
+    endian = "<" if magic == 0xA1B2C3D4 else ">"
+    linktype = struct.unpack(endian + "I", data[20:24])[0]
+    off = 24
+    out = []
+    while off + 16 <= len(data):
+        sec, usec, incl, _orig = struct.unpack(endian + "IIII", data[off:off + 16])
+        off += 16
+        pkt = data[off:off + incl]
+        off += incl
+        if linktype == 1:  # Ethernet
+            pkt = pkt[14:]
+        if len(pkt) < 28 or pkt[0] >> 4 != 4:
+            continue
+        ihl = (pkt[0] & 0x0F) * 4
+        src = ".".join(str(b) for b in pkt[12:16])
+        dst = ".".join(str(b) for b in pkt[16:20])
+        sport, dport, ulen = struct.unpack(">HHH", pkt[ihl:ihl + 6])
+        out.append((sec + usec / 1e6, (src, sport), (dst, dport), pkt[ihl + 8:ihl + ulen]))
+    return out

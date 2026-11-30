@@ -1,0 +1,15 @@
+1796043011.145593073	capture start (VM: tcpdump -i enp0s1 udp port 4570); DUT = asterism-host node 1997 at 10.0.2.2:4570
+1796043011.370751323	DUT: connect 1998 transceive (outbound link, CALLTOKEN dance)
+1796043015.559377825	rpt nodes 1998 = T1997
+1796043015.643272283	idle 35 s (LAGRQ/PING/link-list cadence)
+1796043050.731619717	1998: rpt playback 1998 rpt/goodafternoon (ASL3 -> DUT audio, UNKEY+CNG)
+1796043056.927160345	1998: rpt fun 1998 *31999 (ASL3 sends telemetry and L T1999 to the DUT)
+1796043062.111227389	DUT: disconnect 1998 (!!DISCONNECT!!, T 1997 COMPLETE, HANGUP 400 ms later)
+1796043066.290779141	rpt nodes 1998 = T1999
+1796043069.306873392	1998: rpt fun 1998 *31997 (ASL3 -> DUT inbound link; asl-node source-IP check)
+1796043074.570569895	rpt nodes 1998 = T1997
+1796043074.646642728	1998: rpt fun 1998 *11997 (disconnect from the ASL3 side)
+1796043078.831398980	DUT: connect 1999 monitor (*2: DUT sends no audio)
+1796043082.943745191	1999: rpt playback 1999 rpt/goodafternoon (audio to the monitoring DUT)
+1796043089.136116110	DUT: disconnect 1999
+1796043093.250521320	capture stop

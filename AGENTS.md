@@ -1,0 +1,157 @@
+# AI Agent Instructions
+
+This document provides guidance for AI coding assistants (Claude, Cursor, Copilot, etc.) working on this codebase.
+
+It is the home for agent guidance specifically. Documentation written for people
+lives in [docs/](docs/) and is linked from the README: [installation](docs/installation.md),
+[configuration](docs/configuration.md), [platforms](docs/platforms/) and
+[development](docs/development.md). When a change alters how Asterism is
+installed, configured or developed, update the relevant page there as well as this one.
+
+## About Asterism
+
+Asterism is an AllStarLink-compatible IAX2 node for embedded platforms, in Rust,
+with no Asterisk and no Linux. A sans-IO, `no_std + alloc` core
+(`crates/asterism-core`) is linked into one thin firmware binary per board
+(`firmware/asterism-<board>`). Everything beyond what a radioless node strictly
+needs is a compile-time plugin. A Python conformance harness (`conformance/`)
+checks behavior against a real ASL3 reference peer (`reference/asl3`).
+
+### Layout
+
+| Path | What it is |
+|---|---|
+| `Cargo.toml` | Host workspace: `crates/*`, built with the pinned stable toolchain |
+| `crates/asterism-core` | Platform-agnostic core: IAX2, call tokens, μ-law, traits |
+| `firmware/` | Separate Cargo workspace for ESP32 boards (Xtensa `esp` toolchain, ESP-IDF via embuild) |
+| `firmware/asterism-e290` | Heltec Vision Master E290 firmware |
+| `conformance/` | pytest harness and packet captures |
+| `reference/asl3` | The ASL3 reference peer (QEMU VM) |
+| `fuzz/` | cargo-fuzz targets (own workspace, nightly) |
+| `docs/` | Documentation for people |
+
+## Development Environment
+
+This project uses [devenv](https://devenv.sh) (Nix) for a reproducible
+environment. No Docker.
+
+```bash
+devenv shell
+esp-setup        # once: Xtensa Rust toolchain via espup
+check            # before finishing any change
+tests
+```
+
+All commands run inside `devenv shell` (or as `devenv shell -- <command>`).
+
+| Command | Description |
+|---------|-------------|
+| `check` | `cargo fmt --check` + `cargo clippy -D warnings` (host), `cargo fmt --check` (firmware) |
+| `check-firmware` | `cargo clippy -D warnings` for `firmware/` |
+| `tests` | `cargo test --workspace` (host). `devenv test` runs `check` and `tests` |
+| `conformance` | pytest in `conformance/` |
+| `esp-setup` | Install the Xtensa Rust toolchain (once) |
+| `build-firmware [board]` | Build a board's firmware (default `e290`); fails if the image contains a value from `firmware/secrets.toml` |
+| `flash [board] [--no-provision]` | Build, flash and provision NVS from `firmware/secrets.toml` (default `e290`); set `ESPFLASH_PORT` to pick the port |
+| `provision` | Write Wi-Fi and node settings to the board's NVS partition, no rebuild |
+| `monitor` | Restarts the board and shows its serial output; blocks until Ctrl+C (`--seconds N`, `--log FILE`, `--port P`) |
+
+### Firmware and the core
+
+The board runs the same core and plugins as `asterism-host`: auth chain
+`asl-public` + `asl-node` + the optional `iaxclient` test client; node lookup
+by AllStarLink DNS (TXT over UDP on an `asl-dns` thread, codec in
+`asterism-plugin-lookup-asl-dns::wire`); DTMF link commands from legs with
+`may_command`. Device settings beyond the host's are provisioning keys
+(`test_may_command`, `link_allowlist`; see docs/configuration.md). The
+`monitor` command restarts the board, so start one long `monitor --seconds N
+--log FILE` in the background and run tests while it records. Never pass a
+value from `firmware/secrets.toml` on a command line (process listings show
+it): read it inside a script.
+
+## For AI Agents
+
+**CRITICAL**: When working in this repository, follow these rules:
+
+### 1. Core Fails Closed
+
+With no auth plugin compiled in, the node accepts no inbound connections.
+
+❌ **Don't:**
+- weaken, bypass or replace the `DenyAll` default `Auth` implementation;
+- add an "allow all" path for testing that can be built into firmware;
+- accept a NEW without a call token.
+
+✅ **Do:** keep scenario AUTH-00 (no auth plugin rejects every inbound NEW)
+passing, and add a test for every new way a connection can be accepted.
+
+### 2. Never Log or Commit Secrets
+
+❌ **Don't:**
+- log, print or commit keys, API keys, node passwords or Wi-Fi passphrases,
+  including in panics, `cargo:warning` lines and test output;
+- commit `firmware/secrets.toml` or any other `*.local.*` file;
+- read or print the values in `firmware/secrets.toml` (key names are fine);
+- compile credentials into firmware: they go in NVS through `provision`;
+- use a real node number, callsign, location or SSID in docs, tests or examples.
+
+✅ **Do:** use example node number `123456`, `example-network` for SSIDs, and
+obviously fake keys. Only `firmware/tools/provision.py` reads credentials, and
+it never echoes them.
+
+### 3. Never Key Up on Anyone Else's Node
+
+❌ **Don't:** connect to, link to or key up any node other than Jonathan's own
+in a live or hardware test, or point the conformance harness at a public node.
+
+✅ **Do:** use the ASL3 reference peer in `reference/asl3` and the scripted peer
+for everything else. For a hardware link test to Jonathan's own node, set
+`link_allowlist` in `firmware/secrets.toml` to that node first (the board
+then refuses links to or from any other node), check its link list (`text
+… "L …"`) is empty before sending audio, and keep statpost off.
+
+### 4. asterism-core Stays Platform-Agnostic
+
+❌ **Don't:** add ESP-IDF, sockets, clocks, threads, `std` or any platform crate
+to `asterism-core`.
+
+✅ **Do:** keep the core sans-IO (datagrams and timestamps in, datagrams and
+events out). Platform code goes in `asterism-platform-*`, board code in
+`firmware/` or `asterism-board-*`.
+
+### 5. Run Everything CI Runs
+
+Before you finish, run:
+
+```bash
+check
+tests
+conformance
+build-firmware e290     # when you touched firmware/ or anything it links
+check-firmware          # likewise
+```
+
+CI (`.github/workflows/tests.yml`) runs the same devenv scripts. A firmware
+change that was not flashed and watched on a real board must say so in the PR.
+
+### 6. Keep Docs in Sync
+
+Docs claim only what exists today; anything else is marked *planned*. A new
+command goes in `devenv.nix`, the table above and
+[docs/development.md](docs/development.md). A new board gets a page under
+[docs/platforms/](docs/platforms/), listing what was verified on hardware. A
+pinned version change goes in the versions table in docs/development.md.
+
+### 7. Pin Versions
+
+ESP crate versions (`esp-idf-svc`, `esp-idf-hal`, `esp-idf-sys`, `embuild`) are
+pinned with `=` in `firmware/Cargo.toml` and move together. GitHub Actions are
+pinned by full commit SHA with the version in a comment; look the SHA up, never
+guess it.
+
+### 8. Pull Request Format
+
+Open PRs with `gh pr create` and follow the template at
+`.github/pull_request_template.md`. **`gh pr create` does not auto-apply the
+template**, so fill the sections in yourself and pass them with `--body-file`.
+State honestly what was tested, and whether it ran on real hardware.

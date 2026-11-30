@@ -1,0 +1,13 @@
+[package]
+name = "asterism-plugin-auth-asl-public"
+version = "0.1.0"
+description = "Asterism Auth plugin: AllStarLink web-transceiver logins (allstar-public) with an external token check"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.80"
+categories = ["network-programming", "no-std", "embedded"]
+keywords = ["iax2", "allstarlink", "ham-radio", "no-std"]
+
+[dependencies]
+asterism-core = { path = "../asterism-core" }

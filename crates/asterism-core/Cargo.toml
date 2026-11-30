@@ -1,0 +1,22 @@
+[package]
+name = "asterism-core"
+version = "0.1.0"
+description = "Sans-IO IAX2 (RFC 5456) node core for the Asterism AllStarLink-compatible node: wire layer, call tokens, reliability, jitter buffer, conference bridge and G.711"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.80"
+categories = ["network-programming", "no-std", "embedded"]
+keywords = ["iax2", "allstarlink", "voip", "ham-radio", "no-std"]
+
+[features]
+default = []
+
+[dependencies]
+hmac = { version = "0.12", default-features = false }
+sha2 = { version = "0.10", default-features = false }
+md-5 = { version = "0.10", default-features = false }
+subtle = { version = "2.5", default-features = false }
+
+[dev-dependencies]
+proptest = "1"

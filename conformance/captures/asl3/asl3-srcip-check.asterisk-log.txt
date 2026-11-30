@@ -1,0 +1,91 @@
+[2026-11-30 11:50:20.870] VERBOSE[7139] chan_iax2.c: Accepting UNAUTHENTICATED call from 127.0.0.1:4569:
+[2026-11-30 11:50:20.870] VERBOSE[8173][C-00000008] pbx.c: Executing [1998@radio-secure:1] Set("IAX2/127.0.0.1:4569-10762", "NODENUM=1997") in new stack
+[2026-11-30 11:50:20.870] VERBOSE[8173][C-00000008] pbx.c: Executing [1998@radio-secure:2] NoOp("IAX2/127.0.0.1:4569-10762", "Connect from node 1997 to node 1998 using IAX2") in new stack
+[2026-11-30 11:50:20.870] VERBOSE[8173][C-00000008] pbx.c: Executing [1998@radio-secure:3] ExecIf("IAX2/127.0.0.1:4569-10762", "0?Hangup") in new stack
+[2026-11-30 11:50:20.870] VERBOSE[8173][C-00000008] pbx.c: Executing [1998@radio-secure:4] GotoIf("IAX2/127.0.0.1:4569-10762", "1?:allowlist") in new stack
+[2026-11-30 11:50:20.870] VERBOSE[8173][C-00000008] pbx.c: Executing [1998@radio-secure:5] NoOp("IAX2/127.0.0.1:4569-10762", "Channel Peer IP: 127.0.0.1") in new stack
+[2026-11-30 11:50:20.870] VERBOSE[8173][C-00000008] pbx.c: Executing [1998@radio-secure:6] GotoIf("IAX2/127.0.0.1:4569-10762", "1?connect") in new stack
+[2026-11-30 11:50:20.870] VERBOSE[8173][C-00000008] pbx_builtins.c: Goto (radio-secure,1998,14)
+[2026-11-30 11:50:20.870] VERBOSE[8173][C-00000008] pbx.c: Executing [1998@radio-secure:14] Rpt("IAX2/127.0.0.1:4569-10762", "1998") in new stack
+[2026-11-30 11:50:22.951] WARNING[8173][C-00000008] app_rpt.c: 0xffff700153f8 newkeytimer expired on connected node, setting newkey from RADIO_KEY_NOT_ALLOWED to RADIO_KEY_ALLOWED.
+[2026-11-30 11:50:32.997] VERBOSE[8205][C-0000000a] pbx.c: Executing [spoofnet@asl3ref-test:2] Dial("Local/spoofnet@asl3ref-test-00000047;2", "IAX2/radio@192.0.2.1/1998") in new stack
+[2026-11-30 11:50:32.997] VERBOSE[8205][C-0000000a] app_dial.c: Called IAX2/radio@192.0.2.1/1998
+[2026-11-30 11:50:32.998] VERBOSE[7140] chan_iax2.c: Accepting UNAUTHENTICATED call from 192.0.2.1:4569:
+[2026-11-30 11:50:32.998] VERBOSE[7137][C-0000000a] chan_iax2.c: Call accepted by 192.0.2.1:4569 (format ulaw)
+[2026-11-30 11:50:32.998] VERBOSE[8206][C-0000000b] pbx.c: Executing [1998@radio-secure:1] Set("IAX2/192.0.2.1:4569-5410", "NODENUM=1997") in new stack
+[2026-11-30 11:50:32.998] VERBOSE[8206][C-0000000b] pbx.c: Executing [1998@radio-secure:2] NoOp("IAX2/192.0.2.1:4569-5410", "Connect from node 1997 to node 1998 using IAX2") in new stack
+[2026-11-30 11:50:32.998] VERBOSE[8206][C-0000000b] pbx.c: Executing [1998@radio-secure:3] ExecIf("IAX2/192.0.2.1:4569-5410", "0?Hangup") in new stack
+[2026-11-30 11:50:32.998] VERBOSE[8206][C-0000000b] pbx.c: Executing [1998@radio-secure:4] GotoIf("IAX2/192.0.2.1:4569-5410", "1?:allowlist") in new stack
+[2026-11-30 11:50:32.998] VERBOSE[8206][C-0000000b] pbx.c: Executing [1998@radio-secure:5] NoOp("IAX2/192.0.2.1:4569-5410", "Channel Peer IP: 192.0.2.1") in new stack
+[2026-11-30 11:50:32.998] VERBOSE[8206][C-0000000b] pbx.c: Executing [1998@radio-secure:6] GotoIf("IAX2/192.0.2.1:4569-5410", "0?connect") in new stack
+[2026-11-30 11:50:32.998] VERBOSE[8206][C-0000000b] pbx.c: Executing [1998@radio-secure:7] GotoIf("IAX2/192.0.2.1:4569-5410", "1?denylist") in new stack
+[2026-11-30 11:50:32.998] VERBOSE[8206][C-0000000b] pbx_builtins.c: Goto (radio-secure,1998,11)
+[2026-11-30 11:50:32.998] VERBOSE[8206][C-0000000b] pbx.c: Executing [1998@radio-secure:11] GotoIf("IAX2/192.0.2.1:4569-5410", "0?:connect") in new stack
+[2026-11-30 11:50:32.998] VERBOSE[8206][C-0000000b] pbx_builtins.c: Goto (radio-secure,1998,14)
+[2026-11-30 11:50:32.998] VERBOSE[8206][C-0000000b] pbx.c: Executing [1998@radio-secure:14] Rpt("IAX2/192.0.2.1:4569-5410", "1998") in new stack
+[2026-11-30 11:50:33.540] VERBOSE[8205][C-0000000a] app_dial.c: IAX2/192.0.2.1:4569-13375 answered Local/spoofnet@asl3ref-test-00000047;2
+[2026-11-30 11:50:33.540] VERBOSE[8209][C-0000000a] bridge_channel.c: Channel IAX2/192.0.2.1:4569-13375 joined 'softmix' basic-bridge <d0c1d94e-daa6-438c-970a-0a8562249b9f>
+[2026-11-30 11:50:35.598] WARNING[8206][C-0000000b] app_rpt.c: 0xffff5c00cf28 newkeytimer expired on connected node, setting newkey from RADIO_KEY_NOT_ALLOWED to RADIO_KEY_ALLOWED.
+[2026-11-30 11:50:41.541] VERBOSE[8209][C-0000000a] bridge_channel.c: Channel IAX2/192.0.2.1:4569-13375 left 'softmix' basic-bridge <d0c1d94e-daa6-438c-970a-0a8562249b9f>
+[2026-11-30 11:50:41.541] VERBOSE[8209][C-0000000a] chan_iax2.c: Hungup 'IAX2/192.0.2.1:4569-13375'
+[2026-11-30 11:50:45.159] VERBOSE[8240] dial.c: Called matchnet@asl3ref-test
+[2026-11-30 11:50:45.159] VERBOSE[8241][C-0000000d] pbx.c: Executing [matchnet@asl3ref-test:1] Set("Local/matchnet@asl3ref-test-0000004a;2", "CALLERID(all)="1996" <1996>") in new stack
+[2026-11-30 11:50:45.159] VERBOSE[8241][C-0000000d] pbx.c: Executing [matchnet@asl3ref-test:2] Dial("Local/matchnet@asl3ref-test-0000004a;2", "IAX2/radio@192.0.2.1/1998") in new stack
+[2026-11-30 11:50:45.159] VERBOSE[8241][C-0000000d] app_dial.c: Called IAX2/radio@192.0.2.1/1998
+[2026-11-30 11:50:45.159] VERBOSE[7139] chan_iax2.c: Accepting UNAUTHENTICATED call from 192.0.2.1:4569:
+[2026-11-30 11:50:45.159] VERBOSE[7134][C-0000000d] chan_iax2.c: Call accepted by 192.0.2.1:4569 (format ulaw)
+[2026-11-30 11:50:45.159] VERBOSE[8242][C-0000000e] pbx.c: Executing [1998@radio-secure:1] Set("IAX2/192.0.2.1:4569-13570", "NODENUM=1996") in new stack
+[2026-11-30 11:50:45.159] VERBOSE[8242][C-0000000e] pbx.c: Executing [1998@radio-secure:2] NoOp("IAX2/192.0.2.1:4569-13570", "Connect from node 1996 to node 1998 using IAX2") in new stack
+[2026-11-30 11:50:45.159] VERBOSE[8242][C-0000000e] pbx.c: Executing [1998@radio-secure:3] ExecIf("IAX2/192.0.2.1:4569-13570", "0?Hangup") in new stack
+[2026-11-30 11:50:45.159] VERBOSE[8242][C-0000000e] pbx.c: Executing [1998@radio-secure:4] GotoIf("IAX2/192.0.2.1:4569-13570", "1?:allowlist") in new stack
+[2026-11-30 11:50:45.159] VERBOSE[8242][C-0000000e] pbx.c: Executing [1998@radio-secure:5] NoOp("IAX2/192.0.2.1:4569-13570", "Channel Peer IP: 192.0.2.1") in new stack
+[2026-11-30 11:50:45.159] VERBOSE[8242][C-0000000e] pbx.c: Executing [1998@radio-secure:6] GotoIf("IAX2/192.0.2.1:4569-13570", "0?connect") in new stack
+[2026-11-30 11:50:45.159] VERBOSE[8242][C-0000000e] pbx.c: Executing [1998@radio-secure:7] GotoIf("IAX2/192.0.2.1:4569-13570", "1?denylist") in new stack
+[2026-11-30 11:50:45.159] VERBOSE[8242][C-0000000e] pbx_builtins.c: Goto (radio-secure,1998,11)
+[2026-11-30 11:50:45.159] VERBOSE[8242][C-0000000e] pbx.c: Executing [1998@radio-secure:11] GotoIf("IAX2/192.0.2.1:4569-13570", "0?:connect") in new stack
+[2026-11-30 11:50:45.159] VERBOSE[8242][C-0000000e] pbx_builtins.c: Goto (radio-secure,1998,14)
+[2026-11-30 11:50:45.159] VERBOSE[8242][C-0000000e] pbx.c: Executing [1998@radio-secure:14] Rpt("IAX2/192.0.2.1:4569-13570", "1998") in new stack
+[2026-11-30 11:50:45.199] VERBOSE[8241][C-0000000d] app_dial.c: IAX2/192.0.2.1:4569-8259 answered Local/matchnet@asl3ref-test-0000004a;2
+[2026-11-30 11:50:45.199] VERBOSE[8240] dial.c: Local/matchnet@asl3ref-test-0000004a;1 answered
+[2026-11-30 11:50:45.199] VERBOSE[8240][C-0000000f] pbx.c: Executing [idle@asl3ref-test:1] Answer("Local/matchnet@asl3ref-test-0000004a;1", "") in new stack
+[2026-11-30 11:50:45.199] VERBOSE[8240][C-0000000f] pbx.c: Executing [idle@asl3ref-test:2] Wait("Local/matchnet@asl3ref-test-0000004a;1", "8") in new stack
+[2026-11-30 11:50:45.199] VERBOSE[8245][C-0000000d] bridge_channel.c: Channel IAX2/192.0.2.1:4569-8259 joined 'softmix' basic-bridge <c2f3ebfd-2692-4ce0-aac9-8e27fb279fda>
+[2026-11-30 11:50:45.199] VERBOSE[8241][C-0000000d] bridge_channel.c: Channel Local/matchnet@asl3ref-test-0000004a;2 joined 'softmix' basic-bridge <c2f3ebfd-2692-4ce0-aac9-8e27fb279fda>
+[2026-11-30 11:50:47.258] WARNING[8242][C-0000000e] app_rpt.c: 0xffff7801b0b8 newkeytimer expired on connected node, setting newkey from RADIO_KEY_NOT_ALLOWED to RADIO_KEY_ALLOWED.
+[2026-11-30 11:50:51.558] VERBOSE[8206][C-0000000b] chan_iax2.c: Hungup 'IAX2/192.0.2.1:4569-5410'
+[2026-11-30 11:50:53.199] VERBOSE[8240][C-0000000f] pbx.c: Executing [idle@asl3ref-test:3] Hangup("Local/matchnet@asl3ref-test-0000004a;1", "") in new stack
+[2026-11-30 11:50:53.199] VERBOSE[8240][C-0000000f] pbx.c: Spawn extension (asl3ref-test, idle, 3) exited non-zero on 'Local/matchnet@asl3ref-test-0000004a;1'
+[2026-11-30 11:50:53.199] VERBOSE[8241][C-0000000d] bridge_channel.c: Channel Local/matchnet@asl3ref-test-0000004a;2 left 'softmix' basic-bridge <c2f3ebfd-2692-4ce0-aac9-8e27fb279fda>
+[2026-11-30 11:50:53.199] VERBOSE[8245][C-0000000d] bridge_channel.c: Channel IAX2/192.0.2.1:4569-8259 left 'softmix' basic-bridge <c2f3ebfd-2692-4ce0-aac9-8e27fb279fda>
+[2026-11-30 11:50:53.199] VERBOSE[8241][C-0000000d] pbx.c: Spawn extension (asl3ref-test, matchnet, 2) exited non-zero on 'Local/matchnet@asl3ref-test-0000004a;2'
+[2026-11-30 11:50:53.199] VERBOSE[8245][C-0000000d] chan_iax2.c: Hungup 'IAX2/192.0.2.1:4569-8259'
+
+# Supplementary run at 11:56:36 (not in the pcap): spoofnet repeated with 'rpt debug level 5' and 'core set debug 5 app_rpt.so'
+[2026-11-30 11:56:36.502] VERBOSE[9579] dial.c: Called spoofnet@asl3ref-test
+[2026-11-30 11:56:36.502] VERBOSE[9580][C-0000000a] pbx.c: Executing [spoofnet@asl3ref-test:1] Set("Local/spoofnet@asl3ref-test-00000025;2", "CALLERID(all)="1997" <1997>") in new stack
+[2026-11-30 11:56:36.502] VERBOSE[9580][C-0000000a] pbx.c: Executing [spoofnet@asl3ref-test:2] Dial("Local/spoofnet@asl3ref-test-00000025;2", "IAX2/radio@192.0.2.1/1998") in new stack
+[2026-11-30 11:56:36.502] VERBOSE[8677] chan_iax2.c: Accepting UNAUTHENTICATED call from 192.0.2.1:4569:
+[2026-11-30 11:56:36.502] VERBOSE[9581][C-0000000b] pbx.c: Executing [1998@radio-secure:1] Set("IAX2/192.0.2.1:4569-2556", "NODENUM=1997") in new stack
+[2026-11-30 11:56:36.502] VERBOSE[9581][C-0000000b] pbx.c: Executing [1998@radio-secure:2] NoOp("IAX2/192.0.2.1:4569-2556", "Connect from node 1997 to node 1998 using IAX2") in new stack
+[2026-11-30 11:56:36.502] VERBOSE[9581][C-0000000b] pbx.c: Executing [1998@radio-secure:3] ExecIf("IAX2/192.0.2.1:4569-2556", "0?Hangup") in new stack
+[2026-11-30 11:56:36.502] VERBOSE[9581][C-0000000b] pbx.c: Executing [1998@radio-secure:4] GotoIf("IAX2/192.0.2.1:4569-2556", "1?:allowlist") in new stack
+[2026-11-30 11:56:36.502] VERBOSE[9581][C-0000000b] pbx.c: Executing [1998@radio-secure:5] NoOp("IAX2/192.0.2.1:4569-2556", "Channel Peer IP: 192.0.2.1") in new stack
+[2026-11-30 11:56:36.502] VERBOSE[9581][C-0000000b] pbx.c: Executing [1998@radio-secure:6] GotoIf("IAX2/192.0.2.1:4569-2556", "0?connect") in new stack
+[2026-11-30 11:56:36.502] VERBOSE[9581][C-0000000b] pbx.c: Executing [1998@radio-secure:7] GotoIf("IAX2/192.0.2.1:4569-2556", "1?denylist") in new stack
+[2026-11-30 11:56:36.503] VERBOSE[9581][C-0000000b] pbx_builtins.c: Goto (radio-secure,1998,11)
+[2026-11-30 11:56:36.503] VERBOSE[9581][C-0000000b] pbx.c: Executing [1998@radio-secure:11] GotoIf("IAX2/192.0.2.1:4569-2556", "0?:connect") in new stack
+[2026-11-30 11:56:36.503] VERBOSE[9581][C-0000000b] pbx_builtins.c: Goto (radio-secure,1998,14)
+[2026-11-30 11:56:36.503] VERBOSE[9581][C-0000000b] pbx.c: Executing [1998@radio-secure:14] Rpt("IAX2/192.0.2.1:4569-2556", "1998") in new stack
+[2026-11-30 11:56:36.503] DEBUG[9581][C-0000000b] app_rpt/rpt_config.c: Resolved by internal: node 1997 to radio@10.0.2.2:4570/1997,NONE
+[2026-11-30 11:56:36.543] VERBOSE[9580][C-0000000a] app_dial.c: IAX2/192.0.2.1:4569-6833 answered Local/spoofnet@asl3ref-test-00000025;2
+[2026-11-30 11:56:36.543] VERBOSE[9579] dial.c: Local/spoofnet@asl3ref-test-00000025;1 answered
+[2026-11-30 11:56:36.543] VERBOSE[9579][C-0000000c] pbx.c: Executing [idle@asl3ref-test:1] Answer("Local/spoofnet@asl3ref-test-00000025;1", "") in new stack
+[2026-11-30 11:56:36.543] VERBOSE[9579][C-0000000c] pbx.c: Executing [idle@asl3ref-test:2] Wait("Local/spoofnet@asl3ref-test-00000025;1", "8") in new stack
+[2026-11-30 11:56:36.543] VERBOSE[9580][C-0000000a] bridge_channel.c: Channel Local/spoofnet@asl3ref-test-00000025;2 joined 'softmix' basic-bridge <cc657642-defc-42d2-ae77-e0cbb73ec999>
+[2026-11-30 11:56:38.584] WARNING[9581][C-0000000b] app_rpt.c: 0xffff8804b8d8 newkeytimer expired on connected node, setting newkey from RADIO_KEY_NOT_ALLOWED to RADIO_KEY_ALLOWED.
+[2026-11-30 11:56:44.544] VERBOSE[9579][C-0000000c] pbx.c: Executing [idle@asl3ref-test:3] Hangup("Local/spoofnet@asl3ref-test-00000025;1", "") in new stack
+[2026-11-30 11:56:44.544] VERBOSE[9579][C-0000000c] pbx.c: Spawn extension (asl3ref-test, idle, 3) exited non-zero on 'Local/spoofnet@asl3ref-test-00000025;1'
+[2026-11-30 11:56:44.544] VERBOSE[9580][C-0000000a] bridge_channel.c: Channel Local/spoofnet@asl3ref-test-00000025;2 left 'softmix' basic-bridge <cc657642-defc-42d2-ae77-e0cbb73ec999>
+[2026-11-30 11:56:44.545] VERBOSE[9580][C-0000000a] pbx.c: Spawn extension (asl3ref-test, spoofnet, 2) exited non-zero on 'Local/spoofnet@asl3ref-test-00000025;2'
+[2026-11-30 11:56:46.504] WARNING[8668] chan_iax2.c: Silently dropping frame without existent call number: 2556
+[2026-11-30 11:56:48.504] WARNING[8675] chan_iax2.c: Silently dropping frame without existent call number: 2556

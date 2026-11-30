@@ -1,0 +1,108 @@
+# Conformance
+
+`conformance/` is a Python harness (pytest, standard library only at run
+time) that checks a node against RFC 5456 and observed ASL3 behaviour. It
+has a scripted IAX2 peer and runs the scenarios in the catalog below.
+Details of the peer and every RFC ambiguity are in
+[conformance/README.md](../conformance/README.md).
+
+## Three ways to run it
+
+| What | How | Needs |
+|---|---|---|
+| Self-tests | `conformance` | Nothing. Every DUT scenario skips |
+| Scenarios against a running DUT | `ASTERISM_DUT=127.0.0.1:4571 ASTERISM_DUT_USER=... ASTERISM_DUT_SECRET=... ASTERISM_DUT_NODE=1997 conformance scenarios` | Any IAX2 node you started (TOK-02, CLI-01, AUTH-00, HAR-CALL-01) |
+| Link scenarios with a managed DUT | `ASTERISM_HOST_BIN=$PWD/target/debug/asterism-host ASTERISM_ASL3=127.0.0.1:4569 conformance scenarios/test_links.py` | A built `asterism-host`; the ASL3 VM for the scenarios marked VM below |
+
+Managed-DUT scenarios start their own `asterism-host` as node 1997 on UDP
+4570 (`ASTERISM_DUT_PORT`), with `--control` (commands on stdin) and
+`--pcap` (every datagram it sends and receives), and stop it afterwards.
+The ASL3 reference peer runs as described in
+[reference/asl3/README.md](../reference/asl3/README.md): start it with
+`reference/asl3/up`. Scenarios that need it skip when `ASTERISM_ASL3` is
+unset or the VM does not answer over SSH. They only ever use the VM's
+private nodes 1998 and 1999.
+
+## Scenario catalog
+
+Every scenario ID used in the harness, the code and the captures is listed
+here. "VM" marks scenarios that need the ASL3 reference peer. Status is
+*implemented* (a pytest scenario exists in `conformance/scenarios/`) or
+*planned* (not written yet).
+
+| ID | Scenario | Pass criteria | VM | Status |
+|---|---|---|---|---|
+| TOK-01 | Outbound NEW gets a CALLTOKEN and is re-sent with the token | ASL3 accepts the call | yes | Planned (the exchange is exercised by LNK-01 but not asserted on its own) |
+| TOK-02 | Inbound NEW without a token | An empty CALLTOKEN IE gets one CALLTOKEN and nothing else, so no call state is allocated; tokenless and bad-token NEWs never progress | | Implemented |
+| AUTH-00 | A build with no auth plugin receives NEWs from a node and a client | Both are rejected after the token check | | Implemented |
+| CLI-01 | IAX client connects with MD5 | Accepted with the right secret, REJECTed with a wrong one | | Implemented |
+| CLI-02 | Client sends `*3<node>` as DTMF | The DUT links to ASL3; a client without `may_command` cannot; DTMF is not forwarded | yes | Implemented |
+| LNK-01 | DUT connects to ASL3 transceive (`*3`) | Link up within 3 s; `rpt nodes 1998` lists T1997 | yes | Implemented |
+| LNK-02 | ASL3 connects to the DUT | Accepted; `asl-node` accepts it with the source-IP check on | yes | Implemented |
+| LNK-03 | Source-IP mismatch | A `radio` NEW whose node resolves to another IP is REJECTed (and an unknown node); a matching one is accepted | | Implemented |
+| LNK-04 | Monitor-only link (`*2`) | No DUT audio reaches ASL3; ASL3 audio reaches a client on the DUT | yes | Implemented |
+| LNK-05 | Disconnect from either side | `!!DISCONNECT!!`, HANGUP 400 ms later, ACKed; both sides' link lists update | yes | Implemented |
+| TXT-01 | Link list and keyed TEXT messages | The DUT's link text matches the commanding side of the ASL3 capture; ASL3's telemetry and link list are parsed | yes | Implemented |
+| BR-01 | Three legs: a client and ASL3 nodes 1998 and 1999 | Each leg hears the other two and not itself | yes | Implemented |
+| BR-02 | Ninth leg when the cap is 8 | REJECTed cleanly after authentication (cause 34) | | Implemented |
+| BR-03 | Load: 8 legs talking for 10 minutes | No underruns; jitter and CPU within budget (on hardware) | | Planned |
+| REL-01 | 5 % random loss and up to 50 ms jitter on full frames | Retransmits succeed with no desync: 60 PING/LAGRQ exchanges all answered, nothing left unacknowledged | | Implemented |
+| REL-02 | Timestamp wrap on mini frames | Wrap at 65 536 ms in both directions with no audio gap over 40 ms (about 70 s) | | Implemented |
+| REG-01 | HTTP registration succeeds and refreshes | Request body matches the registration contract; the refresh interval is honoured (against a local fake server, never the public one) | | Planned |
+| REG-02 | Registration server down or answering 5xx | Backs off; active links are not dropped | | Planned |
+| DTM-01 | DTMF over a link and from RF audio | All 16 digits decoded; none falsely detected in a speech corpus | | Planned |
+| TOT-01 | Time-out timer | PTT drops at 180 s ± 0.5 s | | Planned |
+| ID-01 | CW ID cadence | An ID within every 600 s of transmit activity | | Planned |
+| AUD-01 | Loopback audio quality | Speech and a 1 kHz tone looped through the DUT: μ-law loopback MOS ≥ 3.8 on the host build, SNR and THD on the tone, one-way latency ≤ 250 ms on Ethernet hardware (first targets, to be tuned) | yes | Planned |
+| FUZZ-01 | Frame parser fuzzing, time-boxed | No panics | | Partly: the target `fuzz/fuzz_targets/parse_frame.rs` exists; not yet run in CI |
+| HAR-CALL-01 | Harness smoke test: client call | Connect, 2 s tone, PING/LAGRQ answered, clean HANGUP (skips with `ASTERISM_DUT_AUTH=none` or no credentials) | | Implemented |
+
+TOK-02, CLI-01, AUTH-00 and HAR-CALL-01 run against any DUT you started
+(`ASTERISM_DUT`). The other implemented scenarios are in
+`scenarios/test_links.py` and start their own `asterism-host`.
+
+Every scenario writes a row to `reports/conformance-report.json` with a JSON
+trace and pcap of the harness side; managed-DUT scenarios add the DUT's own
+pcap (`details.dut_pcaps`).
+
+## Captures
+
+| Folder | What |
+|---|---|
+| `conformance/captures/asl3/` | ASL3 talking to itself and to clients: the ground truth for app_rpt behaviour |
+| `conformance/captures/asterism-dut/` | Asterism (node 1997) linked with ASL3 1998/1999: outbound transceive link, idle cadence, audio, telemetry, disconnect from either side, inbound link, monitor link |
+
+`asterism-dut/asl3-ignores-calltoken-src0.pcap` (VM side, before the fix):
+ASL3 1998 calls the DUT, the DUT answers each NEW with a CALLTOKEN from
+source call 0, and ASL3 ignores it and retransmits the NEW at +2, +12 and
++22 s.
+
+`asterism-dut/dut-1997-asl3.pcap` was captured inside the VM (`tcpdump -i
+enp0s1 udp port 4570`); `.dut-side.pcap` is the same session from
+`asterism-host --pcap`; `.summary.txt` is `reference/asl3/capture summarize`
+of the VM capture with the step markers. Use `tshark -d udp.port==4570,iax2`
+for the DUT-side file.
+
+## Behaviour found while linking with ASL3
+
+- ASL3 (as a caller) ignores a CALLTOKEN reply whose source call number is 0,
+  the value Digium's "IAX2 Security" document requires, and keeps re-sending
+  its NEW without a token. ASL3 itself sends source call 1, and so does
+  Asterism now.
+- ASL3 accepted Asterism's NEW without CODEC_PREFS, LANGUAGE, CALLINGPRES/TON/
+  TNS, IE 57, ADSICPE or DATETIME.
+- ASL3 lists a link Asterism opened as monitor as `T1997`: the mode is not
+  signalled.
+- `rpt fun` commands run asynchronously in app_rpt; a `*1` for a link that is
+  not up can still be queued when the next link comes up and then drop it.
+  The fixtures therefore only unlink links that `rpt nodes` lists.
+- ASL3 hub nodes (duplex 2, `Local/pseudo`) speak link announcements
+  ("node 1 9 9 7 connected to node 1 9 9 8", "remote disconnected") on their
+  own transmitter and stream digital silence to every link while keyed. After
+  many link changes in a row, node 1998's transmitter stayed keyed until its
+  180 s time-out timer fired (`rpt stats 1998`: "Time outs since system
+  initialization" went from 0 to 3 in one afternoon of scenario runs), while
+  the DUT had sent it no audio. BR-01 therefore waits up to 200 s for both
+  ASL3 legs to be quiet and counts only audible frames.
+- If the DUT disappears without `!!DISCONNECT!!`, ASL3 keeps the link in
+  state `C` (connecting) and reconnects when the DUT next links in.

@@ -1,0 +1,7 @@
+1796039698.562294475	capture start (tcpdump -i enp0s1 'udp port 4569')
+1796039698.628864161	link 1998<->1999 already up (transceive) before capture (not on this interface)
+1796039698.696023135	peer.py client: user asterism-test, correct secret, number 1998, name PYTEST, 1 kHz tone, DTMF *99, 35 s
+1796039744.564727086	peer.py client finished
+1796039747.661929392	peer.py client: user asterism-test, WRONG secret
+1796039748.837170771	peer.py wrong-secret client finished
+1796039751.917755291	capture stop

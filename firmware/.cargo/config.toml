@@ -1,0 +1,21 @@
+[build]
+target = "xtensa-esp32s3-espidf"
+
+[target.'cfg(target_os = "espidf")']
+linker = "ldproxy"
+runner = "espflash flash --monitor"
+rustflags = ["--cfg", "espidf_time64"]
+
+[unstable]
+build-std = ["std", "panic_abort"]
+
+[env]
+MCU = "esp32s3"
+# The ESP-IDF that embuild downloads and builds. v5.5.5 is esp-idf-sys 0.39's
+# default; v6.x would switch libc to picolibc and need `--cfg espidf_picolibc`.
+ESP_IDF_VERSION = "v5.5.5"
+# ESP-IDF and its tools go in firmware/.embuild (gitignored), never ~/.espressif.
+ESP_IDF_TOOLS_INSTALL_DIR = "workspace"
+# The workspace is virtual, so name the crate whose metadata esp-idf-sys reads.
+ESP_IDF_SYS_ROOT_CRATE = "asterism-e290"
+ESP_IDF_SDKCONFIG_DEFAULTS = { value = "sdkconfig.defaults", relative = true }

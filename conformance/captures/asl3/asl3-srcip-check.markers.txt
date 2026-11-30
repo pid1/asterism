@@ -1,0 +1,5 @@
+1796039420.740929185	capture start (tcpdump -i lo 'udp port 4569')
+1796039420.803435975	spoof127: user radio, CALLERID 1997, from 127.0.0.1 -> 1998 ([nodes] 1997 = 10.0.2.2)
+1796039432.935680280	spoofnet: user radio, CALLERID 1997, from 192.0.2.1 -> 1998 ([nodes] 1997 = 10.0.2.2)
+1796039445.081692553	matchnet: user radio, CALLERID 1996, from 192.0.2.1 -> 1998 ([nodes] 1996 = 192.0.2.1)
+1796039457.251075909	capture stop

@@ -1,0 +1,632 @@
+# asl3-pyclient-md5-1998.pcap: ASL3 reference peer capture (TEST ONLY, private nodes)
+# Asterisk/app_rpt: Asterisk 22.10.1+asl3-3.10.9-1.deb13 built by builder @ allstarlink.org on a aarch64 running Linux on 2026-11-07 20:48:22 UTC
+# Decoded with: TShark (Wireshark) 4.6.9 (Git commit 2d548b197c75).
+
+## Steps (VM clock, epoch seconds; compare with frame epoch column)
+1796039698.562294475	capture start (tcpdump -i enp0s1 'udp port 4569')
+1796039698.628864161	link 1998<->1999 already up (transceive) before capture (not on this interface)
+1796039698.696023135	peer.py client: user asterism-test, correct secret, number 1998, name PYTEST, 1 kHz tone, DTMF *99, 35 s
+1796039744.564727086	peer.py client finished
+1796039747.661929392	peer.py client: user asterism-test, WRONG secret
+1796039748.837170771	peer.py wrong-secret client finished
+1796039751.917755291	capture stop
+
+## Full frames (mini voice frames omitted; counted below)
+# frame  epoch  rel_s  src->dst  scall dcall oseq iseq ts_ms  type  subclass  [text]
+    1 1796039698.789343     0.000 10.0.2.2:51141->10.0.2.15:4569 18459     0   0   0       0  NEW
+    2 1796039698.789402     0.000 10.0.2.15:4569->10.0.2.2:51141     1 18459   0   1       0  CALLTOKEN
+    3 1796039698.789622     0.000 10.0.2.2:51141->10.0.2.15:4569 18459     0   0   0       0  NEW
+    4 1796039698.789661     0.000 10.0.2.15:4569->10.0.2.2:51141  8527 18459   0   1       9  ACK
+    5 1796039698.789692     0.000 10.0.2.15:4569->10.0.2.2:51141  8527 18459   0   1      12  AUTHREQ
+    6 1796039698.789915     0.001 10.0.2.2:51141->10.0.2.15:4569 18459  8527   1   1       1  AUTHREP
+    7 1796039698.789930     0.001 10.0.2.15:4569->10.0.2.2:51141  8527 18459   1   2       1  ACK
+    8 1796039698.789984     0.001 10.0.2.15:4569->10.0.2.2:51141  8527 18459   1   2      15  ACCEPT
+    9 1796039698.790116     0.001 10.0.2.15:4569->10.0.2.2:51141  8527 18459   2   2      18  RINGING
+   10 1796039698.790163     0.001 10.0.2.2:51141->10.0.2.15:4569 18459  8527   2   2      15  ACK
+   11 1796039698.790293     0.001 10.0.2.2:51141->10.0.2.15:4569 18459  8527   2   3      18  ACK
+   12 1796039708.790236    10.001 10.0.2.15:4569->10.0.2.2:51141  8527 18459   3   2   10010  LAGRQ
+   13 1796039708.790453    10.001 10.0.2.15:4569->10.0.2.2:51141  8527 18459   4   2   10013  ANSWER
+   14 1796039708.790472    10.001 10.0.2.15:4569->10.0.2.2:51141  8527 18459   5   2   10016  stop sounds
+   15 1796039708.793967    10.005 10.0.2.2:51141->10.0.2.15:4569 18459  8527   2   4   10010  LAGRP
+   16 1796039708.794048    10.005 10.0.2.2:51141->10.0.2.15:4569 18459  8527   3   5   10013  ACK
+   17 1796039708.794225    10.005 10.0.2.15:4569->10.0.2.2:51141  8527 18459   4   3   10010  ACK
+   18 1796039708.857911    10.069 10.0.2.2:51141->10.0.2.15:4569 18459  8527   3   5   10060  Voice, source call# 18459, timestamp 10060ms, Raw mu-law data (G.711)
+   19 1796039708.857949    10.069 10.0.2.2:51141->10.0.2.15:4569 18459  8527   4   6   10016  ACK
+   20 1796039708.857987    10.069 10.0.2.15:4569->10.0.2.2:51141  8527 18459   5   4   10060  ACK
+   22 1796039708.897521    10.108 10.0.2.15:4569->10.0.2.2:51141  8527 18459   6   4   10120  Voice, source call# 8527, timestamp 10120ms, Raw mu-law data (G.711)
+   23 1796039708.897729    10.108 10.0.2.2:51141->10.0.2.15:4569 18459  8527   4   7   10120  ACK
+  573 1796039714.390016    15.601 10.0.2.15:4569->10.0.2.2:51141  8527 18459   7   4   15590  unknown (0x0b)
+  574 1796039714.390648    15.601 10.0.2.15:4569->10.0.2.2:51141  8527 18459   8   4   15593  Text, source call# 8527, timestamp 15593ms  TEXT="L T1999"
+  575 1796039714.390865    15.602 10.0.2.2:51141->10.0.2.15:4569 18459  8527   4   8   15590  ACK
+  576 1796039714.391521    15.602 10.0.2.2:51141->10.0.2.15:4569 18459  8527   4   9   15593  ACK
+ 1017 1796039718.790539    20.001 10.0.2.15:4569->10.0.2.2:51141  8527 18459   9   4   19985  LAGRQ
+ 1018 1796039718.791806    20.002 10.0.2.2:51141->10.0.2.15:4569 18459  8527   4  10   19985  LAGRP
+ 1019 1796039718.791998    20.003 10.0.2.15:4569->10.0.2.2:51141  8527 18459  10   5   19985  ACK
+ 1120 1796039719.789282    21.000 10.0.2.15:4569->10.0.2.2:51141  8527 18459  10   5   20984  PING
+ 1121 1796039719.789930    21.001 10.0.2.2:51141->10.0.2.15:4569 18459  8527   5  11   20984  PONG
+ 1122 1796039719.790039    21.001 10.0.2.15:4569->10.0.2.2:51141  8527 18459  11   6   20984  ACK
+ 2023 1796039728.790715    30.001 10.0.2.15:4569->10.0.2.2:51141  8527 18459  11   6   29985  LAGRQ
+ 2024 1796039728.792438    30.003 10.0.2.2:51141->10.0.2.15:4569 18459  8527   6  12   29985  LAGRP
+ 2025 1796039728.793031    30.004 10.0.2.15:4569->10.0.2.2:51141  8527 18459  12   7   29985  ACK
+ 3026 1796039738.791414    40.002 10.0.2.15:4569->10.0.2.2:51141  8527 18459  12   7   39985  LAGRQ
+ 3027 1796039738.792856    40.004 10.0.2.2:51141->10.0.2.15:4569 18459  8527   7  13   39985  LAGRP
+ 3028 1796039738.793013    40.004 10.0.2.15:4569->10.0.2.2:51141  8527 18459  13   8   39985  ACK
+ 3229 1796039740.788740    41.999 10.0.2.15:4569->10.0.2.2:51141  8527 18459  13   8   41983  PING
+ 3230 1796039740.790116    42.001 10.0.2.2:51141->10.0.2.15:4569 18459  8527   8  14   41983  PONG
+ 3231 1796039740.790269    42.001 10.0.2.15:4569->10.0.2.2:51141  8527 18459  14   9   41983  ACK
+ 3538 1796039743.858059    45.069 10.0.2.2:51141->10.0.2.15:4569 18459  8527   9  14   45068  digit *
+ 3539 1796039743.858157    45.069 10.0.2.15:4569->10.0.2.2:51141  8527 18459  14  10   45068  ACK
+ 3550 1796039744.062177    45.273 10.0.2.2:51141->10.0.2.15:4569 18459  8527  10  14   45271  digit 9
+ 3551 1796039744.062433    45.273 10.0.2.15:4569->10.0.2.2:51141  8527 18459  14  11   45271  ACK
+ 3563 1796039744.265439    45.476 10.0.2.2:51141->10.0.2.15:4569 18459  8527  11  14   45475  digit 9
+ 3564 1796039744.265614    45.476 10.0.2.15:4569->10.0.2.2:51141  8527 18459  14  12   45475  ACK
+ 3572 1796039744.404455    45.615 10.0.2.15:4569->10.0.2.2:51141  8527 18459  14  12   45582  Text, source call# 8527, timestamp 45582ms  TEXT="L T1999"
+ 3573 1796039744.405733    45.616 10.0.2.2:51141->10.0.2.15:4569 18459  8527  12  15   45582  ACK
+ 3577 1796039744.466127    45.677 10.0.2.2:51141->10.0.2.15:4569 18459  8527  12  15   45676  PING
+ 3578 1796039744.466414    45.677 10.0.2.15:4569->10.0.2.2:51141  8527 18459  15  13   45676  PONG
+ 3579 1796039744.467649    45.678 10.0.2.2:51141->10.0.2.15:4569 18459  8527  13  16   45676  ACK
+ 3580 1796039744.467969    45.679 10.0.2.2:51141->10.0.2.15:4569 18459  8527  13  16   45678  LAGRQ
+ 3581 1796039744.468174    45.679 10.0.2.15:4569->10.0.2.2:51141  8527 18459  16  14   45678  LAGRP
+ 3582 1796039744.468988    45.680 10.0.2.2:51141->10.0.2.15:4569 18459  8527  14  17   45678  ACK
+ 3583 1796039744.469482    45.680 10.0.2.2:51141->10.0.2.15:4569 18459  8527  14  17   45679  HANGUP
+ 3584 1796039744.469635    45.680 10.0.2.15:4569->10.0.2.2:51141  8527 18459  17  15   45679  ACK
+ 3585 1796039747.751201    48.962 10.0.2.2:52086->10.0.2.15:4569 22715     0   0   0       0  NEW
+ 3586 1796039747.751283    48.962 10.0.2.15:4569->10.0.2.2:52086     1 22715   0   1       0  CALLTOKEN
+ 3587 1796039747.751506    48.962 10.0.2.2:52086->10.0.2.15:4569 22715     0   0   0       0  NEW
+ 3588 1796039747.751578    48.962 10.0.2.15:4569->10.0.2.2:52086  8997 22715   0   1      11  ACK
+ 3589 1796039747.751613    48.962 10.0.2.15:4569->10.0.2.2:52086  8997 22715   0   1      14  AUTHREQ
+ 3590 1796039747.751790    48.962 10.0.2.2:52086->10.0.2.15:4569 22715  8997   1   1       1  AUTHREP
+ 3591 1796039747.751833    48.962 10.0.2.15:4569->10.0.2.2:52086  8997 22715   1   2       1  ACK
+ 3592 1796039748.751529    49.962 10.0.2.15:4569->10.0.2.2:52086  8997 22715   1   2    1011  REJECT
+ 3593 1796039748.752753    49.963 10.0.2.2:52086->10.0.2.15:4569 22715  8997   2   2    1011  ACK
+
+## Mini (voice) frames per direction
+    1778 mini frames 10.0.2.15:4569 -> 10.0.2.2:51141 (src call 8527)
+    1749 mini frames 10.0.2.2:51141 -> 10.0.2.15:4569 (src call 18459)
+
+## TEXT frame strings
+  frame   574  t=  15.601  scall  8527  "L T1999"
+  frame  3572  t=  45.615  scall  8527  "L T1999"
+
+## Signalling frames, all IEs (NEW HANGUP REJECT ACCEPT AUTHREQ AUTHREP INVAL CALLTOKEN, and all CONTROL frames)
+---- Frame 1:
+Inter-Asterisk eXchange v2
+    Packet type: Full packet (1)
+        .100 1000 0001 1011 = Source call: 18459
+        .000 0000 0000 0000 = Destination call: 0
+        0... .... .... .... = Retransmission: False
+        Timestamp: 0
+        Outbound seq.no.: 0
+        Inbound seq.no.: 0
+        Type: IAX (6)
+            IAX subclass: NEW (1)
+            Information Element: Protocol version: 0x0002
+                IE id: Protocol version (11)
+                Length: 2
+                Protocol version: 0x0002
+            Information Element: Number/extension being called: 1998
+                IE id: Number/extension being called (1)
+                Length: 4
+                Number/extension being called: 1998
+            Information Element: Calling number: 0
+                IE id: Calling number (2)
+                Length: 1
+                Calling number: 0
+            Information Element: Name of caller: PYTEST
+                IE id: Name of caller (4)
+                Length: 6
+                Name of caller: PYTEST
+            Information Element: Username (peer or user) for authentication: asterism-test
+                IE id: Username (peer or user) for authentication (6)
+                Length: 13
+                Username (peer or user) for authentication: asterism-test
+            Information Element: Calling presentation: 0x00
+                IE id: Calling presentation (38)
+                Length: 1
+                Calling presentation: 0x00
+            Information Element: Calling type of number: 0x00
+                IE id: Calling type of number (39)
+                Length: 1
+                Calling type of number: 0x00
+            Information Element: Calling transit network select: 0x0000
+                IE id: Calling transit network select (40)
+                Length: 2
+                Calling transit network select: 0x0000
+            Information Element: Desired codec format: Raw mu-law data (G.711) (0x0000000000000004)
+                IE id: Desired codec format (9)
+                Length: 4
+                Desired codec format: Raw mu-law data (G.711) (0x0000000000000004)
+            Information Element: Actual codec capability: 0x00000004, Raw mu-law data (G.711)
+                IE id: Actual codec capability (8)
+                Length: 4
+                Actual codec capability: 0x00000004, Raw mu-law data (G.711)
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .... .... ...0 = G.723.1 compression: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .... .... ..0. = GSM compression: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .... .... .1.. = Raw mu-law data (G.711): Supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .... .... 0... = Raw A-law data (G.711): Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .... ...0 .... = ADPCM (G.726, 32kbps, AAL2 codeword packing): Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .... ..0. .... = ADPCM: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .... .0.. .... = Raw 16-bit Signed Linear (8000 Hz) PCM: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .... 0... .... = LPC10, 180 samples/frame: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... ...0 .... .... = G.729a Audio: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... ..0. .... .... = SpeeX Free Compression: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .0.. .... .... = iLBC Free Compression: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... 0... .... .... = ADPCM (G.726, 32kbps, RFC3551 codeword packing): Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... ...0 .... .... .... = G.722: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... ..0. .... .... .... = G.722.1 (also known as Siren7, 32kbps assumed): Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .0.. .... .... .... = G.722.1 Annex C (also known as Siren14, 48kbps assumed): Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... 0... .... .... .... = Raw 16-bit Signed Linear (16000 Hz) PCM: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... ...0 .... .... .... .... = JPEG images: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... ..0. .... .... .... .... = PNG images: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .0.. .... .... .... .... = H.261 video: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... 0... .... .... .... .... = H.263 video: Not supported
+                    .... .... .... .... .... .... .... .... .... .... ...0 .... .... .... .... .... = H.263+ video: Not supported
+                    .... .... .... .... .... .... .... .... .... .... ..0. .... .... .... .... .... = H.264 video: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .0.. .... .... .... .... .... = MPEG4 video: Not supported
+                    .... .... .... .... .... .... .... .... .... .... 0... .... .... .... .... .... = VP8 video: Not supported
+                    .... .... .... .... .... .... .... .... .... .0.. .... .... .... .... .... .... = T.140 RED Text format RFC 4103: Not supported
+                    .... .... .... .... .... .... .... .... .... 0... .... .... .... .... .... .... = T.140 Text format - ITU T.140, RFC 4103: Not supported
+            Information Element: Call Token: 
+                IE id: Call Token (54)
+                Length: 0
+                Call Token: 
+
+---- Frame 2:
+Inter-Asterisk eXchange v2
+    Packet type: Full packet (1)
+        .000 0000 0000 0001 = Source call: 1
+        .100 1000 0001 1011 = Destination call: 18459
+        0... .... .... .... = Retransmission: False
+        Timestamp: 0
+        Outbound seq.no.: 0
+        Inbound seq.no.: 1
+        Type: IAX (6)
+            IAX subclass: CALLTOKEN (40)
+            Information Element: Call Token: 1796039698?d01bf08e7ab6bdf3606c752192a0dd23af074296
+                IE id: Call Token (54)
+                Length: 51
+                Call Token: 1796039698?d01bf08e7ab6bdf3606c752192a0dd23af074296
+
+---- Frame 3:
+Inter-Asterisk eXchange v2
+    Packet type: Full packet (1)
+        .100 1000 0001 1011 = Source call: 18459
+        .000 0000 0000 0000 = Destination call: 0
+        0... .... .... .... = Retransmission: False
+        Timestamp: 0
+        Outbound seq.no.: 0
+        Inbound seq.no.: 0
+        Type: IAX (6)
+            IAX subclass: NEW (1)
+            Information Element: Protocol version: 0x0002
+                IE id: Protocol version (11)
+                Length: 2
+                Protocol version: 0x0002
+            Information Element: Number/extension being called: 1998
+                IE id: Number/extension being called (1)
+                Length: 4
+                Number/extension being called: 1998
+            Information Element: Calling number: 0
+                IE id: Calling number (2)
+                Length: 1
+                Calling number: 0
+            Information Element: Name of caller: PYTEST
+                IE id: Name of caller (4)
+                Length: 6
+                Name of caller: PYTEST
+            Information Element: Username (peer or user) for authentication: asterism-test
+                IE id: Username (peer or user) for authentication (6)
+                Length: 13
+                Username (peer or user) for authentication: asterism-test
+            Information Element: Calling presentation: 0x00
+                IE id: Calling presentation (38)
+                Length: 1
+                Calling presentation: 0x00
+            Information Element: Calling type of number: 0x00
+                IE id: Calling type of number (39)
+                Length: 1
+                Calling type of number: 0x00
+            Information Element: Calling transit network select: 0x0000
+                IE id: Calling transit network select (40)
+                Length: 2
+                Calling transit network select: 0x0000
+            Information Element: Desired codec format: Raw mu-law data (G.711) (0x0000000000000004)
+                IE id: Desired codec format (9)
+                Length: 4
+                Desired codec format: Raw mu-law data (G.711) (0x0000000000000004)
+            Information Element: Actual codec capability: 0x00000004, Raw mu-law data (G.711)
+                IE id: Actual codec capability (8)
+                Length: 4
+                Actual codec capability: 0x00000004, Raw mu-law data (G.711)
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .... .... ...0 = G.723.1 compression: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .... .... ..0. = GSM compression: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .... .... .1.. = Raw mu-law data (G.711): Supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .... .... 0... = Raw A-law data (G.711): Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .... ...0 .... = ADPCM (G.726, 32kbps, AAL2 codeword packing): Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .... ..0. .... = ADPCM: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .... .0.. .... = Raw 16-bit Signed Linear (8000 Hz) PCM: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .... 0... .... = LPC10, 180 samples/frame: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... ...0 .... .... = G.729a Audio: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... ..0. .... .... = SpeeX Free Compression: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .0.. .... .... = iLBC Free Compression: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... 0... .... .... = ADPCM (G.726, 32kbps, RFC3551 codeword packing): Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... ...0 .... .... .... = G.722: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... ..0. .... .... .... = G.722.1 (also known as Siren7, 32kbps assumed): Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .0.. .... .... .... = G.722.1 Annex C (also known as Siren14, 48kbps assumed): Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... 0... .... .... .... = Raw 16-bit Signed Linear (16000 Hz) PCM: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... ...0 .... .... .... .... = JPEG images: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... ..0. .... .... .... .... = PNG images: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .0.. .... .... .... .... = H.261 video: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... 0... .... .... .... .... = H.263 video: Not supported
+                    .... .... .... .... .... .... .... .... .... .... ...0 .... .... .... .... .... = H.263+ video: Not supported
+                    .... .... .... .... .... .... .... .... .... .... ..0. .... .... .... .... .... = H.264 video: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .0.. .... .... .... .... .... = MPEG4 video: Not supported
+                    .... .... .... .... .... .... .... .... .... .... 0... .... .... .... .... .... = VP8 video: Not supported
+                    .... .... .... .... .... .... .... .... .... .0.. .... .... .... .... .... .... = T.140 RED Text format RFC 4103: Not supported
+                    .... .... .... .... .... .... .... .... .... 0... .... .... .... .... .... .... = T.140 Text format - ITU T.140, RFC 4103: Not supported
+            Information Element: Call Token: 1796039698?d01bf08e7ab6bdf3606c752192a0dd23af074296
+                IE id: Call Token (54)
+                Length: 51
+                Call Token: 1796039698?d01bf08e7ab6bdf3606c752192a0dd23af074296
+
+---- Frame 5:
+Inter-Asterisk eXchange v2
+    Packet type: Full packet (1)
+        .010 0001 0100 1111 = Source call: 8527
+        .100 1000 0001 1011 = Destination call: 18459
+        0... .... .... .... = Retransmission: False
+        Timestamp: 12
+        Outbound seq.no.: 0
+        Inbound seq.no.: 1
+        Type: IAX (6)
+            IAX subclass: AUTHREQ (8)
+            Information Element: Authentication method(s): 0x0002
+                IE id: Authentication method(s) (14)
+                Length: 2
+                Authentication method(s): 0x0002
+            Information Element: Challenge data for MD5/RSA: 150918170
+                IE id: Challenge data for MD5/RSA (15)
+                Length: 9
+                Challenge data for MD5/RSA: 150918170
+            Information Element: Username (peer or user) for authentication: asterism-test
+                IE id: Username (peer or user) for authentication (6)
+                Length: 13
+                Username (peer or user) for authentication: asterism-test
+
+---- Frame 6:
+Inter-Asterisk eXchange v2
+    Packet type: Full packet (1)
+        .100 1000 0001 1011 = Source call: 18459
+        .010 0001 0100 1111 = Destination call: 8527
+        0... .... .... .... = Retransmission: False
+        Timestamp: 1
+        Outbound seq.no.: 1
+        Inbound seq.no.: 1
+        Type: IAX (6)
+            IAX subclass: AUTHREP (9)
+            Information Element: MD5 challenge result: 3ef7c9f19b4c4ab6adf30db7c3a0f990
+                IE id: MD5 challenge result (16)
+                Length: 32
+                MD5 challenge result: 3ef7c9f19b4c4ab6adf30db7c3a0f990
+
+---- Frame 8:
+Inter-Asterisk eXchange v2
+    Packet type: Full packet (1)
+        .010 0001 0100 1111 = Source call: 8527
+        .100 1000 0001 1011 = Destination call: 18459
+        0... .... .... .... = Retransmission: False
+        Timestamp: 15
+        Outbound seq.no.: 1
+        Inbound seq.no.: 2
+        Type: IAX (6)
+            IAX subclass: ACCEPT (7)
+            Information Element: Desired codec format: Raw mu-law data (G.711) (0x0000000000000004)
+                IE id: Desired codec format (9)
+                Length: 4
+                Desired codec format: Raw mu-law data (G.711) (0x0000000000000004)
+            Information Element: 64-bit codec format: Raw mu-law data (G.711) (0x0000000000000004)
+                IE id: 64-bit codec format (56)
+                Length: 9
+                Version: 0
+                64-bit codec format: Raw mu-law data (G.711) (0x0000000000000004)
+
+---- Frame 9:
+Inter-Asterisk eXchange v2
+    Packet type: Full packet (1)
+        .010 0001 0100 1111 = Source call: 8527
+        .100 1000 0001 1011 = Destination call: 18459
+        0... .... .... .... = Retransmission: False
+        Timestamp: 18
+        Outbound seq.no.: 2
+        Inbound seq.no.: 2
+        Type: Control (4)
+            Control subclass: RINGING (3)
+
+---- Frame 13:
+Inter-Asterisk eXchange v2
+    Packet type: Full packet (1)
+        .010 0001 0100 1111 = Source call: 8527
+        .100 1000 0001 1011 = Destination call: 18459
+        0... .... .... .... = Retransmission: False
+        Timestamp: 10013
+        Outbound seq.no.: 4
+        Inbound seq.no.: 2
+        Type: Control (4)
+            Control subclass: ANSWER (4)
+
+---- Frame 14:
+Inter-Asterisk eXchange v2
+    Packet type: Full packet (1)
+        .010 0001 0100 1111 = Source call: 8527
+        .100 1000 0001 1011 = Destination call: 18459
+        0... .... .... .... = Retransmission: False
+        Timestamp: 10016
+        Outbound seq.no.: 5
+        Inbound seq.no.: 2
+        Type: Control (4)
+            Control subclass: stop sounds (255)
+
+---- Frame 573:
+Inter-Asterisk eXchange v2
+    Packet type: Full packet (1)
+        .010 0001 0100 1111 = Source call: 8527
+        .100 1000 0001 1011 = Destination call: 18459
+        0... .... .... .... = Retransmission: False
+        Timestamp: 15590
+        Outbound seq.no.: 7
+        Inbound seq.no.: 4
+        Type: Control (4)
+            Control subclass: Unknown (11)
+
+---- Frame 3583:
+Inter-Asterisk eXchange v2
+    Packet type: Full packet (1)
+        .100 1000 0001 1011 = Source call: 18459
+        .010 0001 0100 1111 = Destination call: 8527
+        0... .... .... .... = Retransmission: False
+        Timestamp: 45679
+        Outbound seq.no.: 14
+        Inbound seq.no.: 17
+        Type: IAX (6)
+            IAX subclass: HANGUP (5)
+            Information Element: Cause: Normal Clearing
+                IE id: Cause (22)
+                Length: 15
+                Cause: Normal Clearing
+            Information Element: Hangup cause: Normal clearing (0x10)
+                IE id: Hangup cause (42)
+                Length: 1
+                Hangup cause: Normal clearing (0x10)
+
+---- Frame 3585:
+Inter-Asterisk eXchange v2
+    Packet type: Full packet (1)
+        .101 1000 1011 1011 = Source call: 22715
+        .000 0000 0000 0000 = Destination call: 0
+        0... .... .... .... = Retransmission: False
+        Timestamp: 0
+        Outbound seq.no.: 0
+        Inbound seq.no.: 0
+        Type: IAX (6)
+            IAX subclass: NEW (1)
+            Information Element: Protocol version: 0x0002
+                IE id: Protocol version (11)
+                Length: 2
+                Protocol version: 0x0002
+            Information Element: Number/extension being called: 1998
+                IE id: Number/extension being called (1)
+                Length: 4
+                Number/extension being called: 1998
+            Information Element: Name of caller: PYTEST
+                IE id: Name of caller (4)
+                Length: 6
+                Name of caller: PYTEST
+            Information Element: Username (peer or user) for authentication: asterism-test
+                IE id: Username (peer or user) for authentication (6)
+                Length: 13
+                Username (peer or user) for authentication: asterism-test
+            Information Element: Calling presentation: 0x00
+                IE id: Calling presentation (38)
+                Length: 1
+                Calling presentation: 0x00
+            Information Element: Calling type of number: 0x00
+                IE id: Calling type of number (39)
+                Length: 1
+                Calling type of number: 0x00
+            Information Element: Calling transit network select: 0x0000
+                IE id: Calling transit network select (40)
+                Length: 2
+                Calling transit network select: 0x0000
+            Information Element: Desired codec format: Raw mu-law data (G.711) (0x0000000000000004)
+                IE id: Desired codec format (9)
+                Length: 4
+                Desired codec format: Raw mu-law data (G.711) (0x0000000000000004)
+            Information Element: Actual codec capability: 0x00000004, Raw mu-law data (G.711)
+                IE id: Actual codec capability (8)
+                Length: 4
+                Actual codec capability: 0x00000004, Raw mu-law data (G.711)
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .... .... ...0 = G.723.1 compression: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .... .... ..0. = GSM compression: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .... .... .1.. = Raw mu-law data (G.711): Supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .... .... 0... = Raw A-law data (G.711): Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .... ...0 .... = ADPCM (G.726, 32kbps, AAL2 codeword packing): Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .... ..0. .... = ADPCM: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .... .0.. .... = Raw 16-bit Signed Linear (8000 Hz) PCM: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .... 0... .... = LPC10, 180 samples/frame: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... ...0 .... .... = G.729a Audio: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... ..0. .... .... = SpeeX Free Compression: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .0.. .... .... = iLBC Free Compression: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... 0... .... .... = ADPCM (G.726, 32kbps, RFC3551 codeword packing): Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... ...0 .... .... .... = G.722: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... ..0. .... .... .... = G.722.1 (also known as Siren7, 32kbps assumed): Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .0.. .... .... .... = G.722.1 Annex C (also known as Siren14, 48kbps assumed): Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... 0... .... .... .... = Raw 16-bit Signed Linear (16000 Hz) PCM: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... ...0 .... .... .... .... = JPEG images: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... ..0. .... .... .... .... = PNG images: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .0.. .... .... .... .... = H.261 video: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... 0... .... .... .... .... = H.263 video: Not supported
+                    .... .... .... .... .... .... .... .... .... .... ...0 .... .... .... .... .... = H.263+ video: Not supported
+                    .... .... .... .... .... .... .... .... .... .... ..0. .... .... .... .... .... = H.264 video: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .0.. .... .... .... .... .... = MPEG4 video: Not supported
+                    .... .... .... .... .... .... .... .... .... .... 0... .... .... .... .... .... = VP8 video: Not supported
+                    .... .... .... .... .... .... .... .... .... .0.. .... .... .... .... .... .... = T.140 RED Text format RFC 4103: Not supported
+                    .... .... .... .... .... .... .... .... .... 0... .... .... .... .... .... .... = T.140 Text format - ITU T.140, RFC 4103: Not supported
+            Information Element: Call Token: 
+                IE id: Call Token (54)
+                Length: 0
+                Call Token: 
+
+---- Frame 3586:
+Inter-Asterisk eXchange v2
+    Packet type: Full packet (1)
+        .000 0000 0000 0001 = Source call: 1
+        .101 1000 1011 1011 = Destination call: 22715
+        0... .... .... .... = Retransmission: False
+        Timestamp: 0
+        Outbound seq.no.: 0
+        Inbound seq.no.: 1
+        Type: IAX (6)
+            IAX subclass: CALLTOKEN (40)
+            Information Element: Call Token: 1796039747?19cf2b037da6385af40884e57c6775adace0dc1d
+                IE id: Call Token (54)
+                Length: 51
+                Call Token: 1796039747?19cf2b037da6385af40884e57c6775adace0dc1d
+
+---- Frame 3587:
+Inter-Asterisk eXchange v2
+    Packet type: Full packet (1)
+        .101 1000 1011 1011 = Source call: 22715
+        .000 0000 0000 0000 = Destination call: 0
+        0... .... .... .... = Retransmission: False
+        Timestamp: 0
+        Outbound seq.no.: 0
+        Inbound seq.no.: 0
+        Type: IAX (6)
+            IAX subclass: NEW (1)
+            Information Element: Protocol version: 0x0002
+                IE id: Protocol version (11)
+                Length: 2
+                Protocol version: 0x0002
+            Information Element: Number/extension being called: 1998
+                IE id: Number/extension being called (1)
+                Length: 4
+                Number/extension being called: 1998
+            Information Element: Name of caller: PYTEST
+                IE id: Name of caller (4)
+                Length: 6
+                Name of caller: PYTEST
+            Information Element: Username (peer or user) for authentication: asterism-test
+                IE id: Username (peer or user) for authentication (6)
+                Length: 13
+                Username (peer or user) for authentication: asterism-test
+            Information Element: Calling presentation: 0x00
+                IE id: Calling presentation (38)
+                Length: 1
+                Calling presentation: 0x00
+            Information Element: Calling type of number: 0x00
+                IE id: Calling type of number (39)
+                Length: 1
+                Calling type of number: 0x00
+            Information Element: Calling transit network select: 0x0000
+                IE id: Calling transit network select (40)
+                Length: 2
+                Calling transit network select: 0x0000
+            Information Element: Desired codec format: Raw mu-law data (G.711) (0x0000000000000004)
+                IE id: Desired codec format (9)
+                Length: 4
+                Desired codec format: Raw mu-law data (G.711) (0x0000000000000004)
+            Information Element: Actual codec capability: 0x00000004, Raw mu-law data (G.711)
+                IE id: Actual codec capability (8)
+                Length: 4
+                Actual codec capability: 0x00000004, Raw mu-law data (G.711)
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .... .... ...0 = G.723.1 compression: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .... .... ..0. = GSM compression: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .... .... .1.. = Raw mu-law data (G.711): Supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .... .... 0... = Raw A-law data (G.711): Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .... ...0 .... = ADPCM (G.726, 32kbps, AAL2 codeword packing): Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .... ..0. .... = ADPCM: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .... .0.. .... = Raw 16-bit Signed Linear (8000 Hz) PCM: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .... 0... .... = LPC10, 180 samples/frame: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... ...0 .... .... = G.729a Audio: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... ..0. .... .... = SpeeX Free Compression: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... .0.. .... .... = iLBC Free Compression: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .... 0... .... .... = ADPCM (G.726, 32kbps, RFC3551 codeword packing): Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... ...0 .... .... .... = G.722: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... ..0. .... .... .... = G.722.1 (also known as Siren7, 32kbps assumed): Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... .0.. .... .... .... = G.722.1 Annex C (also known as Siren14, 48kbps assumed): Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .... 0... .... .... .... = Raw 16-bit Signed Linear (16000 Hz) PCM: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... ...0 .... .... .... .... = JPEG images: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... ..0. .... .... .... .... = PNG images: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... .0.. .... .... .... .... = H.261 video: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .... 0... .... .... .... .... = H.263 video: Not supported
+                    .... .... .... .... .... .... .... .... .... .... ...0 .... .... .... .... .... = H.263+ video: Not supported
+                    .... .... .... .... .... .... .... .... .... .... ..0. .... .... .... .... .... = H.264 video: Not supported
+                    .... .... .... .... .... .... .... .... .... .... .0.. .... .... .... .... .... = MPEG4 video: Not supported
+                    .... .... .... .... .... .... .... .... .... .... 0... .... .... .... .... .... = VP8 video: Not supported
+                    .... .... .... .... .... .... .... .... .... .0.. .... .... .... .... .... .... = T.140 RED Text format RFC 4103: Not supported
+                    .... .... .... .... .... .... .... .... .... 0... .... .... .... .... .... .... = T.140 Text format - ITU T.140, RFC 4103: Not supported
+            Information Element: Call Token: 1796039747?19cf2b037da6385af40884e57c6775adace0dc1d
+                IE id: Call Token (54)
+                Length: 51
+                Call Token: 1796039747?19cf2b037da6385af40884e57c6775adace0dc1d
+
+---- Frame 3589:
+Inter-Asterisk eXchange v2
+    Packet type: Full packet (1)
+        .010 0011 0010 0101 = Source call: 8997
+        .101 1000 1011 1011 = Destination call: 22715
+        0... .... .... .... = Retransmission: False
+        Timestamp: 14
+        Outbound seq.no.: 0
+        Inbound seq.no.: 1
+        Type: IAX (6)
+            IAX subclass: AUTHREQ (8)
+            Information Element: Authentication method(s): 0x0002
+                IE id: Authentication method(s) (14)
+                Length: 2
+                Authentication method(s): 0x0002
+            Information Element: Challenge data for MD5/RSA: 755943122
+                IE id: Challenge data for MD5/RSA (15)
+                Length: 9
+                Challenge data for MD5/RSA: 755943122
+            Information Element: Username (peer or user) for authentication: asterism-test
+                IE id: Username (peer or user) for authentication (6)
+                Length: 13
+                Username (peer or user) for authentication: asterism-test
+
+---- Frame 3590:
+Inter-Asterisk eXchange v2
+    Packet type: Full packet (1)
+        .101 1000 1011 1011 = Source call: 22715
+        .010 0011 0010 0101 = Destination call: 8997
+        0... .... .... .... = Retransmission: False
+        Timestamp: 1
+        Outbound seq.no.: 1
+        Inbound seq.no.: 1
+        Type: IAX (6)
+            IAX subclass: AUTHREP (9)
+            Information Element: MD5 challenge result: f40186f1268642cba9dc6fd4e5dcc667
+                IE id: MD5 challenge result (16)
+                Length: 32
+                MD5 challenge result: f40186f1268642cba9dc6fd4e5dcc667
+
+---- Frame 3592:
+Inter-Asterisk eXchange v2
+    Packet type: Full packet (1)
+        .010 0011 0010 0101 = Source call: 8997
+        .101 1000 1011 1011 = Destination call: 22715
+        0... .... .... .... = Retransmission: False
+        Timestamp: 1011
+        Outbound seq.no.: 1
+        Inbound seq.no.: 2
+        Type: IAX (6)
+            IAX subclass: REJECT (6)
+            Information Element: Cause: No authority found
+                IE id: Cause (22)
+                Length: 18
+                Cause: No authority found
+            Information Element: Hangup cause: Facility not subscribed (0x32)
+                IE id: Hangup cause (42)
+                Length: 1
+                Hangup cause: Facility not subscribed (0x32)
+

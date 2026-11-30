@@ -1,0 +1,22 @@
+[package]
+name = "asterism-e290"
+version = "0.1.0"
+description = "Asterism firmware for the Heltec Vision Master E290 (ESP32-S3R8)"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[[bin]]
+name = "asterism-e290"
+harness = false # no test harness on the device; keeps rust-analyzer quiet
+
+[dependencies]
+esp-idf-svc = { workspace = true, features = ["std", "binstart"] }
+asterism-platform-esp32.workspace = true
+log.workspace = true
+anyhow.workspace = true
+
+[build-dependencies]
+embuild.workspace = true

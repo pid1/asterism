@@ -1,0 +1,13 @@
+[package]
+name = "asterism-plugin-auth-asl-node"
+version = "0.1.0"
+description = "Asterism Auth plugin: inbound AllStarLink node links (user radio) checked against the node lookup"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.80"
+categories = ["network-programming", "no-std", "embedded"]
+keywords = ["iax2", "allstarlink", "ham-radio", "no-std"]
+
+[dependencies]
+asterism-core = { path = "../asterism-core" }

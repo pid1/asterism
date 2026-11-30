@@ -1,0 +1,7 @@
+# Host toolchain for the root workspace (crates/*), the conformance harness and
+# fuzzing. firmware/ has its own rust-toolchain.toml (the "esp" Xtensa fork),
+# which wins inside that directory.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

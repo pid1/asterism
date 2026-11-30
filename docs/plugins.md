@@ -1,0 +1,97 @@
+# Plugins
+
+A plugin is a crate that implements a trait from `asterism-core` and is
+linked in at build time. Every plugin listed here is `no_std` + `alloc` and
+builds for `wasm32v1-none` as well as the host and the ESP32.
+
+| Crate | Trait | What it does |
+|---|---|---|
+| `asterism-plugin-auth-iaxclient` | `Auth` | Named IAX2 clients with MD5 challenge/response (ASL's `[iaxclient]`) |
+| `asterism-plugin-auth-asl-public` | `Auth` | AllStarLink web-transceiver logins (`allstar-public`), checked by an external token service |
+| `asterism-plugin-auth-asl-node` | `Auth` | Inbound node links (user `radio`), source IP checked against a `NodeLookup` |
+| `asterism-plugin-lookup-asl-dns` | (`NodeLookup` building blocks) | Parser and TTL cache for AllStarLink DNS node records |
+| `asterism-plugin-reg-asl-http` | (see its crate docs) | HTTPS node registration; maintained separately |
+
+With no `Auth` plugin the core's `DenyAll` rejects every inbound call.
+
+## auth-asl-node: inbound node links
+
+ASL3 places node links as IAX2 user `radio` with no secret (the `[radio]`
+stanza of its shipped `iax.conf`). This plugin handles only that username
+and accepts a link when:
+
+1. CALLED NUMBER is this node's number;
+2. CALLING NUMBER is a node number, not on the deny list, and on the allow
+   list if one is set;
+3. with `enforce_source_ip` (default on), CALLING NUMBER resolves through the
+   node lookup to the IP address the NEW came from. The port is not
+   compared (NAT changes it).
+
+A lookup that is still in progress answers `Pending`; the core then emits
+`Event::AuthPending` and the platform finishes the decision with
+`Node::resolve_auth` once the answer is in (the host does this
+automatically).
+
+**Stricter than ASL3.** ASL3 3.10.9 with a static node table accepted a link
+whose source IP did not match the table, and its shipped dialplan accepts any
+link from 127.0.0.1 (see `reference/asl3/FINDINGS.md`, "Source-IP check").
+Asterism rejects both. Set `enforce_source_ip = false` for ASL3's behaviour.
+
+Accepted links are transceive node legs. They may not run DTMF commands.
+
+## lookup-asl-dns: node records
+
+AllStarLink publishes each registered node under `nodes.allstarlink.org`:
+
+```text
+123456.nodes.allstarlink.org.            300 IN TXT "NN=123456" "IP=203.0.113.7" "PT=4569"
+123456.nodes.allstarlink.org.            300 IN A   203.0.113.7
+_iax._udp.123456.nodes.allstarlink.org.  300 IN SRV 10 10 4569 123456.nodes.allstarlink.org.
+```
+
+(observed 2026-11-30; node number and address replaced by examples). The TXT
+record carries the node number, IPv4 address and IAX2 port; a node with no
+record answers NOERROR with no data. The crate parses the TXT record
+(`parse_txt`, `parse_dig_answer`) and keeps answers in `DnsCache` with their
+TTL (clamped to 30 s to 1 h; "no such node" is remembered 60 s, a failed
+query 10 s). It does no I/O: the platform sends the query.
+
+`asterism-host` with `lookup = "dns"` runs `dig +noall +answer TXT` on a
+helper thread (falling back to the system resolver's A record and port 4569
+if `dig` is not installed), so the UDP loop never waits for DNS. The static
+`[nodes]` table is always consulted first, as ASL3 consults its `[nodes]`
+stanza first.
+
+## The core's own lookup and link features
+
+`asterism-core` ships `StaticLookup` (a node table) and uses whatever
+`NodeLookup` the platform gives `Node::set_lookup` for DTMF link commands.
+
+| DTMF | Command |
+|---|---|
+| `*1<node>` | Disconnect a link |
+| `*2<node>` | Link monitor-only (we receive its audio, send none) |
+| `*3<node>` | Link transceive |
+| `*70` | Status: `Event::Status` with one line of text (no speech yet) |
+| `*76` | Disconnect all node links |
+
+A node number ends after 6 digits, or after a 1.5 s pause once it has at
+least 4; `#` or a 3 s pause cancels. Only legs allowed to command run them:
+by default MD5-authenticated clients yes, everything else no;
+`may_command` per `[[client]]` in `asterism-host`. DTMF is never forwarded
+to other legs. `*2`/`*3` on an existing link changes its mode.
+
+## asterism-host settings for links
+
+| Key | Default | Meaning |
+|---|---|---|
+| `auth` | `"none"` | Add `"asl-node"` to accept inbound node links |
+| `lookup` | `"static"` | `"dns"` adds AllStarLink DNS after `[nodes]` |
+| `dns_domain` | `nodes.allstarlink.org` | Zone for `lookup = "dns"` |
+| `[nodes]` | empty | `<node> = "host:port"` (port defaults to 4569) |
+| `[asl_node] enforce_source_ip` | `true` | Reject links whose source IP is not the node's |
+| `[asl_node] allow` | unset | Only these node numbers may link in |
+| `[asl_node] deny` | `[]` | These may never link in |
+| `[[client]] may_command` | `true` | The client may run DTMF commands |
+
+See `crates/asterism-platform-host/example.toml`.

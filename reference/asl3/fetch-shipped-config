@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Copy the unmodified config files the ASL3 packages installed (kept in the
+# VM as /etc/asterisk-shipped) to .cache/shipped-config/ for local reference.
+# They are third-party files: they stay in the git-ignored .cache/ and are
+# never committed. `up` runs this after provisioning.
+. "$(dirname "$0")/lib.sh"
+is_running || { echo "VM not running; start it with reference/asl3/up" >&2; exit 1; }
+DEST="$CACHE/shipped-config"
+rm -rf "$DEST" && mkdir -p "$DEST"
+vm_ssh 'sudo tar -C /etc/asterisk-shipped -cf - .' | tar -C "$DEST" -xf -
+chmod -R u+rwX "$DEST"
+echo "Packaged ASL3 config copied to $DEST"

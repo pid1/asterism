@@ -1,0 +1,95 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+# Every job runs the same devenv scripts as a developer does: check, tests,
+# conformance, build-firmware.
+jobs:
+  host:
+    name: check and test (host)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+
+      - name: Install devenv
+        run: nix profile install nixpkgs#devenv
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.rustup
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: host-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'crates/*/Cargo.toml') }}
+          restore-keys: host-${{ runner.os }}-
+
+      - name: check (fmt + clippy -D warnings)
+        run: devenv shell -- check
+
+      - name: tests
+        run: devenv shell -- tests
+
+      - name: Dependency licenses
+        run: devenv shell -- cargo deny check licenses
+
+  conformance:
+    name: conformance
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+
+      - name: Install devenv
+        run: nix profile install nixpkgs#devenv
+
+      - name: conformance
+        run: devenv shell -- conformance
+
+  firmware:
+    name: firmware (${{ matrix.board }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # One entry per firmware/asterism-<board> crate.
+        board: [e290]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+
+      - name: Install devenv
+        run: nix profile install nixpkgs#devenv
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.rustup
+            ~/.espup
+            ~/.cargo/registry
+            ~/.cargo/git
+            firmware/.embuild
+          key: firmware-${{ runner.os }}-${{ hashFiles('firmware/rust-toolchain.toml', 'firmware/.cargo/config.toml', 'firmware/Cargo.lock') }}
+          restore-keys: firmware-${{ runner.os }}-
+
+      - name: Install the Xtensa toolchain
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # espup queries GitHub releases
+        run: devenv shell -- esp-setup
+
+      # No Wi-Fi credentials in CI, so this is the build without Wi-Fi.
+      - name: build-firmware
+        run: devenv shell -- build-firmware ${{ matrix.board }}
+
+      - name: clippy (firmware)
+        run: devenv shell -- check-firmware

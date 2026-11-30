@@ -1,0 +1,23 @@
+[package]
+name = "asterism-platform-esp32"
+version = "0.1.0"
+description = "Asterism on ESP32 (ESP-IDF, std): node thread, UDP, HTTPS registration and token validation, NVS config"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+harness = false # no test harness on the device
+
+[dependencies]
+esp-idf-svc = { workspace = true, features = ["std"] }
+log.workspace = true
+anyhow.workspace = true
+asterism-core.workspace = true
+asterism-plugin-auth-asl-node.workspace = true
+asterism-plugin-auth-asl-public.workspace = true
+asterism-plugin-auth-iaxclient.workspace = true
+asterism-plugin-lookup-asl-dns.workspace = true
+asterism-plugin-reg-asl-http.workspace = true

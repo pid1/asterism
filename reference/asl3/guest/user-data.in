@@ -1,0 +1,14 @@
+#cloud-config
+# TEST-ONLY ASL3 reference peer. Only creates the login user; the up script
+# then pushes guest/provision.sh over SSH to install and configure ASL3.
+hostname: asl3-ref
+users:
+  - name: asl
+    groups: [sudo, adm]
+    shell: /bin/bash
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    lock_passwd: true
+    ssh_authorized_keys:
+      - __PUBKEY__
+ssh_pwauth: false
+package_update: false

@@ -1,0 +1,299 @@
+//! # asterism-platform-esp32
+//!
+//! Runs the Asterism node core on an ESP32 with ESP-IDF (std):
+//!
+//! - **node thread** (core 1, priority 20, task watchdog): owns the UDP
+//!   socket and the [`asterism_core::Node`], ticks it every 20 ms from
+//!   `esp_timer`, never blocks on HTTPS;
+//! - **asl-validate** (core 0, low priority): HTTPS token checks for
+//!   `allstar-public` logins, over bounded channels;
+//! - **asl-register** (core 0, low priority): HTTPS registration with
+//!   register.allstarlink.org when a node password is configured;
+//! - **asl-dns** (core 0, low priority): AllStarLink DNS node lookups (TXT
+//!   over UDP) for inbound node links and DTMF link commands
+//!   ([`lookup`]);
+//! - **the caller's task** (core 0): logs node events one line each, a status
+//!   and heap line every 60 s, and keeps Wi-Fi up ([`Running::service`]).
+//!
+//! Configuration comes from NVS ([`config`]); the image holds no
+//! credentials.
+
+pub mod config;
+pub mod events;
+pub mod https;
+pub mod lookup;
+pub mod node;
+pub mod registration;
+pub mod sys;
+pub mod validator;
+pub mod wifi;
+
+use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use asterism_core::{AuthChain, DenyAll, LegRole, NodeConfig, Secret};
+use asterism_plugin_auth_asl_node::{AslNodeAuth, AslNodeConfig};
+use asterism_plugin_auth_asl_public::AslPublicAuth;
+use asterism_plugin_auth_iaxclient::{ClientEntry, IaxClientAuth};
+use asterism_plugin_reg_asl_http::{NodePassword, RegState, Registration};
+use log::{info, warn};
+
+use crate::config::DeviceConfig;
+use crate::lookup::DeviceLookup;
+use crate::node::{NodeSetup, NodeStats};
+
+/// Log lines queued from the node thread before they are dropped.
+const LOG_QUEUE: usize = 64;
+/// Status and heap line interval.
+const STATUS_EVERY: Duration = Duration::from_secs(60);
+/// Shortest test-client secret accepted without a warning.
+const MIN_SECRET_LEN: usize = 24;
+
+/// The running node, serviced by the caller's task.
+pub struct Running {
+    log: Receiver<String>,
+    stats: Arc<Mutex<NodeStats>>,
+    registration: Option<registration::Shared>,
+    station: wifi::Station,
+    lookup: Arc<DeviceLookup>,
+}
+
+/// The `asl-node` plugin: inbound links as user `radio`, the caller's
+/// source IP checked against its DNS record, limited to `link_allowlist`.
+fn asl_node_auth(
+    cfg: &DeviceConfig,
+    node_number: &str,
+    lookup: &Arc<DeviceLookup>,
+) -> AslNodeAuth<Arc<DeviceLookup>> {
+    let mut c = AslNodeConfig::new(node_number);
+    c.allow = cfg.link_allowlist.clone();
+    AslNodeAuth::new(c, lookup.clone())
+}
+
+/// Builds the auth chain: `asl-public` and `asl-node` (each handles only its
+/// own username), then the test client when both its username and secret
+/// are configured. Anything else is rejected ([`DenyAll`]).
+fn build_auth(
+    cfg: &DeviceConfig,
+    node_number: &str,
+    lookup: &Arc<DeviceLookup>,
+) -> anyhow::Result<AuthChain> {
+    let mut chain: Vec<Box<dyn asterism_core::Auth + Send>> = vec![
+        Box::new(AslPublicAuth::new(node_number)),
+        Box::new(asl_node_auth(cfg, node_number, lookup)),
+    ];
+    let links = match &cfg.link_allowlist {
+        Some(a) => format!("only from {}", a.join(",")),
+        None => "from any node".into(),
+    };
+    match cfg.test_client() {
+        Some((user, secret)) => {
+            if secret.len() < MIN_SECRET_LEN {
+                warn!("auth: test client secret is shorter than {MIN_SECRET_LEN} characters");
+            }
+            let a = IaxClientAuth::new(
+                vec![ClientEntry {
+                    username: user.into(),
+                    secret: Secret::new(secret.as_bytes().to_vec()),
+                    role: LegRole::Transceive,
+                }],
+                sys::random_u64(),
+            )
+            .map_err(|e| anyhow::anyhow!("test client: {e}"))?;
+            info!(
+                "auth: asl-public + asl-node (radio, source IP checked, {links}) + iaxclient (test client {user:?}, DTMF commands {})",
+                if cfg.test_may_command { "allowed" } else { "not allowed" }
+            );
+            chain.push(Box::new(a));
+        }
+        None => {
+            info!("auth: asl-public + asl-node (radio, source IP checked, {links}); no test client")
+        }
+    }
+    chain.push(Box::new(DenyAll));
+    Ok(AuthChain(chain))
+}
+
+impl Running {
+    /// Starts everything after Wi-Fi is up. `cfg` must have passed
+    /// [`DeviceConfig::check`].
+    pub fn start(cfg: &DeviceConfig, station: wifi::Station) -> anyhow::Result<Running> {
+        let node_number = cfg
+            .node_number
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("no node number"))?;
+        let lookup = DeviceLookup::spawn(cfg.link_allowlist.clone())?;
+        match &cfg.link_allowlist {
+            Some(a) => info!(
+                "links: DNS lookup under nodes.allstarlink.org; link_allowlist {} (outbound and inbound)",
+                a.join(",")
+            ),
+            None => info!("links: DNS lookup under nodes.allstarlink.org; no link_allowlist"),
+        }
+        let auth = build_auth(cfg, &node_number, &lookup)?;
+        let validator = Some(validator::Validator::spawn()?);
+        let (log_tx, log_rx) = sync_channel(LOG_QUEUE);
+        let stats = Arc::new(Mutex::new(NodeStats::default()));
+        if cfg.echo_test {
+            info!("echo test leg: on (a single caller hears itself 1 s after it unkeys)");
+        }
+        node::spawn_thread(NodeSetup {
+            config: NodeConfig {
+                node_number: node_number.clone(),
+                ..NodeConfig::default()
+            },
+            port: cfg.iax_port,
+            auth,
+            echo: cfg.echo_test,
+            validator,
+            log: log_tx,
+            stats: stats.clone(),
+            lookup: lookup.clone(),
+            node_auth: Some(asl_node_auth(cfg, &node_number, &lookup)),
+            test_user: cfg.test_client_user.clone(),
+            test_may_command: cfg.test_may_command,
+        })?;
+
+        let registration = match cfg.node_password.as_deref() {
+            Some(p) => {
+                let reg = Registration::new(&node_number, NodePassword::new(p), cfg.iax_port)
+                    .map_err(|e| anyhow::anyhow!("registration: {e}"))?;
+                Some(registration::spawn_thread(reg)?)
+            }
+            None => {
+                warn!(
+                    "registration: no node_password in NVS; node {node_number} runs UNREGISTERED (reachable on the LAN only). Add it with `provision`."
+                );
+                None
+            }
+        };
+        Ok(Running {
+            log: log_rx,
+            stats,
+            registration,
+            station,
+            lookup,
+        })
+    }
+
+    /// Services the node forever: prints event lines, a status and heap line
+    /// every 60 s, keeps Wi-Fi up, and calls `each_second` about once a
+    /// second (for an LED).
+    pub fn service(mut self, mut each_second: impl FnMut()) -> ! {
+        let mut last_status = std::time::Instant::now();
+        let mut last_second = std::time::Instant::now();
+        let mut seconds: u64 = 0;
+        loop {
+            match self.log.recv_timeout(Duration::from_millis(250)) {
+                Ok(line) => info!("{line}"),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => {
+                    warn!("node thread has stopped");
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+            }
+            if last_second.elapsed() >= Duration::from_secs(1) {
+                last_second += Duration::from_secs(1);
+                seconds += 1;
+                each_second();
+                if seconds.is_multiple_of(10) {
+                    self.station.keep_up();
+                }
+            }
+            if last_status.elapsed() >= STATUS_EVERY {
+                last_status += STATUS_EVERY;
+                self.log_status();
+            }
+        }
+    }
+
+    fn log_status(&self) {
+        let st = self.stats.lock().map(|s| s.clone()).unwrap_or_default();
+        let reg = match &self.registration {
+            Some(r) => r
+                .lock()
+                .map(|s| registration::describe(&s))
+                .unwrap_or_default(),
+            None => registration::describe(&RegState::Unregistered) + " (no password)",
+        };
+        info!(
+            "status: up {} s, ticks {} late>5ms {} max late {} us skipped {}, rx {} tx {} retransmits tx {} rx {}, send errors {}, log dropped {}, validation timeouts {}; registration {reg}",
+            sys::now_ms() / 1000,
+            st.ticks,
+            st.late_ticks,
+            st.max_late_us,
+            st.skipped_ticks,
+            st.rx,
+            st.tx,
+            st.tx_retransmits,
+            st.rx_retransmits,
+            st.send_errors,
+            st.log_dropped,
+            st.validation_timeouts,
+        );
+        if let Some(snap) = &st.snapshot {
+            let c = &snap.counters;
+            info!(
+                "status: {} legs up, {} calls ({} pending), max retransmit queue {}; datagrams {} parse errors {} tokens {} bad tokens {} rate limited {} auth failures {}",
+                snap.legs.len(),
+                snap.calls,
+                snap.pending,
+                snap.max_retransmit_queue,
+                c.datagrams,
+                c.parse_errors,
+                c.tokens_issued,
+                c.bad_tokens,
+                c.rate_limited,
+                c.auth_failures,
+            );
+            for (leg, node) in &snap.connecting {
+                info!("status: {leg} link to node {node}: connecting");
+            }
+            for l in &snap.legs {
+                let kind = match (l.kind, l.outbound) {
+                    (Some(asterism_core::LegKind::Node), true) => "node link out",
+                    (Some(asterism_core::LegKind::Node), false) => "node link in",
+                    (Some(asterism_core::LegKind::Client), _) => "client",
+                    _ => "local",
+                };
+                info!(
+                    "status: {} {} {kind} id={} {:?} may_command={} remote links [{}] rx_keyed={} tx_keyed={} jitter received {} late {} lost {} concealed {} depth {}",
+                    l.leg,
+                    l.peer.map_or_else(|| "local".to_string(), |p| p.to_string()),
+                    l.id,
+                    l.role,
+                    l.may_command,
+                    l.remote_links.join(","),
+                    l.rx_keyed,
+                    l.tx_keyed,
+                    l.jitter.received,
+                    l.jitter.late,
+                    l.jitter.lost,
+                    l.jitter.concealed,
+                    l.jitter.depth,
+                );
+            }
+        }
+        let d = &self.lookup.stats;
+        let ld = |a: &std::sync::atomic::AtomicU32| a.load(std::sync::atomic::Ordering::Relaxed);
+        sys::record_stack_high_water(sys::StackSlot::Main);
+        let stack = sys::stack_free_min()
+            .iter()
+            .zip(["node", "validate", "register", "dns", "main"])
+            .map(|(v, n)| match v {
+                Some(b) => format!("{n} {b}"),
+                None => format!("{n} -"),
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        info!(
+            "status: dns found {} not found {} failed {} dropped {}; least free stack (bytes): {stack}",
+            ld(&d.found),
+            ld(&d.not_found),
+            ld(&d.failed),
+            ld(&d.dropped),
+        );
+        sys::log_heap("status");
+    }
+}

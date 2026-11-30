@@ -1,0 +1,3 @@
+1796039371.828833515	capture start (tcpdump -i enp0s1 'udp port 4570 or udp port 4569')
+1796039371.897148982	1998: rpt fun 1998 *31997 (link out to DUT 10.0.2.2:4570; nothing listening on the Mac)
+1796039414.167740057	capture stop

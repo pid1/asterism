@@ -1,0 +1,40 @@
+# Example asterism-host configuration. The credentials below are made up;
+# give every real client its own random secret of at least 24 characters.
+
+# Address and UDP port to listen on. 4570 keeps clear of a local ASL3
+# reference peer on 4569.
+bind = "127.0.0.1"
+port = 4570
+
+# This node's number (123456 is the project's example number).
+node = 123456
+
+# Bridge legs, 1 to 8.
+max_legs = 8
+
+# "none" rejects every inbound call; "iaxclient" accepts the clients below
+# with MD5 challenge/response; "asl-node" accepts inbound node links (IAX2
+# user "radio") whose CALLING NUMBER resolves to their source IP. Combine
+# them as a list, e.g. ["asl-node", "iaxclient"].
+auth = "iaxclient"
+
+# How node numbers are resolved: "static" ([nodes] only, the default) or
+# "dns" ([nodes] first, then <node>.nodes.allstarlink.org TXT records).
+lookup = "static"
+
+# Static node table: node number = "host:port" (port defaults to 4569).
+# 654321 is a made-up example; list only nodes you may link to.
+[nodes]
+654321 = "192.0.2.10:4569"
+
+# Settings for auth "asl-node".
+[asl_node]
+enforce_source_ip = true   # false matches ASL3, which does not check this
+# allow = ["654321"]       # only these nodes may link in
+# deny = []                # these never may
+
+[[client]]
+username = "example-client"
+secret = "example-secret-not-real-0123456789"
+role = "transceive"   # or "monitor"
+may_command = true    # DTMF commands *1/*2/*3<node>, *70, *76 (default true)

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Show whether the VM is up and what Asterisk/app_rpt report.
+. "$(dirname "$0")/lib.sh"
+if ! is_running; then echo "VM: stopped"; exit 1; fi
+echo "VM: running (pid $(cat "$PIDFILE")), IAX2 udp 127.0.0.1:$ASL3_IAX_PORT, ssh tcp 127.0.0.1:$ASL3_SSH_PORT"
+vm_ssh 'sudo asterisk -rx "core show version"; for n in 1998 1999; do echo "-- rpt nodes $n"; sudo asterisk -rx "rpt nodes $n"; done; sudo asterisk -rx "iax2 show peers"; sudo asterisk -rx "iax2 show channels"' \
+  || { echo "Asterisk not reachable over SSH"; exit 1; }

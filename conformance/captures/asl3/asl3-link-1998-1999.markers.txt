@@ -1,0 +1,15 @@
+1796039128.813292650	capture start (tcpdump -i lo 'udp port 4569')
+1796039128.881263578	1998: rpt fun 1998 *31999 (connect transceive 1998 -> 1999)
+1796039134.115440035	rpt nodes 1998 = T1999
+1796039134.167146050	idle 70 s with link up (periodic TEXT / LAGRQ / PING cadence)
+1796039204.284541612	1998: rpt playback 1998 rpt/goodafternoon (audio to links: key/unkey)
+1796039214.481373479	1999: rpt playback 1999 rpt/goodafternoon (audio the other way)
+1796039224.647829300	1998: rpt sendtext 1998 1999 asterism-sendtext-test
+1796039226.803365477	1999: rpt sendall 1999 asterism-sendall-test
+1796039229.992167252	1998: rpt fun 1998 *11999 (disconnect, from the initiating side)
+1796039236.187051694	1999: rpt fun 1999 *21998 (connect MONITOR-only 1999 -> 1998)
+1796039241.520809119	rpt nodes 1999 = R1998
+1796039251.633726143	1998: rpt playback 1998 rpt/goodafternoon (monitored node talks)
+1796039261.830741593	1999: rpt playback 1999 rpt/goodafternoon (monitoring node talks; should not reach 1998)
+1796039271.981664455	1998: rpt fun 1998 *11999 (disconnect from the NON-initiating side)
+1796039278.142267415	capture stop

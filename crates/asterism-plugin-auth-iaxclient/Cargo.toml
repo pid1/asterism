@@ -1,0 +1,13 @@
+[package]
+name = "asterism-plugin-auth-iaxclient"
+version = "0.1.0"
+description = "Asterism Auth plugin: named IAX2 clients with MD5 challenge/response"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.80"
+categories = ["network-programming", "no-std", "embedded"]
+keywords = ["iax2", "allstarlink", "ham-radio", "no-std"]
+
+[dependencies]
+asterism-core = { path = "../asterism-core" }

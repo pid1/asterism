@@ -1,0 +1,12 @@
+# Host-buildable crates: the platform-agnostic core, the host platform and the
+# plugins. The ESP32 firmware is a separate workspace in firmware/ (it needs the
+# Xtensa toolchain and build-std), and fuzz/ is cargo-fuzz's own workspace.
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+exclude = ["firmware", "fuzz"]
+
+[workspace.package]
+edition = "2021"
+license = "BSD-3-Clause"
+repository = "https://github.com/pid1/asterism"

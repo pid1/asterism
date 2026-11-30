@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Start the ASL3 reference peer VM (Debian 13 arm64 under QEMU/HVF) and
+# provision it. Idempotent: safe to run again; it re-applies the config.
+# Run from the repo root:  reference/asl3/up
+. "$(dirname "$0")/lib.sh"
+need_tools "$@"
+
+cd "$CACHE"
+
+# 1. Base image: download once, always verify against Debian's SHA512SUMS.
+if [ ! -f "$DEBIAN_IMAGE" ]; then
+  echo "Downloading $DEBIAN_IMAGE ..."
+  curl -sSfL -o SHA512SUMS "$DEBIAN_BASE/SHA512SUMS"
+  curl -sSfL -o "$DEBIAN_IMAGE.part" "$DEBIAN_BASE/$DEBIAN_IMAGE"
+  mv "$DEBIAN_IMAGE.part" "$DEBIAN_IMAGE"
+fi
+[ -f SHA512SUMS ] || curl -sSfL -o SHA512SUMS "$DEBIAN_BASE/SHA512SUMS"
+if [ ! -f "$DEBIAN_IMAGE.verified" ] || [ "$DEBIAN_IMAGE" -nt "$DEBIAN_IMAGE.verified" ]; then
+  grep " $DEBIAN_IMAGE\$" SHA512SUMS | shasum -a 512 -c - \
+    || { echo "Checksum mismatch for $DEBIAN_IMAGE; delete it and retry" >&2; exit 1; }
+  touch "$DEBIAN_IMAGE.verified"
+fi
+
+# 2. SSH key, overlay disk, EFI vars, cloud-init seed.
+[ -f "$KEY" ] || ssh-keygen -q -t ed25519 -N '' -C asl3-ref -f "$KEY"
+if [ ! -f "$OVERLAY" ]; then
+  qemu-img create -q -f qcow2 -F qcow2 -b "$CACHE/$DEBIAN_IMAGE" "$OVERLAY" 12G
+fi
+QEMU_SHARE="$(dirname "$(dirname "$(command -v qemu-system-aarch64)")")/share/qemu"
+[ -f "$VARS" ] || { cp "$QEMU_SHARE/edk2-arm-vars.fd" "$VARS"; chmod u+w "$VARS"; }
+if [ ! -f "$SEED" ]; then
+  rm -rf seed && mkdir seed
+  sed "s|__PUBKEY__|$(cat "$KEY.pub")|" "$ASL3_DIR/guest/user-data.in" > seed/user-data
+  printf 'instance-id: asl3-ref-1\nlocal-hostname: asl3-ref\n' > seed/meta-data
+  mkisofs -quiet -output "$SEED" -volid cidata -joliet -rock seed/user-data seed/meta-data
+fi
+
+# 3. Boot headless. User-mode networking; host forwards bind 127.0.0.1 only.
+if is_running; then
+  echo "VM already running (pid $(cat "$PIDFILE"))"
+else
+  rm -f "$PIDFILE"
+  qemu-system-aarch64 \
+    -name asl3-ref -machine virt,accel=hvf -cpu host \
+    -smp "$ASL3_CPUS" -m "$ASL3_MEM" \
+    -drive if=pflash,format=raw,readonly=on,file="$QEMU_SHARE/edk2-aarch64-code.fd" \
+    -drive if=pflash,format=raw,file="$VARS" \
+    -drive if=virtio,format=qcow2,file="$OVERLAY" \
+    -drive if=virtio,format=raw,readonly=on,file="$SEED" \
+    -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$ASL3_SSH_PORT-:22,hostfwd=udp:127.0.0.1:$ASL3_IAX_PORT-:4569" \
+    -device virtio-net-pci,netdev=n0 \
+    -device virtio-rng-pci \
+    -display none -serial "file:$CONSOLE" -monitor none \
+    -daemonize -pidfile "$PIDFILE"
+  echo "VM started (pid $(cat "$PIDFILE")); console log: $CONSOLE"
+fi
+
+# 4. Wait for SSH and cloud-init.
+printf 'Waiting for SSH'
+for _ in $(seq 1 180); do
+  if vm_ssh true 2>/dev/null; then break; fi
+  printf '.'; sleep 2
+done
+echo
+vm_ssh true || { echo "SSH never came up; see $CONSOLE" >&2; exit 1; }
+vm_ssh 'cloud-init status --wait >/dev/null 2>&1 || true'
+
+# 5. Provision: install ASL3 (first run only), then configure it in the guest
+#    by editing the packaged files (guest/provision.sh) and adding our own
+#    snippets/. No ASL3 or Asterisk file is copied from this repo.
+vm_ssh 'rm -rf /tmp/asl3-ref && mkdir -p /tmp/asl3-ref/snippets'
+vm_scp_to "$ASL3_DIR/guest/provision.sh" /tmp/asl3-ref/provision.sh
+COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -C "$ASL3_DIR/snippets" -cf - . | vm_ssh 'tar -C /tmp/asl3-ref/snippets -xf -'
+vm_ssh "sudo ASL3_DUT_PORT=$ASL3_DUT_PORT bash /tmp/asl3-ref/provision.sh"
+
+# 6. Local reference copy of the unmodified packaged config (git-ignored).
+"$ASL3_DIR/fetch-shipped-config"
+
+echo "ASL3 reference peer is up."
+echo "  IAX2: udp 127.0.0.1:$ASL3_IAX_PORT  (VM 4569)"
+echo "  DUT node 1997 expected at Mac udp *:$ASL3_DUT_PORT (VM sees 10.0.2.2:$ASL3_DUT_PORT)"
+echo "  SSH : reference/asl3/ssh <command>"

@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "asterism-conformance"
+version = "0.1.0"
+description = "Conformance harness and scripted IAX2 peer for Asterism (AllStarLink-compatible node)"
+readme = "README.md"
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+dependencies = []  # standard library only at runtime
+
+[project.optional-dependencies]
+test = ["pytest>=8", "pytest-asyncio>=0.23"]
+
+[project.scripts]
+asterism-iax-peer = "asterism_conformance.peer:main"
+
+[tool.setuptools]
+packages = ["asterism_conformance"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/selftest", "scenarios"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-ra"

@@ -1,0 +1,5 @@
+1796039587.093858252	capture start (tcpdump -i lo 'udp port 4569')
+1796039587.155175674	link 1998<->1999 already up (transceive) before capture
+1796039587.207499311	originate Local/client@asl3ref-test -> IAX2/asterism-test (MD5) @127.0.0.1/1998; talker: wait 16 s, DTMF *99, play rpt/goodafternoon, DTMF #, wait 6 s, hang up
+1796039627.368533505	after client hangup
+1796039629.445526602	capture stop

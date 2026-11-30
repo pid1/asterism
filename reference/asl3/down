@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Stop the ASL3 reference peer VM. Keeps the disk, so the next `up` is fast.
+# Pass --purge to also delete the overlay disk, EFI vars and cloud-init seed
+# (the verified Debian base image is kept).
+. "$(dirname "$0")/lib.sh"
+if is_running; then
+  pid="$(cat "$PIDFILE")"
+  vm_ssh 'sudo systemctl poweroff' >/dev/null 2>&1 || true
+  for _ in $(seq 1 30); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+  kill "$pid" 2>/dev/null || true
+  rm -f "$PIDFILE"
+  echo "VM stopped."
+else
+  rm -f "$PIDFILE"
+  echo "VM not running."
+fi
+if [ "${1:-}" = "--purge" ]; then
+  rm -rf "$OVERLAY" "$VARS" "$SEED" "$CACHE/seed"
+  echo "Overlay disk, EFI vars and seed removed."
+fi

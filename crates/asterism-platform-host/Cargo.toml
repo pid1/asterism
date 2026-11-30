@@ -1,0 +1,23 @@
+[package]
+name = "asterism-platform-host"
+version = "0.1.0"
+description = "Asterism on a desktop or server OS: a single-threaded UDP host for the node core"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.80"
+publish = false
+
+[[bin]]
+name = "asterism-host"
+path = "src/bin/asterism-host.rs"
+
+[dependencies]
+asterism-core = { path = "../asterism-core" }
+asterism-plugin-auth-asl-node = { path = "../asterism-plugin-auth-asl-node" }
+asterism-plugin-auth-asl-public = { path = "../asterism-plugin-auth-asl-public" }
+asterism-plugin-auth-iaxclient = { path = "../asterism-plugin-auth-iaxclient" }
+asterism-plugin-lookup-asl-dns = { path = "../asterism-plugin-lookup-asl-dns" }
+getrandom = "0.4"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"

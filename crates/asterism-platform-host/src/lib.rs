@@ -1,0 +1,1279 @@
+//! # asterism-platform-host
+//!
+//! Runs the Asterism node core on a desktop or server OS: one thread, one
+//! `std::net::UdpSocket`, a read timeout that wakes for the next 20 ms tick,
+//! and a monotonic clock (`Instant`) turned into `now_ms` for the core.
+//!
+//! Configuration is a TOML file (see `example.toml`). The call-token key and
+//! the core's seed come from the OS RNG at start. Events are logged one line
+//! each to stderr; secrets and tokens are never logged.
+//!
+//! With `auth` including `"asl-public"`, web-transceiver tokens are checked
+//! by a [`Validator`] on a helper thread so the UDP loop never blocks.
+//!
+//! Node links: `[nodes]` is a static node table and `lookup = "dns"` adds
+//! AllStarLink DNS on a helper thread ([`lookup::HostLookup`]); `auth`
+//! including `"asl-node"` accepts inbound links from nodes whose source IP
+//! matches the lookup. With `--control`, one-line commands on stdin
+//! (`connect 1998 transceive`, `disconnect 1998`, `status`, ...) drive the
+//! node for tests; see [`control`].
+
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+use std::collections::BTreeMap;
+use std::io::{self, Read, Write};
+use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use asterism_core::jitter::Pcm;
+use asterism_core::lookup::{is_node_number, StaticLookup, IAX_DEFAULT_PORT};
+use asterism_core::node::{AuthFailure, CallRejectReason, CAUSE_NO_AUTHORITY, Q850_NOT_SUBSCRIBED};
+use asterism_core::token::TokenKey;
+use asterism_core::{
+    Auth, AuthChain, AuthDecision, AuthTicket, DenyAll, Event, InboundCall, LegId, LegKind,
+    LegRole, Node, NodeConfig, Secret, Transmit,
+};
+use asterism_plugin_auth_asl_node::{AslNodeAuth, AslNodeConfig};
+use asterism_plugin_auth_asl_public::{self as asl_public, AslPublicAuth};
+use asterism_plugin_auth_iaxclient::{ClientEntry, IaxClientAuth};
+use serde::Deserialize;
+
+pub mod control;
+pub mod lookup;
+pub mod pcap;
+
+use lookup::HostLookup;
+
+/// Secrets shorter than this get a startup warning (secrets should be at
+/// least 24 random characters).
+pub const MIN_SECRET_LEN: usize = 24;
+
+/// One Auth plugin to enable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AuthMode {
+    /// [`DenyAll`]: every inbound call is rejected. Cannot be combined.
+    None,
+    /// Named MD5 clients from `[[client]]`.
+    Iaxclient,
+    /// AllStarLink web-transceiver logins (`allstar-public`), validated
+    /// with ASL's service.
+    AslPublic,
+    /// Inbound node links (user `radio`), source IP checked against the
+    /// node lookup.
+    AslNode,
+}
+
+/// `auth = "iaxclient"` or `auth = ["asl-public", "iaxclient"]`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum AuthSetting {
+    /// One plugin.
+    One(AuthMode),
+    /// Several plugins, combined with [`AuthChain`].
+    Many(Vec<AuthMode>),
+}
+
+impl Default for AuthSetting {
+    fn default() -> Self {
+        AuthSetting::One(AuthMode::None)
+    }
+}
+
+impl AuthSetting {
+    /// The enabled modes.
+    pub fn modes(&self) -> Vec<AuthMode> {
+        match self {
+            AuthSetting::One(m) => vec![*m],
+            AuthSetting::Many(v) => v.clone(),
+        }
+    }
+
+    /// True if `m` is enabled.
+    pub fn has(&self, m: AuthMode) -> bool {
+        self.modes().contains(&m)
+    }
+}
+
+/// Role of a configured client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum RoleConfig {
+    /// Talk and listen.
+    #[default]
+    Transceive,
+    /// Listen only.
+    Monitor,
+}
+
+/// One `[[client]]` entry.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClientConfig {
+    /// USERNAME the client sends.
+    pub username: String,
+    /// Shared secret (never logged).
+    pub secret: String,
+    /// `"transceive"` (default) or `"monitor"`.
+    #[serde(default)]
+    pub role: RoleConfig,
+    /// May run DTMF commands such as `*3<node>` (default true).
+    #[serde(default = "default_true")]
+    pub may_command: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// How node numbers are resolved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum LookupMode {
+    /// `[nodes]` only (default).
+    #[default]
+    Static,
+    /// `[nodes]` first, then AllStarLink DNS.
+    Dns,
+}
+
+/// `[asl_node]`: settings of the `"asl-node"` auth plugin.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct AslNodeSettings {
+    /// Reject links whose source IP differs from the lookup (default true;
+    /// ASL3 itself does not check this with a static table).
+    #[serde(default = "default_true")]
+    pub enforce_source_ip: bool,
+    /// If set, only these nodes may link in.
+    #[serde(default)]
+    pub allow: Option<Vec<String>>,
+    /// These nodes may never link in.
+    #[serde(default)]
+    pub deny: Vec<String>,
+}
+
+impl Default for AslNodeSettings {
+    fn default() -> Self {
+        AslNodeSettings {
+            enforce_source_ip: true,
+            allow: None,
+            deny: Vec::new(),
+        }
+    }
+}
+
+/// Parses a `[nodes]` value: `"host:port"` or `"host"` (port 4569). Host
+/// names are resolved once, at start.
+pub fn parse_node_addr(v: &str) -> Result<SocketAddr, String> {
+    if let Ok(a) = v.parse::<SocketAddr>() {
+        return Ok(a);
+    }
+    if let Ok(ip) = v.parse::<std::net::IpAddr>() {
+        return Ok(SocketAddr::new(ip, IAX_DEFAULT_PORT));
+    }
+    let with_port = if v.contains(':') {
+        v.to_string()
+    } else {
+        format!("{v}:{IAX_DEFAULT_PORT}")
+    };
+    with_port
+        .to_socket_addrs()
+        .map_err(|e| format!("{v:?}: {e}"))?
+        .next()
+        .ok_or_else(|| format!("{v:?}: no address"))
+}
+
+impl std::fmt::Debug for ClientConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClientConfig")
+            .field("username", &self.username)
+            .field("role", &self.role)
+            .finish_non_exhaustive()
+    }
+}
+
+fn default_bind() -> String {
+    "127.0.0.1".into()
+}
+fn default_port() -> u16 {
+    4570
+}
+fn default_max_legs() -> usize {
+    asterism_core::bridge::MAX_LEGS
+}
+
+/// The host's TOML configuration.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostConfig {
+    /// Address to bind (default `127.0.0.1`).
+    #[serde(default = "default_bind")]
+    pub bind: String,
+    /// UDP port (default 4570).
+    #[serde(default = "default_port")]
+    pub port: u16,
+    /// This node's number.
+    pub node: u64,
+    /// Bridge legs, 1 to 8 (default 8).
+    #[serde(default = "default_max_legs")]
+    pub max_legs: usize,
+    /// `"none"` (default), `"iaxclient"`, `"asl-public"`, or a list.
+    #[serde(default)]
+    pub auth: AuthSetting,
+    /// Clients for `"iaxclient"`.
+    #[serde(default, rename = "client")]
+    pub clients: Vec<ClientConfig>,
+    /// `"static"` (default) or `"dns"`.
+    #[serde(default)]
+    pub lookup: LookupMode,
+    /// DNS zone for `lookup = "dns"` (default `nodes.allstarlink.org`).
+    #[serde(default)]
+    pub dns_domain: Option<String>,
+    /// Static node table: node number to `"host:port"`.
+    #[serde(default)]
+    pub nodes: BTreeMap<String, String>,
+    /// Settings for `auth` `"asl-node"`.
+    #[serde(default)]
+    pub asl_node: AslNodeSettings,
+}
+
+impl HostConfig {
+    /// Parses TOML text.
+    pub fn from_toml(text: &str) -> Result<Self, String> {
+        let cfg: HostConfig = toml::from_str(text).map_err(|e| e.to_string())?;
+        if !(1..=asterism_core::bridge::MAX_LEGS).contains(&cfg.max_legs) {
+            return Err(format!("max_legs must be 1 to 8, got {}", cfg.max_legs));
+        }
+        let modes = cfg.auth.modes();
+        if modes.is_empty() {
+            return Err("auth list is empty; use auth = \"none\"".into());
+        }
+        if modes.contains(&AuthMode::None) && modes.len() > 1 {
+            return Err("auth = \"none\" cannot be combined with other plugins".into());
+        }
+        if !cfg.auth.has(AuthMode::Iaxclient) && !cfg.clients.is_empty() {
+            return Err("[[client]] entries need auth to include \"iaxclient\"".into());
+        }
+        cfg.node_table()?;
+        for n in cfg
+            .asl_node
+            .deny
+            .iter()
+            .chain(cfg.asl_node.allow.iter().flatten())
+        {
+            if !is_node_number(n) {
+                return Err(format!("[asl_node] list entry {n:?} is not a node number"));
+            }
+        }
+        Ok(cfg)
+    }
+
+    /// The `[nodes]` table as a [`StaticLookup`].
+    pub fn node_table(&self) -> Result<StaticLookup, String> {
+        let mut t = StaticLookup::new();
+        for (k, v) in &self.nodes {
+            let a = parse_node_addr(v).map_err(|e| format!("[nodes] {k}: {e}"))?;
+            if !t.insert(k, a) {
+                return Err(format!("[nodes] {k:?} is not a node number"));
+            }
+        }
+        Ok(t)
+    }
+
+    /// The client entry for `username`, if any.
+    pub fn client(&self, username: &str) -> Option<&ClientConfig> {
+        self.clients.iter().find(|c| c.username == username)
+    }
+
+    /// Reads and parses a TOML file.
+    pub fn load(path: &Path) -> Result<Self, String> {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        Self::from_toml(&text).map_err(|e| format!("{}: {e}", path.display()))
+    }
+}
+
+/// Checks an ASL web-transceiver token. Called on a helper thread; may
+/// block. Returns the service's reply body.
+pub trait Validator: Send {
+    /// Asks the service about `token` for `callsign`.
+    fn validate(&self, token: &str, callsign: &str) -> Result<String, String>;
+}
+
+/// The real validator: HTTPS GET of [`asl_public::validate_url`] through the
+/// system `curl` (no TLS stack linked into the host). The URL, which holds
+/// the token, is passed on curl's stdin (`--config -`), not its command
+/// line, so it does not show up in process listings.
+///
+/// Never used by tests: the endpoint is ASL's production service.
+#[derive(Debug, Clone, Default)]
+pub struct CurlValidator;
+
+impl Validator for CurlValidator {
+    fn validate(&self, token: &str, callsign: &str) -> Result<String, String> {
+        let url = asl_public::validate_url(token, callsign);
+        let mut child = Command::new("curl")
+            .args([
+                "--silent",
+                "--show-error",
+                "--fail",
+                "--max-time",
+                "8",
+                "--proto",
+                "=https",
+                "--config",
+                "-",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("cannot run curl: {e}"))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            // The URL is percent-encoded, so it contains no quote characters.
+            writeln!(stdin, "url = \"{url}\"").map_err(|e| e.to_string())?;
+        }
+        let mut body = String::new();
+        if let Some(stdout) = child.stdout.take() {
+            stdout
+                .take(4096)
+                .read_to_string(&mut body)
+                .map_err(|e| e.to_string())?;
+        }
+        let status = child.wait().map_err(|e| e.to_string())?;
+        if status.success() {
+            Ok(body)
+        } else {
+            Err(format!("curl exited with {status}"))
+        }
+    }
+}
+
+/// A validator with a fixed answer, for tests.
+#[derive(Debug, Clone)]
+pub struct StaticValidator(pub Result<String, String>);
+
+impl Validator for StaticValidator {
+    fn validate(&self, _token: &str, _callsign: &str) -> Result<String, String> {
+        self.0.clone()
+    }
+}
+
+struct ValidationRequest {
+    ticket: AuthTicket,
+    token: String,
+    callsign: String,
+}
+
+struct ValidationResult {
+    ticket: AuthTicket,
+    outcome: Result<String, String>,
+    callsign: String,
+}
+
+/// Outstanding validations; more are rejected at once.
+const MAX_PENDING_VALIDATIONS: usize = 8;
+
+struct ValidatorThread {
+    requests: SyncSender<ValidationRequest>,
+    results: Receiver<ValidationResult>,
+}
+
+impl ValidatorThread {
+    fn spawn(v: Box<dyn Validator>) -> io::Result<Self> {
+        let (req_tx, req_rx) = mpsc::sync_channel::<ValidationRequest>(MAX_PENDING_VALIDATIONS);
+        let (res_tx, res_rx) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("asl-validate".into())
+            .spawn(move || {
+                for r in req_rx {
+                    let outcome = v.validate(&r.token, &r.callsign);
+                    let msg = ValidationResult {
+                        ticket: r.ticket,
+                        outcome,
+                        callsign: r.callsign,
+                    };
+                    if res_tx.send(msg).is_err() {
+                        break;
+                    }
+                }
+            })?;
+        Ok(ValidatorThread {
+            requests: req_tx,
+            results: res_rx,
+        })
+    }
+}
+
+/// Fills `buf` from the OS RNG.
+pub fn os_random(buf: &mut [u8]) -> io::Result<()> {
+    getrandom::fill(buf).map_err(|e| io::Error::other(e.to_string()))
+}
+
+/// The `"asl-node"` plugin for `cfg`, using `lookup`.
+pub fn asl_node_auth(cfg: &HostConfig, lookup: Arc<HostLookup>) -> AslNodeAuth<Arc<HostLookup>> {
+    let mut c = AslNodeConfig::new(cfg.node.to_string());
+    c.enforce_source_ip = cfg.asl_node.enforce_source_ip;
+    c.allow = cfg.asl_node.allow.clone();
+    c.deny = cfg.asl_node.deny.clone();
+    AslNodeAuth::new(c, lookup)
+}
+
+/// Builds the Auth plugin(s) the config asks for (`"asl-node"` with the
+/// static `[nodes]` table only; [`Host`] passes its own lookup).
+pub fn build_auth(cfg: &HostConfig, seed: u64) -> io::Result<AuthChain> {
+    let table = cfg
+        .node_table()
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    build_auth_with(cfg, seed, HostLookup::new_static(table))
+}
+
+/// Like [`build_auth`] with the node lookup used by `"asl-node"`.
+pub fn build_auth_with(
+    cfg: &HostConfig,
+    seed: u64,
+    lookup: Arc<HostLookup>,
+) -> io::Result<AuthChain> {
+    let mut chain: Vec<Box<dyn Auth + Send>> = Vec::new();
+    // Plugins that recognise a specific username go first; the client list
+    // (which challenges every username) and DenyAll are catch-alls.
+    if cfg.auth.has(AuthMode::AslPublic) {
+        chain.push(Box::new(AslPublicAuth::new(cfg.node.to_string())));
+    }
+    if cfg.auth.has(AuthMode::AslNode) {
+        chain.push(Box::new(asl_node_auth(cfg, lookup)));
+    }
+    if cfg.auth.has(AuthMode::Iaxclient) {
+        let clients = cfg
+            .clients
+            .iter()
+            .map(|c| ClientEntry {
+                username: c.username.clone(),
+                secret: Secret::new(c.secret.as_bytes().to_vec()),
+                role: match c.role {
+                    RoleConfig::Transceive => LegRole::Transceive,
+                    RoleConfig::Monitor => LegRole::MonitorOnly,
+                },
+            })
+            .collect();
+        let a = IaxClientAuth::new(clients, seed)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
+        chain.push(Box::new(a));
+    }
+    if chain.is_empty() {
+        chain.push(Box::new(DenyAll));
+    }
+    Ok(AuthChain(chain))
+}
+
+/// Runtime options not in the config file.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HostOptions {
+    /// Add a test echo leg: a single client hears its own audio back 1 s
+    /// after it stops talking.
+    pub echo: bool,
+    /// Log events to stderr.
+    pub log: bool,
+    /// Read control commands from stdin and answer on stdout.
+    pub control: bool,
+}
+
+struct Udp<'a> {
+    socket: &'a UdpSocket,
+    log: bool,
+    pcap: Option<&'a mut pcap::PcapWriter>,
+}
+
+impl Transmit for Udp<'_> {
+    fn send(&mut self, to: SocketAddr, datagram: &[u8]) {
+        if let Some(p) = self.pcap.as_deref_mut() {
+            if let Ok(me) = self.socket.local_addr() {
+                let _ = p.record(me, to, datagram);
+            }
+        }
+        if let Err(e) = self.socket.send_to(datagram, to) {
+            if self.log {
+                eprintln!("asterism-host: send to {to} failed: {e}");
+            }
+        }
+    }
+}
+
+/// Frames recorded by the echo leg (60 s).
+const ECHO_MAX_FRAMES: usize = 3_000;
+/// Silence from the bridge after which the talker is considered unkeyed.
+const ECHO_UNKEY_MS: u64 = 60;
+/// Delay before playback.
+const ECHO_DELAY_MS: u64 = 1_000;
+
+#[derive(Debug)]
+enum EchoState {
+    Idle,
+    Recording { last_ms: u64 },
+    Playing { pos: usize },
+}
+
+/// Platform-side echo leg built on the core's local-leg hook.
+#[derive(Debug)]
+struct Echo {
+    leg: LegId,
+    frames: Vec<Pcm>,
+    state: EchoState,
+}
+
+impl Echo {
+    fn step<A: Auth>(&mut self, node: &mut Node<A>, now_ms: u64) {
+        while let Some(f) = node.local_pull(self.leg) {
+            if matches!(self.state, EchoState::Playing { .. }) {
+                continue;
+            }
+            if self.frames.len() < ECHO_MAX_FRAMES {
+                self.frames.push(f);
+            }
+            self.state = EchoState::Recording { last_ms: now_ms };
+        }
+        match self.state {
+            EchoState::Idle => {}
+            EchoState::Recording { last_ms } => {
+                if now_ms.saturating_sub(last_ms) >= ECHO_DELAY_MS + ECHO_UNKEY_MS {
+                    self.state = EchoState::Playing { pos: 0 };
+                }
+            }
+            EchoState::Playing { pos } => match self.frames.get(pos) {
+                Some(f) => {
+                    if node.local_push(self.leg, *f) {
+                        self.state = EchoState::Playing { pos: pos + 1 };
+                    }
+                }
+                None => {
+                    self.frames.clear();
+                    self.state = EchoState::Idle;
+                }
+            },
+        }
+    }
+}
+
+/// The part of a CALLING NAME that is safe to log: for `TOKEN/CALLSIGN`
+/// only the callsign.
+pub fn loggable_name(name: &str) -> &str {
+    name.rsplit('/').next().unwrap_or("")
+}
+
+/// One line describing an event. Never contains secrets or tokens.
+pub fn describe(e: &Event) -> String {
+    match e {
+        Event::LegUp {
+            leg,
+            kind,
+            role,
+            peer,
+            username,
+            calling_number,
+            calling_name,
+        } => format!(
+            "leg up {leg} from {peer} kind={kind:?} role={role:?} user={username:?} calling={calling_number:?} name={:?}",
+            loggable_name(calling_name)
+        ),
+        Event::LegDown { leg, reason } => format!("leg down {leg}: {reason}"),
+        Event::Dtmf { leg, digit } => format!("dtmf {leg} {digit}"),
+        Event::Text { leg, text } => format!("text {leg} {text:?}"),
+        Event::Keyed { leg, keyed } => {
+            format!("{} {leg}", if *keyed { "keyed" } else { "unkeyed" })
+        }
+        Event::AuthExternal {
+            from,
+            username,
+            calling_name,
+            ..
+        } => format!(
+            "external auth check from {from} user={username:?} callsign={:?}",
+            loggable_name(calling_name)
+        ),
+        Event::AuthRejected {
+            from,
+            username,
+            reason,
+        } => {
+            let why = match reason {
+                AuthFailure::Denied => "denied",
+                AuthFailure::BadPassword => "bad password or unknown user",
+                AuthFailure::Timeout => "timeout",
+            };
+            format!("auth rejected from {from} user={username:?}: {why}")
+        }
+        Event::CallRejected { from, reason } => {
+            let why = match reason {
+                CallRejectReason::LegLimit => "bridge full",
+                CallRejectReason::Codec => "no ulaw",
+            };
+            format!("call rejected from {from}: {why}")
+        }
+        Event::AuthPending {
+            from,
+            username,
+            calling_number,
+            ..
+        } => format!("auth pending from {from} user={username:?} calling={calling_number:?}"),
+        Event::LinkConnecting {
+            leg,
+            node,
+            peer,
+            role,
+        } => format!("link {leg} to node {node} at {peer} role={role:?}: connecting"),
+        Event::DtmfCommand {
+            leg,
+            digits,
+            result,
+        } => match result {
+            Ok(m) => format!("command {digits} from {leg}: {m}"),
+            Err(e) => format!("command {digits} from {leg} refused: {e}"),
+        },
+        Event::Status { leg, text } => format!("status for {leg}: {text}"),
+        other => format!("{other:?}"),
+    }
+}
+
+fn reject() -> AuthDecision {
+    AuthDecision::Reject {
+        cause: CAUSE_NO_AUTHORITY,
+        code: Q850_NOT_SUBSCRIBED,
+    }
+}
+
+/// An inbound call waiting for an asynchronous node lookup.
+#[derive(Debug, Clone)]
+struct PendingNodeAuth {
+    ticket: AuthTicket,
+    from: SocketAddr,
+    called_number: String,
+    calling_number: String,
+}
+
+/// The pseudo-leg control commands run as.
+const CONTROL_LEG: LegId = LegId(0);
+
+/// The running host: socket, clock and node.
+pub struct Host {
+    socket: UdpSocket,
+    node: Node<AuthChain>,
+    start: Instant,
+    next_tick_ms: u64,
+    echo: Option<Echo>,
+    validator: Option<ValidatorThread>,
+    log: bool,
+    cfg: HostConfig,
+    lookup: Arc<HostLookup>,
+    dns_done: Option<Receiver<String>>,
+    node_auth: Option<AslNodeAuth<Arc<HostLookup>>>,
+    pending_node_auth: Vec<PendingNodeAuth>,
+    control: Option<Receiver<String>>,
+    pcap: Option<pcap::PcapWriter>,
+    quit: bool,
+}
+
+impl std::fmt::Debug for Host {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Host")
+            .field("local_addr", &self.socket.local_addr().ok())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Host {
+    /// Binds the socket and builds the node. `"asl-public"` uses
+    /// [`CurlValidator`].
+    pub fn new(cfg: &HostConfig, opts: HostOptions) -> io::Result<Host> {
+        Self::with_validator(cfg, opts, Box::new(CurlValidator))
+    }
+
+    /// Like [`Host::new`] with a chosen [`Validator`] (used only when `auth`
+    /// includes `"asl-public"`).
+    pub fn with_validator(
+        cfg: &HostConfig,
+        opts: HostOptions,
+        validator: Box<dyn Validator>,
+    ) -> io::Result<Host> {
+        let mut key = [0u8; 32];
+        os_random(&mut key)?;
+        let mut seed = [0u8; 16];
+        os_random(&mut seed)?;
+        let node_seed = u64::from_le_bytes(seed[..8].try_into().unwrap_or_default());
+        let plugin_seed = u64::from_le_bytes(seed[8..].try_into().unwrap_or_default());
+        let table = cfg
+            .node_table()
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+        let (lookup, dns_done) = match cfg.lookup {
+            LookupMode::Static => (HostLookup::new_static(table), None),
+            LookupMode::Dns => {
+                let domain = cfg
+                    .dns_domain
+                    .as_deref()
+                    .unwrap_or(asterism_plugin_lookup_asl_dns::DOMAIN);
+                let (l, rx) = HostLookup::new_dns(table, domain)?;
+                (l, Some(rx))
+            }
+        };
+        let auth = build_auth_with(cfg, plugin_seed, lookup.clone())?;
+        let node_auth = cfg
+            .auth
+            .has(AuthMode::AslNode)
+            .then(|| asl_node_auth(cfg, lookup.clone()));
+        if opts.log {
+            for c in &cfg.clients {
+                if c.secret.len() < MIN_SECRET_LEN {
+                    eprintln!(
+                        "asterism-host: warning: secret for user {:?} is shorter than {MIN_SECRET_LEN} characters",
+                        c.username
+                    );
+                }
+            }
+        }
+        let validator = if cfg.auth.has(AuthMode::AslPublic) {
+            Some(ValidatorThread::spawn(validator)?)
+        } else {
+            None
+        };
+        let node_cfg = NodeConfig {
+            node_number: cfg.node.to_string(),
+            max_legs: cfg.max_legs,
+            ..NodeConfig::default()
+        };
+        let mut node = Node::new(node_cfg, auth, TokenKey::new(key), node_seed);
+        node.set_lookup(Box::new(lookup.clone()));
+        let echo = if opts.echo {
+            let leg = node
+                .add_local_leg()
+                .ok_or_else(|| io::Error::other("no room for the echo leg"))?;
+            Some(Echo {
+                leg,
+                frames: Vec::new(),
+                state: EchoState::Idle,
+            })
+        } else {
+            None
+        };
+        let socket = UdpSocket::bind((cfg.bind.as_str(), cfg.port))?;
+        if opts.log {
+            eprintln!(
+                "asterism-host: node {} listening on {} (auth {:?}, {} client(s), max_legs {}, lookup {:?} with {} static node(s){})",
+                cfg.node,
+                socket.local_addr()?,
+                cfg.auth.modes(),
+                cfg.clients.len(),
+                cfg.max_legs,
+                cfg.lookup,
+                lookup.table().len(),
+                if opts.echo { ", echo leg" } else { "" }
+            );
+        }
+        let control = if opts.control {
+            let (tx, rx) = mpsc::channel();
+            std::thread::Builder::new()
+                .name("control".into())
+                .spawn(move || {
+                    let stdin = io::stdin();
+                    let mut line = String::new();
+                    loop {
+                        line.clear();
+                        match stdin.read_line(&mut line) {
+                            Ok(0) | Err(_) => break,
+                            Ok(_) => {
+                                if tx.send(line.trim().to_string()).is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                })?;
+            Some(rx)
+        } else {
+            None
+        };
+        Ok(Host {
+            socket,
+            node,
+            start: Instant::now(),
+            next_tick_ms: 0,
+            echo,
+            validator,
+            log: opts.log,
+            cfg: cfg.clone(),
+            lookup,
+            dns_done,
+            node_auth,
+            pending_node_auth: Vec::new(),
+            control,
+            pcap: None,
+            quit: false,
+        })
+    }
+
+    /// A channel for control lines (the same commands as `--control` on
+    /// stdin), for embedding and tests. Replaces any stdin reader.
+    pub fn control_channel(&mut self) -> mpsc::Sender<String> {
+        let (tx, rx) = mpsc::channel();
+        self.control = Some(rx);
+        tx
+    }
+
+    /// Records every datagram sent and received to a pcap file.
+    pub fn set_pcap(&mut self, path: &Path) -> io::Result<()> {
+        self.pcap = Some(pcap::PcapWriter::create(path)?);
+        Ok(())
+    }
+
+    /// The node lookup.
+    pub fn lookup(&self) -> &Arc<HostLookup> {
+        &self.lookup
+    }
+
+    /// The node, mutably (to connect links from code).
+    pub fn node_mut(&mut self) -> &mut Node<AuthChain> {
+        &mut self.node
+    }
+
+    /// Milliseconds on the node's clock.
+    pub fn now(&self) -> u64 {
+        self.now_ms()
+    }
+
+    /// True once a `quit` control command was received.
+    pub fn quit_requested(&self) -> bool {
+        self.quit
+    }
+
+    /// Runs `f` with the node and a transmitter (for code that drives the
+    /// node directly, e.g. `connect`).
+    pub fn with_node<R>(
+        &mut self,
+        f: impl FnOnce(&mut Node<AuthChain>, u64, &mut dyn Transmit) -> R,
+    ) -> R {
+        let now = self.now_ms();
+        let mut out = Udp {
+            socket: &self.socket,
+            log: self.log,
+            pcap: self.pcap.as_mut(),
+        };
+        let r = f(&mut self.node, now, &mut out);
+        self.drain_events();
+        r
+    }
+
+    /// The bound address.
+    pub fn local_addr(&self) -> io::Result<SocketAddr> {
+        self.socket.local_addr()
+    }
+
+    /// The node (for status).
+    pub fn node(&self) -> &Node<AuthChain> {
+        &self.node
+    }
+
+    fn now_ms(&self) -> u64 {
+        self.start.elapsed().as_millis() as u64
+    }
+
+    fn drain_events(&mut self) {
+        while let Some(e) = self.node.poll_event() {
+            if self.log {
+                eprintln!("asterism-host: {}", describe(&e));
+            }
+            if self.control.is_some() {
+                match &e {
+                    Event::DtmfCommand {
+                        leg,
+                        digits,
+                        result,
+                    } if *leg == CONTROL_LEG => match result {
+                        Ok(m) => println!("ok {digits} {m}"),
+                        Err(m) => println!("error {digits} {m}"),
+                    },
+                    _ => println!("event {}", describe(&e)),
+                }
+            }
+            match e {
+                Event::AuthExternal {
+                    ticket,
+                    username,
+                    calling_name,
+                    ..
+                } => self.start_external_check(ticket, &username, &calling_name),
+                Event::AuthPending {
+                    ticket,
+                    from,
+                    username,
+                    called_number,
+                    calling_number,
+                    ..
+                } => {
+                    if self.node_auth.is_some()
+                        && username == asterism_plugin_auth_asl_node::USERNAME
+                    {
+                        self.pending_node_auth.push(PendingNodeAuth {
+                            ticket,
+                            from,
+                            called_number,
+                            calling_number,
+                        });
+                    } else {
+                        let now = self.now_ms();
+                        let mut out = Udp {
+                            socket: &self.socket,
+                            log: self.log,
+                            pcap: self.pcap.as_mut(),
+                        };
+                        self.node.resolve_auth(now, ticket, reject(), &mut out);
+                    }
+                }
+                Event::LegUp {
+                    leg,
+                    kind: LegKind::Client,
+                    username,
+                    ..
+                } => {
+                    if let Some(c) = self.cfg.client(&username) {
+                        if !c.may_command {
+                            self.node.set_may_command(leg, false);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !self.pending_node_auth.is_empty() {
+            self.retry_node_auth();
+        }
+    }
+
+    /// Finishes inbound node links whose lookup was pending.
+    fn retry_node_auth(&mut self) {
+        let Some(auth) = &self.node_auth else {
+            return;
+        };
+        let mut done = Vec::new();
+        self.pending_node_auth.retain(|p| {
+            let call = InboundCall {
+                from: p.from,
+                username: asterism_plugin_auth_asl_node::USERNAME,
+                called_number: &p.called_number,
+                calling_number: &p.calling_number,
+                calling_name: "",
+            };
+            match auth.check(&call) {
+                Ok(Some(())) => true,
+                Ok(None) => {
+                    done.push((
+                        p.ticket,
+                        AuthDecision::Accept {
+                            role: LegRole::Transceive,
+                            kind: LegKind::Node,
+                        },
+                    ));
+                    false
+                }
+                Err(r) => {
+                    done.push((p.ticket, r.decision()));
+                    false
+                }
+            }
+        });
+        // Give up on tickets the node already timed out (bounded list).
+        if self.pending_node_auth.len() > 64 {
+            self.pending_node_auth
+                .drain(..self.pending_node_auth.len() - 64);
+        }
+        if done.is_empty() {
+            return;
+        }
+        let now = self.now_ms();
+        let mut out = Udp {
+            socket: &self.socket,
+            log: self.log,
+            pcap: self.pcap.as_mut(),
+        };
+        for (t, d) in done {
+            self.node.resolve_auth(now, t, d, &mut out);
+        }
+        self.drain_events();
+    }
+
+    fn poll_control(&mut self) {
+        let Some(rx) = &self.control else {
+            return;
+        };
+        let lines: Vec<String> = rx.try_iter().collect();
+        for line in lines {
+            match control::parse(&line) {
+                Ok(None) => {}
+                Ok(Some(control::ControlCommand::Status)) => {
+                    println!("status {}", control::status_json(&self.node.snapshot()));
+                }
+                Ok(Some(control::ControlCommand::Quit)) => {
+                    println!("ok quit");
+                    self.quit = true;
+                }
+                Ok(Some(control::ControlCommand::Run(cmd))) => {
+                    self.with_node(|n, now, out| n.run_command(now, CONTROL_LEG, cmd, out));
+                }
+                Err(e) => println!("error {line:?}: {e}"),
+            }
+        }
+        let _ = io::stdout().flush();
+    }
+
+    fn start_external_check(&mut self, ticket: AuthTicket, username: &str, calling_name: &str) {
+        let parts = asl_public::split_calling_name(calling_name);
+        let queued = match (&self.validator, parts) {
+            (Some(v), Some((token, callsign))) if username == asl_public::USERNAME => {
+                let req = ValidationRequest {
+                    ticket,
+                    token: token.into(),
+                    callsign: callsign.into(),
+                };
+                match v.requests.try_send(req) {
+                    Ok(()) => true,
+                    Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => false,
+                }
+            }
+            _ => false,
+        };
+        if !queued {
+            let now = self.now_ms();
+            let mut out = Udp {
+                socket: &self.socket,
+                log: self.log,
+                pcap: self.pcap.as_mut(),
+            };
+            self.node.resolve_auth(now, ticket, reject(), &mut out);
+        }
+    }
+
+    fn poll_validations(&mut self) {
+        let Some(v) = &self.validator else {
+            return;
+        };
+        let results: Vec<ValidationResult> = v.results.try_iter().collect();
+        for r in results {
+            let decision = match &r.outcome {
+                Ok(body) => match asl_public::check_validate_response(body, &r.callsign) {
+                    Ok(cs) => {
+                        if self.log {
+                            eprintln!("asterism-host: callsign {:?} validated", cs.0);
+                        }
+                        AuthDecision::Accept {
+                            role: LegRole::Transceive,
+                            kind: LegKind::Client,
+                        }
+                    }
+                    Err(reason) => {
+                        if self.log {
+                            eprintln!("asterism-host: web login refused: {reason}");
+                        }
+                        reject()
+                    }
+                },
+                Err(e) => {
+                    if self.log {
+                        eprintln!("asterism-host: token validation failed: {e}");
+                    }
+                    reject()
+                }
+            };
+            let now = self.now_ms();
+            let mut out = Udp {
+                socket: &self.socket,
+                log: self.log,
+                pcap: self.pcap.as_mut(),
+            };
+            self.node.resolve_auth(now, r.ticket, decision, &mut out);
+        }
+    }
+
+    /// Runs one loop iteration: waits for a datagram until the next tick is
+    /// due, handles it, and ticks if due.
+    pub fn step(&mut self, buf: &mut [u8]) -> io::Result<()> {
+        let now = self.now_ms();
+        if now >= self.next_tick_ms {
+            let mut out = Udp {
+                socket: &self.socket,
+                log: self.log,
+                pcap: self.pcap.as_mut(),
+            };
+            self.node.tick(now, &mut out);
+            if let Some(echo) = &mut self.echo {
+                echo.step(&mut self.node, now);
+            }
+            self.next_tick_ms += 20;
+            if self.next_tick_ms <= now {
+                self.next_tick_ms = now + 20;
+            }
+            self.poll_validations();
+            if let Some(rx) = &self.dns_done {
+                if rx.try_iter().count() > 0 {
+                    self.retry_node_auth();
+                }
+            }
+            self.drain_events();
+            self.poll_control();
+        }
+        let wait = self.next_tick_ms.saturating_sub(self.now_ms()).max(1);
+        self.socket
+            .set_read_timeout(Some(Duration::from_millis(wait)))?;
+        match self.socket.recv_from(buf) {
+            Ok((n, from)) => {
+                if let Some(p) = self.pcap.as_mut() {
+                    if let Ok(me) = self.socket.local_addr() {
+                        let _ = p.record(from, me, &buf[..n]);
+                    }
+                }
+                let now = self.now_ms();
+                let mut out = Udp {
+                    socket: &self.socket,
+                    log: self.log,
+                    pcap: self.pcap.as_mut(),
+                };
+                self.node.handle_datagram(now, from, &buf[..n], &mut out);
+                self.drain_events();
+                Ok(())
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                Ok(())
+            }
+            // ICMP port unreachable surfaces as ConnectionReset on some OSes.
+            Err(e) if e.kind() == io::ErrorKind::ConnectionReset => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Runs until `stop` is set.
+    pub fn run(&mut self, stop: &AtomicBool) -> io::Result<()> {
+        let mut buf = vec![0u8; 65_536];
+        let mut last_flush = 0u64;
+        while !stop.load(Ordering::Relaxed) && !self.quit {
+            if let Err(e) = self.step(&mut buf) {
+                if self.log {
+                    eprintln!("asterism-host: receive error: {e}");
+                }
+            }
+            let now = self.now_ms();
+            if now.saturating_sub(last_flush) >= 500 {
+                last_flush = now;
+                if let Some(p) = self.pcap.as_mut() {
+                    let _ = p.flush();
+                }
+            }
+        }
+        if let Some(p) = self.pcap.as_mut() {
+            let _ = p.flush();
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn example_config_parses() {
+        let text = include_str!("../example.toml");
+        let cfg = HostConfig::from_toml(text).unwrap();
+        assert_eq!(cfg.node, 123456);
+        assert_eq!(cfg.port, 4570);
+        assert_eq!(cfg.bind, "127.0.0.1");
+        assert_eq!(cfg.auth, AuthSetting::One(AuthMode::Iaxclient));
+        assert_eq!(cfg.clients[0].username, "example-client");
+        // Debug never shows the secret.
+        assert!(!format!("{cfg:?}").contains(&cfg.clients[0].secret));
+    }
+
+    #[test]
+    fn defaults_and_errors() {
+        let cfg = HostConfig::from_toml("node = 123456").unwrap();
+        assert_eq!(
+            (cfg.bind.as_str(), cfg.port, cfg.max_legs, cfg.auth.modes()),
+            ("127.0.0.1", 4570, 8, vec![AuthMode::None])
+        );
+        let cfg =
+            HostConfig::from_toml("node = 1\nauth = [\"asl-public\", \"iaxclient\"]").unwrap();
+        assert!(cfg.auth.has(AuthMode::AslPublic) && cfg.auth.has(AuthMode::Iaxclient));
+        assert!(HostConfig::from_toml("node = 1\nmax_legs = 9").is_err());
+        assert!(HostConfig::from_toml("node = 1\nbogus = 1").is_err());
+        assert!(
+            HostConfig::from_toml("node = 1\n[[client]]\nusername = \"a\"\nsecret = \"b\"")
+                .is_err()
+        );
+        assert!(HostConfig::from_toml("node = 1\nauth = \"open\"").is_err());
+        assert!(HostConfig::from_toml("node = 1\nauth = [\"none\", \"iaxclient\"]").is_err());
+        assert!(HostConfig::from_toml("node = 1\nauth = []").is_err());
+    }
+
+    #[test]
+    fn node_link_settings() {
+        let cfg = HostConfig::from_toml(
+            "node = 1997\nauth = [\"asl-node\", \"iaxclient\"]\nlookup = \"dns\"\n\
+             [nodes]\n1998 = \"127.0.0.1:4569\"\n1999 = \"127.0.0.1\"\n\
+             [asl_node]\nenforce_source_ip = false\ndeny = [\"1995\"]\n\
+             [[client]]\nusername = \"a\"\nsecret = \"b\"\nmay_command = false\n",
+        )
+        .unwrap();
+        assert_eq!(cfg.lookup, LookupMode::Dns);
+        assert!(cfg.auth.has(AuthMode::AslNode));
+        let t = cfg.node_table().unwrap();
+        let got: Vec<(String, SocketAddr)> = t.iter().map(|(n, a)| (n.to_string(), a)).collect();
+        assert_eq!(
+            got,
+            vec![
+                ("1998".to_string(), "127.0.0.1:4569".parse().unwrap()),
+                ("1999".to_string(), "127.0.0.1:4569".parse().unwrap())
+            ]
+        );
+        assert!(!cfg.asl_node.enforce_source_ip);
+        assert!(!cfg.client("a").unwrap().may_command);
+        // Defaults.
+        let cfg = HostConfig::from_toml(
+            "node = 1\n[[client]]\nusername = \"a\"\nsecret = \"b\"\nauth = \"iaxclient\"",
+        )
+        .err();
+        assert!(cfg.is_some(), "auth after a table belongs to the table");
+        let cfg = HostConfig::from_toml(
+            "node = 1\nauth = \"iaxclient\"\n[[client]]\nusername = \"a\"\nsecret = \"b\"",
+        )
+        .unwrap();
+        assert!(cfg.clients[0].may_command);
+        assert_eq!(cfg.lookup, LookupMode::Static);
+        assert!(cfg.asl_node.enforce_source_ip);
+        // Errors.
+        assert!(HostConfig::from_toml("node = 1\n[nodes]\nabc = \"127.0.0.1\"").is_err());
+        assert!(HostConfig::from_toml("node = 1\n[nodes]\n1998 = \"not an address:\"").is_err());
+        assert!(HostConfig::from_toml("node = 1\n[asl_node]\ndeny = [\"x\"]").is_err());
+        assert!(HostConfig::from_toml("node = 1\nlookup = \"carrier-pigeon\"").is_err());
+    }
+
+    #[test]
+    fn names_are_logged_without_tokens() {
+        assert_eq!(loggable_name("secrettoken/N0CALL"), "N0CALL");
+        assert_eq!(loggable_name("N0CALL"), "N0CALL");
+        let e = Event::AuthExternal {
+            ticket: AuthTicket(1),
+            from: "192.0.2.1:4569".parse().unwrap(),
+            username: "allstar-public".into(),
+            called_number: "s".into(),
+            calling_number: "123456".into(),
+            calling_name: "secrettoken/N0CALL".into(),
+        };
+        assert!(!describe(&e).contains("secrettoken"));
+    }
+}

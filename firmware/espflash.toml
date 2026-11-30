@@ -1,0 +1,6 @@
+# Read by espflash when run from firmware/. The flash script passes the
+# bootloader ESP-IDF built and partitions.csv on the command line.
+[flash]
+mode = "qio"
+size = "16MB"
+frequency = "80MHz"

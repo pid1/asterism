@@ -1,0 +1,10 @@
+# 16 MB flash. Two 3 MB app slots for OTA (A/B), NVS for config, an NVS key
+# partition for encrypted NVS later. The rest is unallocated for now (a LittleFS
+# partition for clips and web assets is planned).
+# Name,   Type, SubType,  Offset, Size,    Flags
+nvs,      data, nvs,      ,       0x10000,
+otadata,  data, ota,      ,       0x2000,
+phy_init, data, phy,      ,       0x1000,
+nvs_keys, data, nvs_keys, ,       0x1000,  encrypted
+ota_0,    app,  ota_0,    ,       3M,
+ota_1,    app,  ota_1,    ,       3M,

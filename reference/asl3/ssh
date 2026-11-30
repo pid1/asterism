@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Run a command in the ASL3 VM (or open a shell with no arguments).
+#   reference/asl3/ssh sudo asterisk -rx 'rpt nodes 1998'
+. "$(dirname "$0")/lib.sh"
+is_running || { echo "VM not running; run reference/asl3/up" >&2; exit 1; }
+if [ $# -eq 0 ]; then exec ssh -t "${SSH_OPTS[@]/BatchMode=yes/BatchMode=no}" asl@127.0.0.1; fi
+exec ssh "${SSH_OPTS[@]}" asl@127.0.0.1 "$@"

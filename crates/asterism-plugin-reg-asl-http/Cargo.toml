@@ -1,0 +1,12 @@
+[package]
+name = "asterism-plugin-reg-asl-http"
+version = "0.1.0"
+description = "Asterism plugin: AllStarLink HTTPS node registration (request body, response parser, retry scheduler), sans-IO"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.80"
+categories = ["network-programming", "no-std", "embedded"]
+keywords = ["allstarlink", "ham-radio", "registration", "no-std"]
+
+[dependencies]

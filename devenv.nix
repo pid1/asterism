@@ -1,0 +1,159 @@
+{ pkgs, lib, config, ... }:
+
+let
+  root = config.env.DEVENV_ROOT;
+  # Boards that have a firmware crate, firmware/asterism-<board>.
+  defaultBoard = "e290";
+in
+{
+  # Rust comes from rustup, not from Nix: the ESP32-S3 needs the Xtensa fork
+  # of rustc (the "esp" toolchain), which only espup installs, and rustup is
+  # what lets rust-toolchain.toml pick "esp" in firmware/ and the pinned
+  # stable everywhere else. Toolchains live in ~/.rustup and ~/.cargo, outside
+  # the repo. `esp-setup` installs the Xtensa one.
+  packages = with pkgs; [
+    git
+    curl
+    rustup
+    espup
+    espflash
+    ldproxy
+    cargo-fuzz
+    cargo-deny
+    # pytest for conformance/ (see its pyproject.toml), pyserial for the
+    # serial monitor.
+    (python312.withPackages (ps: [ ps.pytest ps.pytest-asyncio ps.pyserial ]))
+    qemu
+    tcpdump
+    wireshark-cli
+  ];
+
+  env = {
+    # ESP-IDF (fetched and built by embuild on the first firmware build) goes in
+    # firmware/.embuild, never ~/.espressif or an older system ESP-IDF.
+    ESP_IDF_TOOLS_INSTALL_DIR = "workspace";
+  };
+
+  scripts = {
+    # One-time: the Xtensa Rust toolchain for the ESP32-S3. `--std` skips the
+    # bare-metal GCC; std builds use the GCC that ESP-IDF installs.
+    esp-setup.exec = ''
+      espup install --targets esp32s3 --std --toolchain-version 1.97.0.0 \
+        --export-file "${root}/.devenv/export-esp.sh" "$@"
+      echo "✓ Xtensa toolchain installed in ''${RUSTUP_HOME:-$HOME/.rustup}/toolchains/esp"
+    '';
+
+    # fmt + clippy (-D warnings) for the host workspace, and fmt for firmware/.
+    # Firmware clippy needs the ESP-IDF build, so it is its own command.
+    check.exec = ''
+      set -e
+      cd "${root}"
+      cargo fmt --all --check
+      cargo clippy --workspace --all-targets -- -D warnings
+      # rustfmt from the pinned host toolchain, so this works before esp-setup.
+      host_toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+      (cd firmware && RUSTUP_TOOLCHAIN="$host_toolchain" cargo fmt --all --check)
+      echo "✓ check passed (host fmt + clippy, firmware fmt). Firmware clippy: check-firmware"
+    '';
+
+    check-firmware.exec = ''
+      set -e
+      cd "${root}/firmware"
+      cargo clippy --workspace -- -D warnings
+      echo "✓ firmware clippy passed"
+    '';
+
+    # Named `tests`, not `test`: the shell's `test` builtin would always win.
+    tests.exec = ''
+      cd "${root}" && cargo test --workspace "$@"
+    '';
+
+    conformance.exec = ''
+      cd "${root}/conformance" && python -m pytest "$@"
+    '';
+
+    # build-firmware [board]   (default e290)
+    # The image holds no credentials (config is in NVS); when a secrets file
+    # exists, the build is checked for its values.
+    build-firmware.exec = ''
+      set -e
+      board="''${1:-${defaultBoard}}"
+      cd "${root}/firmware"
+      cargo build --release -p "asterism-$board"
+      out=target/xtensa-esp32s3-espidf/release
+      espflash save-image --chip esp32s3 "$out/asterism-$board" "$out/asterism-$board.bin" >/dev/null
+      python tools/check_image_secrets.py "$out/asterism-$board" "$out/asterism-$board.bin" "$out/bootloader.bin"
+      echo "✓ firmware/$out/asterism-$board"
+    '';
+
+    # flash [board] [--no-provision]   (default e290). Builds, flashes
+    # bootloader, partition table and app, then provisions NVS from
+    # firmware/secrets.toml (asking for anything missing). Set ESPFLASH_PORT to
+    # skip port selection.
+    flash.exec = ''
+      set -e
+      board="${defaultBoard}"; provision=1
+      for a in "$@"; do
+        case "$a" in
+          --no-provision) provision=0 ;;
+          *) board="$a" ;;
+        esac
+      done
+      cd "${root}/firmware"
+      if [ "$provision" = 1 ]; then python tools/provision.py --check; fi
+      cargo build --release -p "asterism-$board"
+      out=target/xtensa-esp32s3-espidf/release
+      espflash flash --non-interactive \
+        --bootloader "$out/bootloader.bin" \
+        --partition-table partitions.csv \
+        "$out/asterism-$board"
+      if [ "$provision" = 1 ]; then python tools/provision.py; fi
+    '';
+
+    # provision [--secrets PATH] [--port P]: writes the board's config (Wi-Fi,
+    # node number, node password, test client) into its NVS partition without
+    # rebuilding or touching the app.
+    provision.exec = ''
+      python "${root}/firmware/tools/provision.py" "$@"
+    '';
+
+    # monitor [--port P] [--seconds N] [--log FILE]. Restarts the board and
+    # shows its output from the boot log on; Ctrl+C quits. Not espflash
+    # monitor: on macOS it restarts the ESP32-S3 into download mode.
+    monitor.exec = ''
+      python "${root}/firmware/tools/monitor.py" "$@"
+    '';
+  };
+
+  # `devenv test`: what every change must pass on the host.
+  enterTest = ''
+    check
+    tests
+  '';
+
+  enterShell = ''
+    # An ESP-IDF from elsewhere (an old IDF_PATH or export.sh) would override
+    # the one embuild pins, so drop it.
+    unset IDF_PATH IDF_TOOLS_PATH IDF_PYTHON_ENV_PATH
+    # LIBCLANG_PATH for the Xtensa clang that espup installed (bindgen).
+    if [ -f "${root}/.devenv/export-esp.sh" ]; then
+      . "${root}/.devenv/export-esp.sh"
+    fi
+
+    echo "Asterism development environment"
+    echo ""
+    echo "  check            fmt + clippy -D warnings (host), fmt (firmware)"
+    echo "  check-firmware   clippy -D warnings for firmware/ (needs esp-setup)"
+    echo "  tests            cargo test --workspace   (devenv test runs check + tests)"
+    echo "  conformance      pytest in conformance/"
+    echo "  esp-setup        install the Xtensa Rust toolchain (once)"
+    echo "  build-firmware   build a board's firmware (default ${defaultBoard})"
+    echo "  flash            build, flash and provision a board (default ${defaultBoard})"
+    echo "  provision        write Wi-Fi and node settings to the board's NVS"
+    echo "  monitor          restart the board and show its serial output (Ctrl+C quits)"
+    echo ""
+    if ! rustup toolchain list 2>/dev/null | grep -q '^esp'; then
+      echo "Firmware: run esp-setup once to install the Xtensa toolchain."
+    fi
+  '';
+}

@@ -1,0 +1,4 @@
+# The Xtensa fork of rustc, installed by espup (`esp-setup` in devenv).
+# Verified with Xtensa Rust 1.97.0.0.
+[toolchain]
+channel = "esp"

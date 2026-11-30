@@ -1,0 +1,5 @@
+# VM images, overlay disks, keys, logs and other large or local-only files.
+# Includes .cache/shipped-config/, the local copy of the config files the ASL3
+# packages install (third-party, GPL; `up` fetches it, never commit it).
+.cache/
+shipped-config/

@@ -1,0 +1,37 @@
+# ESP32 firmware: one thin binary per board. This is its own workspace, apart
+# from the host workspace at the repo root, because it builds with the Xtensa
+# "esp" toolchain and build-std (see rust-toolchain.toml and .cargo/config.toml).
+[workspace]
+resolver = "2"
+members = ["asterism-e290", "asterism-platform-esp32"]
+
+[workspace.package]
+edition = "2021"
+license = "BSD-3-Clause"
+repository = "https://github.com/pid1/asterism"
+rust-version = "1.97"
+
+[workspace.dependencies]
+# Pinned together: esp-idf-svc 0.54 needs esp-idf-hal 0.48 and esp-idf-sys 0.39.
+esp-idf-svc = { version = "=0.54.2", default-features = false }
+esp-idf-hal = { version = "=0.48.0", default-features = false }
+esp-idf-sys = { version = "=0.39.0", default-features = false }
+embuild = "=0.33.7"
+log = "0.4"
+anyhow = "1"
+asterism-platform-esp32 = { path = "asterism-platform-esp32" }
+# The platform-agnostic core and plugins from the host workspace.
+asterism-core = { path = "../crates/asterism-core" }
+asterism-plugin-auth-asl-node = { path = "../crates/asterism-plugin-auth-asl-node" }
+asterism-plugin-auth-asl-public = { path = "../crates/asterism-plugin-auth-asl-public" }
+asterism-plugin-auth-iaxclient = { path = "../crates/asterism-plugin-auth-iaxclient" }
+asterism-plugin-lookup-asl-dns = { path = "../crates/asterism-plugin-lookup-asl-dns" }
+asterism-plugin-reg-asl-http = { path = "../crates/asterism-plugin-reg-asl-http" }
+
+[profile.release]
+opt-level = "s"
+debug = true # symbols stay in the ELF for backtraces; they are not flashed
+
+[profile.dev]
+debug = true
+opt-level = "z"

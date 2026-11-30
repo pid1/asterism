@@ -1,0 +1,294 @@
+# Installing Asterism: instructions for an AI agent
+
+You are an AI coding agent helping a person put Asterism on their ESP32-S3
+board and bring it up as their AllStarLink node. Follow these steps in order.
+Each step has a command and the result that proves it worked; do not go on
+until you see that result. If a step fails, use the troubleshooting table at
+the end, then tell the person plainly what failed.
+
+## Rules for you (read first)
+
+**Secrets.** The Wi-Fi passphrase and the node password are the person's
+secrets.
+
+- Never ask the person to type or paste them into this chat.
+- Never print, echo, log, `cat`, `grep` for the value of, or read back
+  `firmware/secrets.toml`'s values. You may check that the file exists, its
+  permissions, and which keys are present, by printing key names only:
+
+  ```sh
+  ls -l firmware/secrets.toml
+  sed -n 's/^[[:space:]]*\([a-z_]*\)[[:space:]]*=.*/\1/p' firmware/secrets.toml
+  ```
+
+- The person enters secrets in one of two ways, both outside this chat:
+  1. they create `firmware/secrets.toml` from `firmware/secrets.toml.example`
+     in their own editor (step 7), or
+  2. they run `provision` in their own terminal, where the passphrase and
+     password prompts are hidden (step 9).
+- Never commit `firmware/secrets.toml` (it is gitignored; keep it that way).
+
+**Other people's nodes.** Never connect this node to another node, link to
+one, or key one up as a test, unless the person names a node as their own
+and asks for a link test; then set `link_allowlist` to that node first
+(step 14). Test only with the person's own clients and nodes.
+
+**The person's AllStarLink account.** Never change node settings in the
+AllStarLink portal, and never turn on statpost, without asking first.
+
+**Security level.** Tell the person this once, before flashing: the settings
+are stored in the board's flash unencrypted. Anyone with physical access to
+the board can read the Wi-Fi passphrase and node password back. Encrypted
+storage is planned for release builds, not available today.
+
+**What exists today.** Prebuilt release images, Bluetooth onboarding from
+Pocket Shack, a web UI and over-the-air updates are planned, not available.
+Everything below builds from source.
+
+## 1. Check the computer
+
+```sh
+uname -s
+```
+
+Result: `Darwin` (macOS) or `Linux`. Windows is not supported (WSL2 is
+untested).
+
+## 2. Install Nix and devenv (if missing)
+
+```sh
+nix --version || echo "no nix"
+devenv version || echo "no devenv"
+```
+
+If `nix` is "not found" but `/nix` exists, Nix is installed and only your
+shell's PATH lacks it (common in an agent's non-login shell). Load it and
+check again:
+
+```sh
+. /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
+nix --version && devenv version
+```
+
+If Nix is really missing, ask the person to install it (it needs their password for
+sudo, so they run it themselves): `sh <(curl -L https://nixos.org/nix/install)`,
+then open a new terminal. If devenv is missing:
+`nix profile install nixpkgs#devenv`.
+
+Result: both commands print a version.
+
+## 3. Get the code
+
+```sh
+git clone https://github.com/pid1/asterism && cd asterism
+```
+
+Run every later command from this directory.
+
+## 4. Identify the board and its serial port
+
+Ask the person which board they have, and check it against
+[docs/platforms/](platforms/). **Use only a board that has a firmware crate
+there.** Today that is one: the Heltec Vision Master E290 (`e290`, build
+target `asterism-e290`). A generic ESP32-S3 board is planned but has no
+firmware yet; do not flash the E290 build onto another board, even if it
+might start: pins, flash and PSRAM differ. If the person's board is not an
+E290, stop and tell them.
+
+The board must be plugged in with a USB-C **data** cable (a charge-only cable
+shows no port).
+
+```sh
+ls /dev/cu.usbmodem* 2>/dev/null || ls /dev/ttyACM* 2>/dev/null
+```
+
+Result: one port, such as `/dev/cu.usbmodem1101` (macOS) or `/dev/ttyACM0`
+(Linux). No port: try another cable or USB socket. Several: ask the person
+which is the board and `export ESPFLASH_PORT=<that port>`.
+
+## 5. Enter the development shell and install the Xtensa toolchain
+
+```sh
+devenv shell -- esp-setup
+```
+
+Result: ends with `✓ Xtensa toolchain installed`. The first `devenv shell`
+also installs the pinned Rust; that is expected.
+
+Run the later commands as `devenv shell -- <command>` (or inside one
+`devenv shell`).
+
+## 6. What the person must have ready
+
+Ask the person to confirm (not to tell you the secrets):
+
+- an AllStarLink account with a **node number**, a **server record** for that
+  node in the portal, and the **IAX port** on that server record (4569 unless
+  they changed it);
+- the node's **password** from the portal;
+- a **2.4 GHz Wi-Fi** network name and passphrase;
+- for calls from the internet: a **UDP port forward** on their router to the
+  board's address, on the IAX port. Without it the node still registers and
+  callers on the same LAN can connect, but calls from outside cannot reach it.
+
+The node number and port are not secrets; you may ask for them in chat.
+
+## 7. The settings file
+
+Ask the person to create the settings file **in their own editor**:
+
+```sh
+cp firmware/secrets.toml.example firmware/secrets.toml
+chmod 600 firmware/secrets.toml
+```
+
+and then to fill in `wifi_ssid`, `wifi_pass`, `node_number`, `iax_port` and
+`node_password` themselves (uncomment `node_password`). Alternatively they
+can skip this and answer hidden prompts in their own terminal at step 9.
+
+Check, printing key names only:
+
+```sh
+ls -l firmware/secrets.toml
+sed -n 's/^[[:space:]]*\([a-z_]*\)[[:space:]]*=.*/\1/p' firmware/secrets.toml
+devenv shell -- python firmware/tools/provision.py --check < /dev/null
+```
+
+Result: mode `-rw-------`; keys include `wifi_ssid`, `wifi_pass`,
+`node_number` (and `node_password` to register); `--check` prints nothing
+after devenv's banner and exits 0. If it says `missing ...`, the person adds those keys.
+
+## 8. Build
+
+```sh
+devenv shell -- build-firmware e290
+```
+
+Result: ends with `secrets check: passed: ... absent from asterism-e290,
+asterism-e290.bin, bootloader.bin` and `✓ firmware/target/...`. The first
+build takes 10 to 20 minutes (it downloads and builds ESP-IDF). The secrets
+check proves the image holds no credentials; if it says `FAILED`, stop and
+report it.
+
+## 9. Flash and provision
+
+```sh
+devenv shell -- flash e290
+```
+
+Result: espflash prints `Flashing has completed!`, then `Binary successfully
+written to flash!` and `provision: done.` If `firmware/secrets.toml` is
+complete, nothing is asked. If values are missing, `flash` cannot ask from
+your non-interactive shell and stops with `missing ... and no terminal to
+ask on`: ask the person to run `devenv shell -- provision` in their own
+terminal (prompts are hidden for the passphrase and password), then continue.
+
+## 10. Verify from the serial console
+
+```sh
+devenv shell -- monitor --seconds 40 --log /tmp/asterism-boot.log
+```
+
+Use `monitor`, not `espflash monitor` (on macOS the latter leaves the chip
+in download mode). Then look for these lines (they never contain secrets):
+
+```sh
+grep -E "config \(from NVS\)|Wi-Fi: connected|UDP bound|registration:" /tmp/asterism-boot.log
+```
+
+Result, in order:
+
+1. `config (from NVS): DeviceConfig { wifi_ssid: "set", wifi_pass: "set", node_number: Some("…"), node_password: "set", iax_port: … }`
+2. `Wi-Fi: connected, IP <board address> …`: note the board's LAN address.
+3. `node <number>: UDP bound on 0.0.0.0:<port>`
+4. `registration: registered node <number>; server sees <public IP>:<port> refresh … s`
+
+The public IP is the person's router's. The port should equal the IAX port
+on the portal's server record. If line 4 says `no node_password ... runs
+UNREGISTERED`, the password is missing (step 7). If it says
+`registration: failed (...)`, see the table below.
+
+## 11. Verify the DNS record
+
+A few minutes after step 10:
+
+```sh
+dig +short TXT <node number>.nodes.allstarlink.org
+```
+
+Result: a record like `"NN=<node>" "IP=<public IP>" "PT=<port>"` whose IP and
+port match step 10's `server sees`.
+
+## 12. Port forward (for calls from the internet)
+
+If the person wants internet callers, they forward UDP `<port>` on their
+router to the board's LAN address from step 10 (a DHCP reservation keeps the
+address stable). You cannot check this from inside their network; say so.
+
+## 13. First test connection
+
+Calls from AllStarLink web-transceiver style apps (for example Pocket Shack
+signed in to the person's AllStarLink account) to the node number are
+accepted after AllStarLink's token check. Ask the person to call their node
+from such an app, then:
+
+```sh
+devenv shell -- monitor --seconds 60 --log /tmp/asterism-call.log
+grep -E "leg up|leg down|keyed|auth rejected|validated|refused" /tmp/asterism-call.log
+```
+
+Result: `callsign "<CALL>" validated` and `leg up ... user="allstar-public"`.
+
+For a LAN-only test without an AllStarLink app, the person can add a test
+client (`test_client_user`, `test_client_secret` with a long random secret)
+and `echo_test = "true"` to `firmware/secrets.toml` and run `provision`;
+then an MD5 IAX client (a softphone) on the LAN that dials the node number
+hears its own audio back 1 s after it stops talking. Turn `echo_test` off
+again afterwards.
+
+## 14. Optional: a link to the person's own other node
+
+Only if the person asks for it and names a node number that is theirs. Ask
+them to add to `firmware/secrets.toml` in their editor (these are not
+secrets, so you may also add them yourself):
+
+```toml
+test_may_command = "true"
+link_allowlist = "<their other node>"
+```
+
+plus a test client (step 13), then run `devenv shell -- provision`. From the
+test client, the DTMF digits `*3<their other node>` link the board to it,
+`*1<their other node>` disconnects. Check:
+
+```sh
+grep -E "command|link leg|leg up|leg down|text leg" /tmp/asterism-link.log
+```
+
+Result: `command *3… : connecting …`, then `leg up … kind=Node … user="radio"`
+and `text leg… "!NEWKEY1!"`. Before sending any audio over the link, check
+the other node has nothing else linked (its `text … "L …"` line lists its
+links; `L ` alone means none). Afterwards remove `test_may_command` or set
+it to `false`, and keep `link_allowlist` unless the person wants it gone.
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| First `flash` fails with "Error while connecting to device" | The board's previous firmware presented a different USB serial port; after the reset into the bootloader the port name changed. `ls /dev/cu.usbmodem*` again, `export ESPFLASH_PORT=<new name>`, run `flash` again. Still failing: the person holds BOOT, presses and releases RST, releases BOOT; run `flash` again |
+| The port name changed after a reset | Normal on first flash (above). Re-run `ls`, update `ESPFLASH_PORT` |
+| `espflash monitor` shows "waiting for download" | Known macOS behaviour; use `monitor`. Unplug and replug the board if it stays in download mode |
+| `config: not provisioned (no Wi-Fi settings in NVS)` | Nothing provisioned (new or erased board): run `provision` (step 9) |
+| `Wi-Fi bring-up failed`, restart after 30 s | Wrong SSID/passphrase or 5 GHz-only network. The person fixes `secrets.toml`; run `provision` |
+| `registration: failed (HTTP status …)` or `(server refused the registration)` or `(reply has no ipaddr)` | Usually a wrong node password, or an `iax_port` that differs from the portal's server record. The person checks both in the portal and in `secrets.toml`, then `provision` |
+| `registration: failed (transport: …)` | The board has no internet/DNS. Check the router. It retries by itself (5 s doubling to 5 min) |
+| `provision: error: ESP-IDF's NVS partition generator was not found` | Run step 8 first |
+| `provision: error: missing ... and no terminal to ask on` | Expected from an agent's shell. The person runs `provision` in their own terminal, or completes `secrets.toml` |
+| `secrets check: FAILED` | A credential is in the image. Stop and report it; do not flash or share the image |
+| `command *3… refused: node … not found` | No AllStarLink DNS record for that node, a failed DNS query, or (with `(not in link_allowlist)`) the allowlist blocked it |
+
+## Erasing
+
+`devenv shell -- espflash erase-flash` removes the firmware and every
+setting, including the passphrase and node password. Afterwards `flash e290`
+brings the board back.

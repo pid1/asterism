@@ -1,0 +1,201 @@
+#!/usr/bin/env bash
+# Capture real ASL3 IAX2 traffic inside the reference VM and decode it.
+#   reference/asl3/capture <scenario>...     (scenarios: link client pyclient spoof dut all)
+#   reference/asl3/capture summarize <file.pcap> [markers.txt]
+# Output: conformance/captures/asl3/<scenario>.pcap, .summary.txt, .markers.txt
+# Only private nodes 1997-1999 are used; the VM has no outbound internet.
+. "$(dirname "$0")/lib.sh"
+
+OUT="${ASL3_CAPTURE_DIR:-$ASL3_DIR/../../conformance/captures/asl3}"
+mkdir -p "$OUT"
+OUT="$(cd "$OUT" && pwd)"
+
+tshark_run() {
+  if command -v tshark >/dev/null 2>&1; then tshark "$@"; else
+    "$NIX" --extra-experimental-features 'nix-command flakes' shell nixpkgs#wireshark-cli -c tshark "$@"
+  fi
+}
+
+ast() { vm_ssh "sudo asterisk -rx \"$*\""; }
+
+# mark "text": record a VM-clock timestamp (epoch) and a step description.
+mark() {
+  local t; t="$(vm_ssh 'date +%s.%N')"
+  printf '%s\t%s\n' "$t" "$1" >> "$MARKS"
+  echo "  [$t] $1"
+}
+
+start_cap() { # name iface filter
+  NAME="$1"; MARKS="$OUT/$NAME.markers.txt"; : > "$MARKS"
+  vm_ssh "sudo pkill -x tcpdump; sudo rm -f /tmp/$NAME.pcap; sudo sh -c 'nohup tcpdump -i $2 -s0 -U -w /tmp/$NAME.pcap $3 >/tmp/$NAME.tcpdump.log 2>&1 &'; sleep 2"
+  echo "== $NAME (tcpdump -i $2 $3)"
+  mark "capture start (tcpdump -i $2 '$3')"
+}
+
+stop_cap() {
+  mark "capture stop"
+  vm_ssh "sleep 1; sudo pkill -INT -x tcpdump; sleep 1; cat /tmp/$NAME.tcpdump.log" | tail -3
+  vm_ssh "sudo cat /tmp/$NAME.pcap" > "$OUT/$NAME.pcap"
+  summarize "$OUT/$NAME.pcap" "$MARKS" > "$OUT/$NAME.summary.txt" || echo "   (summary had errors)" >&2
+  echo "   -> $OUT/$NAME.pcap, $NAME.summary.txt"
+}
+
+summarize() { # pcap [markers]
+  local pcap="$1" marks="${2:-}"
+  echo "# $(basename "$pcap"): ASL3 reference peer capture (TEST ONLY, private nodes)"
+  echo "# Asterisk/app_rpt: $(vm_ssh 'sudo asterisk -rx "core show version"' 2>/dev/null | head -1)"
+  echo "# Decoded with: $(tshark_run --version 2>/dev/null | head -1)"
+  echo
+  if [ -n "$marks" ] && [ -f "$marks" ]; then
+    echo "## Steps (VM clock, epoch seconds; compare with frame epoch column)"
+    cat "$marks"; echo
+  fi
+  echo "## Full frames (mini voice frames omitted; counted below)"
+  echo "# frame  epoch  rel_s  src->dst  scall dcall oseq iseq ts_ms  type  subclass  [text]"
+  tshark_run -r "$pcap" -Y 'iax2.packet_type == 1' -T fields -E separator=/t \
+    -e frame.number -e frame.time_epoch -e frame.time_relative -e ip.src -e udp.srcport \
+    -e ip.dst -e udp.dstport -e iax2.src_call -e iax2.dst_call -e iax2.oseqno -e iax2.iseqno \
+    -e iax2.timestamp -e _ws.col.Info -e iax2.text.text \
+    | awk -F'\t' '{info=$13; sub(/^.*timestamp [0-9]+ms /,"",info);
+        printf "%5s %.6f %9.3f %s:%s->%s:%s %5s %5s %3s %3s %7s  %s%s\n",
+        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,info,($14!=""?"  TEXT=\""$14"\"":"")}'
+  echo
+  echo "## Mini (voice) frames per direction"
+  tshark_run -r "$pcap" -Y 'iax2.packet_type == 0' -T fields -e ip.src -e udp.srcport -e ip.dst -e udp.dstport -e iax2.src_call \
+    | sort | uniq -c | awk '{printf "  %6d mini frames %s:%s -> %s:%s (src call %s)\n",$1,$2,$3,$4,$5,$6}'
+  echo
+  echo "## TEXT frame strings"
+  tshark_run -r "$pcap" -Y 'iax2.text.text' -T fields -e frame.number -e frame.time_relative \
+    -e udp.srcport -e iax2.src_call -e iax2.text.text \
+    | awk -F'\t' '{printf "  frame %5s  t=%8.3f  scall %5s  \"%s\"\n",$1,$2,$4,$5}'
+  echo
+  echo "## Signalling frames, all IEs (NEW HANGUP REJECT ACCEPT AUTHREQ AUTHREP INVAL CALLTOKEN, and all CONTROL frames)"
+  tshark_run -r "$pcap" -V -Y 'iax2.iax.subclass in {1,5,6,7,8,9,10,40} || iax2.type == 4' 2>/dev/null \
+    | awk '/^Frame [0-9]+:/{print "---- " $1 " " $2} /^Inter-Asterisk/{p=1} /^Frame [0-9]+:/{p=0} p' \
+    | grep -v '^\s*\[' || true
+}
+
+scenario_link() {
+  start_cap asl3-link-1998-1999 lo 'udp port 4569'
+  mark "1998: rpt fun 1998 *31999 (connect transceive 1998 -> 1999)"; ast "rpt fun 1998 *31999" >/dev/null
+  sleep 5; mark "rpt nodes 1998 = $(ast 'rpt nodes 1998' | grep -v '^\s*$' | grep -v CONNECTED | tr -d '\n')"
+  mark "idle 70 s with link up (periodic TEXT / LAGRQ / PING cadence)"; sleep 70
+  mark "1998: rpt playback 1998 rpt/goodafternoon (audio to links: key/unkey)"; ast "rpt playback 1998 rpt/goodafternoon" >/dev/null
+  sleep 10
+  mark "1999: rpt playback 1999 rpt/goodafternoon (audio the other way)"; ast "rpt playback 1999 rpt/goodafternoon" >/dev/null
+  sleep 10
+  mark "1998: rpt sendtext 1998 1999 asterism-sendtext-test"; ast "rpt sendtext 1998 1999 asterism-sendtext-test" >/dev/null
+  sleep 2
+  mark "1999: rpt sendall 1999 asterism-sendall-test"; ast "rpt sendall 1999 asterism-sendall-test" >/dev/null
+  sleep 3
+  mark "1998: rpt fun 1998 *11999 (disconnect, from the initiating side)"; ast "rpt fun 1998 *11999" >/dev/null
+  sleep 6
+  mark "1999: rpt fun 1999 *21998 (connect MONITOR-only 1999 -> 1998)"; ast "rpt fun 1999 *21998" >/dev/null
+  sleep 5; mark "rpt nodes 1999 = $(ast 'rpt nodes 1999' | grep -v '^\s*$' | grep -v CONNECTED | tr -d '\n')"
+  sleep 10
+  mark "1998: rpt playback 1998 rpt/goodafternoon (monitored node talks)"; ast "rpt playback 1998 rpt/goodafternoon" >/dev/null
+  sleep 10
+  mark "1999: rpt playback 1999 rpt/goodafternoon (monitoring node talks; should not reach 1998)"; ast "rpt playback 1999 rpt/goodafternoon" >/dev/null
+  sleep 10
+  mark "1998: rpt fun 1998 *11999 (disconnect from the NON-initiating side)"; ast "rpt fun 1998 *11999" >/dev/null
+  sleep 6
+  stop_cap
+}
+
+scenario_client() {
+  # Link 1998<->1999 first (not captured), so the client's PTT shows up as
+  # key/unkey on the node link too.
+  local i
+  for i in 1 2 3 4 5 6; do
+    ast "rpt fun 1998 *31999" >/dev/null; sleep 4
+    ast "rpt nodes 1998" | grep -q T1999 && break
+  done
+  ast "rpt nodes 1998" | grep -q T1999 || { echo "link 1998->1999 did not come up" >&2; return 1; }
+  start_cap asl3-client-md5-1998 lo 'udp port 4569'
+  mark "link 1998<->1999 already up (transceive) before capture"
+  mark "originate Local/client@asl3ref-test -> IAX2/asterism-test (MD5) @127.0.0.1/1998; talker: wait 16 s, DTMF *99, play rpt/goodafternoon, DTMF #, wait 6 s, hang up"
+  ast "channel originate Local/client@asl3ref-test extension talk@asl3ref-test" >/dev/null
+  sleep 40
+  mark "after client hangup"
+  sleep 2
+  stop_cap
+  ast "rpt fun 1998 *11999" >/dev/null; sleep 3
+}
+
+scenario_spoof() {
+  local logmark; logmark="$(vm_ssh 'sudo wc -l < /var/log/asterisk/asl3ref-full.log')"
+  start_cap asl3-srcip-check lo 'udp port 4569'
+  mark "spoof127: user radio, CALLERID 1997, from 127.0.0.1 -> 1998 ([nodes] 1997 = 10.0.2.2)"
+  ast "channel originate Local/spoof127@asl3ref-test extension idle@asl3ref-test" >/dev/null
+  sleep 12
+  mark "spoofnet: user radio, CALLERID 1997, from 192.0.2.1 -> 1998 ([nodes] 1997 = 10.0.2.2)"
+  ast "channel originate Local/spoofnet@asl3ref-test extension idle@asl3ref-test" >/dev/null
+  sleep 12
+  mark "matchnet: user radio, CALLERID 1996, from 192.0.2.1 -> 1998 ([nodes] 1996 = 192.0.2.1)"
+  ast "channel originate Local/matchnet@asl3ref-test extension idle@asl3ref-test" >/dev/null
+  sleep 12
+  stop_cap
+  vm_ssh "sudo tail -n +$((logmark + 1)) /var/log/asterisk/asl3ref-full.log | grep -E 'radio-secure|app_rpt|match|Accepting|Rejecting|192.0.2' | grep -vE 'Remote UNIX'" \
+    > "$OUT/asl3-srcip-check.asterisk-log.txt" || true
+  echo "   -> $OUT/asl3-srcip-check.asterisk-log.txt"
+}
+
+# The scripted Python peer (conformance/asterism_conformance/peer.py),
+# run read-only from the Mac as an IAX client through the 127.0.0.1 hostfwd.
+# The VM sees it as 10.0.2.2. Runs one good call (with *99 PTT) and one with a
+# wrong secret.
+scenario_pyclient() {
+  local conf="$ASL3_DIR/../../conformance"
+  [ -f "$conf/asterism_conformance/peer.py" ] || { echo "no peer.py; skipping pyclient" >&2; return 0; }
+  local i ifc
+  for i in 1 2 3 4 5 6; do
+    ast "rpt fun 1998 *31999" >/dev/null; sleep 4
+    ast "rpt nodes 1998" | grep -q T1999 && break
+  done
+  ifc="$(vm_ssh "ip route | awk '/^default/{print \$5; exit}'")"
+  start_cap asl3-pyclient-md5-1998 "$ifc" 'udp port 4569'
+  mark "link 1998<->1999 already up (transceive) before capture (not on this interface)"
+  mark "peer.py client: user asterism-test, correct secret, number 1998, name PYTEST, 1 kHz tone, DTMF *99, 35 s"
+  (cd "$conf" && python3 -m asterism_conformance.peer client --target "127.0.0.1:$ASL3_IAX_PORT" \
+     --user asterism-test --secret asterism-test-only-secret-0001 --number 1998 \
+     --calling-name PYTEST --calling-number 0 --tone 1000 --dtmf '*99' --seconds 35 --timeout 60) \
+     > "$OUT/asl3-pyclient-md5-1998.peer-output.txt" 2>&1 || echo "   peer.py exited non-zero (see peer-output.txt)"
+  mark "peer.py client finished"
+  sleep 3
+  mark "peer.py client: user asterism-test, WRONG secret"
+  (cd "$conf" && python3 -m asterism_conformance.peer client --target "127.0.0.1:$ASL3_IAX_PORT" \
+     --user asterism-test --secret wrong-secret --number 1998 --calling-name PYTEST \
+     --seconds 5 --timeout 20) >> "$OUT/asl3-pyclient-md5-1998.peer-output.txt" 2>&1 || true
+  mark "peer.py wrong-secret client finished"
+  sleep 3
+  stop_cap
+  ast "rpt fun 1998 *11999" >/dev/null; sleep 3
+}
+
+scenario_dut() {
+  if lsof -nP -iUDP:"$ASL3_DUT_PORT" >/dev/null 2>&1; then
+    echo "Something is listening on host UDP $ASL3_DUT_PORT; skipping dut scenario to avoid disturbing it." >&2
+    return 0
+  fi
+  local ifc; ifc="$(vm_ssh "ip route | awk '/^default/{print \$5; exit}'")"
+  start_cap asl3-outbound-to-dut-1997 "$ifc" "udp port $ASL3_DUT_PORT or udp port 4569"
+  mark "1998: rpt fun 1998 *31997 (link out to DUT 10.0.2.2:$ASL3_DUT_PORT; nothing listening on the Mac)"
+  ast "rpt fun 1998 *31997" >/dev/null
+  sleep 40
+  ast "rpt fun 1998 *11997" >/dev/null
+  sleep 2
+  stop_cap
+}
+
+case "${1:-}" in
+  summarize) shift; summarize "$@"; exit 0 ;;
+  ""|-h|--help) sed -n 2,6p "$0"; exit 0 ;;
+esac
+is_running || { echo "VM not running; run reference/asl3/up" >&2; exit 1; }
+for s in "$@"; do
+  case "$s" in
+    all) scenario_link; scenario_client; scenario_pyclient; scenario_spoof; scenario_dut ;;
+    link|client|spoof|dut|pyclient) "scenario_$s" ;;
+    *) echo "unknown scenario: $s" >&2; exit 2 ;;
+  esac
+done

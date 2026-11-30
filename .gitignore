@@ -1,0 +1,13 @@
+target/
+.devenv/
+.direnv/
+*.local
+*.local.*
+!*.local.*.example
+.embuild/
+__pycache__/
+.pytest_cache/
+# Device secrets (Wi-Fi, node password, test clients); the example stays tracked.
+secrets.toml
+**/secrets.toml
+!secrets.toml.example

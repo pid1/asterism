@@ -1,0 +1,13 @@
+[package]
+name = "asterism-plugin-lookup-asl-dns"
+version = "0.1.0"
+description = "Asterism NodeLookup plugin: AllStarLink node records under nodes.allstarlink.org (parser and TTL cache)"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.80"
+categories = ["network-programming", "no-std", "embedded"]
+keywords = ["iax2", "allstarlink", "ham-radio", "dns", "no-std"]
+
+[dependencies]
+asterism-core = { path = "../asterism-core" }
