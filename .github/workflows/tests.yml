@@ -87,7 +87,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # espup queries GitHub releases
         run: devenv shell -- esp-setup
 
-      # No Wi-Fi credentials in CI, so this is the build without Wi-Fi.
+      # The image holds no credentials; they are provisioned at flash time.
       - name: build-firmware
         run: devenv shell -- build-firmware ${{ matrix.board }}
 
