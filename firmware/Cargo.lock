@@ -98,12 +98,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "asterism-maintenance"
+version = "0.1.0"
+
+[[package]]
 name = "asterism-platform-esp32"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "asterism-core",
  "asterism-device-config",
+ "asterism-maintenance",
  "asterism-plugin-announce",
  "asterism-plugin-auth-asl-node",
  "asterism-plugin-auth-asl-public",

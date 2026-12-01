@@ -30,6 +30,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "asterism-maintenance"
+version = "0.1.0"
+
+[[package]]
 name = "asterism-ota-tool"
 version = "0.1.0"
 dependencies = [

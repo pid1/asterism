@@ -31,6 +31,7 @@ checks behavior against a real ASL3 reference peer (`reference/asl3`).
 | `firmware/asterism-plugin-display-e290` | E290 e-ink panel driver and display thread (`display` feature, off by default) |
 | `crates/asterism-plugin-webui` | LAN web UI without the HTTP server: LAN-only check, sessions, CSRF, admin password hashing, settings schema, pages (host-tested) |
 | `firmware/asterism-plugin-webui-esp32` | The web UI on `esp_http_server`, settings in NVS as `provision` stores them (`webui` setting, on by default) |
+| `crates/asterism-maintenance` | The maintenance lock: one firmware update, Bluetooth onboarding window or settings save at a time; updates and windows need an idle node and make it refuse new calls and links (host-tested) |
 | `crates/asterism-plugin-ota` | Updates without I/O: signed manifest, Ed25519, versions, update session, self-test, schedule |
 | `crates/asterism-ota-tool` | Host tool: update keys, signing, `verify` (a board's exact checks on a file) |
 | `firmware/asterism-plugin-ota-esp32` | Updates on the board: slot writes, self-test and rollback, fetcher, the web UI's API |
@@ -157,7 +158,8 @@ release build embed the development key.
 
 ✅ **Do:** keep update decisions in `crates/asterism-plugin-ota` with a
 test for each new way an update can be accepted; never write flash while a
-call is up.
+call is up (updates hold the maintenance lock, `asterism-maintenance`, which
+keeps new calls and links out while they run).
 
 ### 5. Run Everything CI Runs
 

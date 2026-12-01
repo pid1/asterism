@@ -2065,3 +2065,62 @@ fn unkey_ends_the_jitter_buffer_without_concealment() {
     }
 }
 mod announce;
+/// Maintenance (a firmware update, a Bluetooth window): new calls and links
+/// are refused with a REJECT the caller can show; calls already up stay up;
+/// lifting it lets calls in again.
+#[test]
+fn refuse_new_rejects_new_calls_and_links_but_keeps_existing_ones() {
+    let mut n = link_node();
+    n.auth.mode.set(1);
+    let mut rec = Rec::default();
+    assert_eq!(n.active_calls(), 0);
+    let mut a = Client::new(addr(1, 4569), 1);
+    connect(&mut n, &mut a, &mut rec, T0);
+    assert_eq!(n.active_calls(), 1);
+
+    n.set_refuse_new(true);
+    assert!(n.refusing_new());
+    assert!(n.snapshot().refusing_new);
+    // A new caller, with a valid token: a stateless REJECT "maintenance".
+    let mut b = Client::new(addr(2, 4569), 2);
+    let t = get_token(&mut n, &mut b, &mut rec, T0 + 100);
+    let start = rec.0.len();
+    let d = b.new_frame(Some(&t), format::ULAW);
+    n.handle_datagram(T0 + 100, b.addr, &d, &mut rec);
+    let fs = b.take(&rec, start);
+    assert_eq!(kinds(&fs), vec![iax(IaxSubclass::Reject)]);
+    assert_eq!(
+        ie::find(fs[0].payload, ie::id::CAUSECODE).unwrap().data,
+        &[Q850_TEMPORARY_FAILURE]
+    );
+    assert_eq!(
+        ie::find(fs[0].payload, ie::id::CAUSE).unwrap().data,
+        CAUSE_MAINTENANCE.as_bytes()
+    );
+    assert!(drain(&mut n).contains(&Event::CallRejected {
+        from: b.addr,
+        reason: CallRejectReason::Maintenance
+    }));
+    // No outbound link either.
+    let target = LinkTarget {
+        node: "1998",
+        addr: addr(98, 4569),
+    };
+    assert_eq!(
+        n.connect(T0 + 200, target, LegRole::Transceive, &mut rec),
+        Err(ConnectError::Maintenance)
+    );
+    // The call that was up is still up, and counts as active.
+    assert_eq!(n.snapshot().legs.len(), 1);
+    assert_eq!(n.active_calls(), 1);
+
+    n.set_refuse_new(false);
+    assert!(!n.snapshot().refusing_new);
+    let mut c = Client::new(addr(3, 4569), 3);
+    connect(&mut n, &mut c, &mut rec, T0 + 300);
+    assert_eq!(n.snapshot().legs.len(), 2);
+    assert!(n
+        .connect(T0 + 400, target, LegRole::Transceive, &mut rec)
+        .is_ok());
+    assert_eq!(n.active_calls(), 3, "a link being set up counts");
+}
