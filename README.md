@@ -64,7 +64,7 @@ Today:
   verified on an E290).
 - **Keeps credentials out of the firmware.** Wi-Fi and the node password are
   written to the board's flash at install time; the image is the same for
-  everyone. (That storage is not encrypted yet.)
+  everyone. (That storage is not encrypted unless you harden the board.)
 - **A web UI on your local network**: an open status page, and settings,
   config export and import and the admin password behind a login. It
   answers only private and link-local addresses. **Its admin password
@@ -90,6 +90,11 @@ Today:
 
 Built but not yet verified on hardware:
 
+- **Opt-in hardening** (`harden`): flash encryption and encrypted settings
+  for owners who want a lost board not to give away its credentials.
+  Irreversible, off by default, dry run first; published images burn no
+  eFuses. See [Security](docs/security.md#hardening).
+
 - **Automatic updates** (a daily check of the project's releases, off by
   default), **fetching the latest release** from the firmware page, and
   **release-signed images**: the release signing key and the release
@@ -107,8 +112,7 @@ Planned:
 
 - **Spoken announcements** from a phrase bank in flash (the format, word
   list and tools exist; the voice clips do not yet).
-- **Encrypted settings storage**, flash encryption and Secure Boot for
-  release builds.
+- **Secure Boot.**
 - **A native onboarding app** for iPhone (Bluetooth onboarding works
   from Chrome or Edge and `ble_onboard.py` today).
 

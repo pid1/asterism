@@ -7,10 +7,12 @@ Master E290, where they are verified on hardware; see
 
 ## Read before you flash
 
-- **Stored credentials are not encrypted yet.** Your Wi-Fi passphrase and
+- **Stored credentials are not encrypted.** Your Wi-Fi passphrase and
   node password are written to the board's flash in plain form. Anyone with
   physical access to the board can read them back. Erase the board
-  (`esptool --chip esp32s3 erase-flash`) before giving it away.
+  (`esptool --chip esp32s3 erase-flash`) before giving it away. These images
+  burn no eFuses; flash encryption and encrypted settings are an opt-in,
+  irreversible step you build yourself (`harden`, docs/security.md).
 - **Updates are signed; the images you flash over USB are not checked by
   the board.** `asterism-esp32s3-generic-ota.bin` is the update package a
   running board installs over the air (or that you upload): its manifest is
