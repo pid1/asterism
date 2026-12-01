@@ -1,8 +1,9 @@
 //! Thin wrappers over ESP-IDF: clock, RNG, thread spawning with core and
 //! priority, task watchdog, heap figures.
 
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::ffi::CStr;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 use std::thread::JoinHandle;
 
 use esp_idf_svc::hal::cpu::Core;
@@ -235,4 +236,79 @@ pub fn stack_free_min() -> [Option<u32>; SLOTS] {
         *o = (v != u32::MAX).then_some(v);
     }
     out
+}
+
+/// A global allocator that serves chosen threads from PSRAM and everyone
+/// else as before. ESP-IDF's `malloc` puts anything under
+/// `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL` (16 KiB) in internal RAM first,
+/// which is right for the node, Wi-Fi and lwIP but wastes internal RAM on
+/// threads whose data is neither time-critical nor touched with the flash
+/// cache off (the e-ink display's frames, for one).
+///
+/// A thread opts in with [`prefer_psram_for_this_thread`]; its allocations
+/// then go to PSRAM (falling back to the normal heap if PSRAM is full).
+/// Every other thread pays one task-handle comparison per allocation.
+/// Install it with `#[global_allocator]` in the crate that registers a
+/// thread.
+pub struct PsramForChosenThreads;
+
+/// Up to this many threads may opt in.
+const PSRAM_THREADS: usize = 2;
+static PSRAM_TASKS: [AtomicPtr<core::ffi::c_void>; PSRAM_THREADS] =
+    [const { AtomicPtr::new(core::ptr::null_mut()) }; PSRAM_THREADS];
+
+/// From now on, heap allocations made by the calling thread go to PSRAM
+/// (with [`PsramForChosenThreads`] installed). Never call it from a thread
+/// whose data an interrupt or a flash-cache-off path reads. Returns false
+/// if no slot is left.
+pub fn prefer_psram_for_this_thread() -> bool {
+    // SAFETY: plain query of the calling task's handle.
+    let me = unsafe { sys::xTaskGetCurrentTaskHandle() }.cast::<core::ffi::c_void>();
+    PSRAM_TASKS.iter().any(|slot| {
+        slot.compare_exchange(
+            core::ptr::null_mut(),
+            me,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        )
+        .is_ok()
+    })
+}
+
+fn wants_psram() -> bool {
+    // SAFETY: plain query of the calling task's handle.
+    let me = unsafe { sys::xTaskGetCurrentTaskHandle() }.cast::<core::ffi::c_void>();
+    PSRAM_TASKS
+        .iter()
+        .any(|slot| slot.load(Ordering::Relaxed) == me)
+}
+
+// SAFETY: every pointer returned is either from `System` or from
+// `heap_caps_*` with at least the requested size and alignment; ESP-IDF's
+// `free` (which `System::dealloc` calls) releases both, aligned ones
+// included (ESP-IDF v5).
+unsafe impl GlobalAlloc for PsramForChosenThreads {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        if wants_psram() {
+            let caps = sys::MALLOC_CAP_SPIRAM | sys::MALLOC_CAP_8BIT;
+            // SAFETY: size and alignment come from a valid Layout.
+            let p = unsafe {
+                if layout.align() <= 4 {
+                    sys::heap_caps_malloc(layout.size(), caps)
+                } else {
+                    sys::heap_caps_aligned_alloc(layout.align(), layout.size(), caps)
+                }
+            };
+            if !p.is_null() {
+                return p.cast();
+            }
+        }
+        // SAFETY: forwarded unchanged.
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        // SAFETY: `ptr` came from `alloc` above; `free` takes either kind.
+        unsafe { System.dealloc(ptr, layout) }
+    }
 }
