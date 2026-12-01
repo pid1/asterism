@@ -395,8 +395,10 @@ choose one of at least 8 characters.
 **Settings take effect after a restart.** The node reads its settings when
 it starts, so after saving the page says so and offers **Restart now**
 (about ten seconds without links). The admin password takes effect at once.
-Saving writes to flash, which pauses the node for a moment: save while no one
-is talking. A wrong Wi-Fi setting takes the board off your network; then only
+Saving writes to flash, which pauses the node for a moment, so **a save
+(the admin password included) is refused while any call, link or call setup
+is up**: the page says "Not saved: a call is up; save when the node is idle"
+and nothing changes. A wrong Wi-Fi setting takes the board off your network; then only
 `provision` over USB can fix it.
 
 Settings are stored exactly as `provision` stores them (same NVS keys and

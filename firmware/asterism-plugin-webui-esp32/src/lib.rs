@@ -105,6 +105,18 @@ impl Backend for FirmwareBackend {
     }
 
     fn store(&mut self, writes: &[Write]) -> Result<(), StoreError> {
+        // Saving writes flash, which stalls the audio tick: never during a
+        // call, link or call setup (from the node's last status, at most a
+        // second old).
+        if self.feed.snapshot().is_some_and(|s| {
+            s.calls > 0
+                || s.pending > 0
+                || !s.connecting.is_empty()
+                || s.legs.iter().any(|l| l.peer.is_some())
+        }) {
+            info!("webui: save refused: a call or link is up");
+            return Err(StoreError::Busy("a call is up; save when the node is idle"));
+        }
         let nvs = self.nvs.clone();
         let writes = writes.to_vec();
         let keys: Vec<&str> = writes.iter().map(|w| w.key()).collect();
@@ -130,11 +142,11 @@ impl Backend for FirmwareBackend {
             }
             Some(Err(e)) => {
                 warn!("webui: storing {} failed: {e}", keys.join(", "));
-                Err(StoreError)
+                Err(StoreError::Failed)
             }
             None => {
                 warn!("webui: could not start the NVS writer");
-                Err(StoreError)
+                Err(StoreError::Failed)
             }
         }
     }
