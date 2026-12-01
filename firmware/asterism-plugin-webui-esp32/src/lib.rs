@@ -107,6 +107,8 @@ impl Backend for FirmwareBackend {
             registration: Some(Registration::from_state(self.feed.registration().as_ref())),
             lan_address: self.feed.ip().map(|ip| ip.to_string()),
             iax_port: self.iax_port,
+            maintenance: asterism_platform_esp32::maintenance::current()
+                .map(|a| a.describe().to_string()),
             ..StatusView::default()
         };
         match self.feed.snapshot() {

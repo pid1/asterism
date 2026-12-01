@@ -158,6 +158,17 @@ pub fn status_page(out: &mut String, c: &Chrome<'_>, v: &StatusView) {
 
 /// The part of the status page that refreshes itself.
 pub fn status_fragment(out: &mut String, v: &StatusView) {
+    if v.refusing_new {
+        out.push_str("<div class=\"banner\" role=\"status\"><strong><span class=\"sym\" aria-hidden=\"true\">\u{23f8}</span> Not taking new calls or links:</strong> ");
+        match &v.maintenance {
+            Some(m) => {
+                esc(out, m);
+                out.push_str(" is in progress.");
+            }
+            None => out.push_str("maintenance is in progress."),
+        }
+        out.push_str(" Calls already up continue; new ones are accepted again when it ends.</div>");
+    }
     if v.config_problems > 0 {
         let _ = write!(
             out,
@@ -689,7 +700,8 @@ pub fn firmware_page(
             );
             return;
         };
-        out.push_str("<section class=\"card\" aria-labelledby=\"h-update\"><h2 id=\"h-update\">Update</h2><div id=\"live\" data-live=\"/firmware/live\">");
+        out.push_str("<section class=\"card\" aria-labelledby=\"h-update\"><h2 id=\"h-update\">Update</h2>\
+<p>An update starts only when no call or link is up, and the node takes no new calls or links until it ends (at most 15 minutes). An update that has not finished by then is abandoned and nothing changes.</p><div id=\"live\" data-live=\"/firmware/live\">");
         firmware_state(out, csrf, Some(s));
         out.push_str("</div></section>");
         if !unlocked {
@@ -782,10 +794,6 @@ pub fn firmware_state(out: &mut String, csrf: &str, status: Option<&UpdateStatus
                     let _ = write!(out, " {} KB", received / 1024);
                 }
             }
-        }
-        UpdatePhase::Paused { received } => {
-            state(out, "warn", "\u{23f8}", "Paused while a call is up");
-            let _ = write!(out, " ({} KB received)", received / 1024);
         }
         UpdatePhase::Installed { version } => {
             state(out, "ok", "\u{2713}", "Installed");

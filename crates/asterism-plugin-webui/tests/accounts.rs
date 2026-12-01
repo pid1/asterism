@@ -18,6 +18,7 @@ const TYPED: &str = "typed-fake-secret-not-real-77aa11";
 struct Fake {
     n: u8,
     nvs: Vec<(String, String)>,
+    busy: Option<&'static str>,
 }
 
 impl Fake {
@@ -44,6 +45,9 @@ impl Backend for Fake {
         }
     }
     fn store(&mut self, writes: &[Write]) -> Result<(), StoreError> {
+        if let Some(why) = self.busy {
+            return Err(StoreError::Busy(why));
+        }
         for w in writes {
             match w {
                 Write::Str(k, v) => self.nvs.push((k.to_string(), v.clone())),
@@ -319,5 +323,36 @@ fn csrf_and_slot_limit() {
         );
         assert_eq!(r.status, 403, "{path}");
     }
+    assert!(b.nvs.is_empty());
+}
+
+#[test]
+fn a_busy_store_saves_nothing_and_says_why() {
+    let (mut ui, mut b) = (ui(example_accounts()), Fake::default());
+    let (mut br, csrf) = Browser::login(&mut ui, &mut b);
+    b.busy = Some("a firmware update is in progress; try again when it ends");
+    let r = br.send(
+        &mut ui,
+        &mut b,
+        Method::Post,
+        "/accounts/add",
+        &format!("csrf={csrf}&username=example-pc&secret_mode=generate"),
+    );
+    assert_eq!(r.status, 503);
+    assert!(text(&r).contains("Not saved:"));
+    assert!(text(&r).contains("a firmware update is in progress"));
+    assert!(
+        !text(&r).contains("will not be shown again"),
+        "no secret page when nothing was stored"
+    );
+    let r = br.send(
+        &mut ui,
+        &mut b,
+        Method::Post,
+        "/accounts/revoke",
+        &format!("csrf={csrf}&slot=0&confirm=1"),
+    );
+    assert_eq!(r.status, 503);
+    assert!(text(&r).contains("example-phone"), "still listed");
     assert!(b.nvs.is_empty());
 }
