@@ -86,3 +86,80 @@ def test_refuses_without_a_key(tmp_path):
     )
     assert out.returncode == 2
     assert "ELEVENLABS_API_KEY" in out.stderr
+
+
+# -- flash_phrases.py: the `phrases` partition ---------------------------------
+
+FLASH_PHRASES = REPO / "firmware" / "tools" / "flash_phrases.py"
+
+
+@pytest.fixture(scope="module")
+def phrases():
+    return load(FLASH_PHRASES, "asterism_flash_phrases")
+
+
+def make_bank(clips: dict[int, bytes]) -> bytes:
+    """A bank built the way bank::build does (independent of the Rust code)."""
+    import struct
+    import zlib
+
+    ids = sorted(clips)
+    index, data = b"", b""
+    for i in ids:
+        index += struct.pack("<HHII", i, 0, len(data), len(clips[i]))
+        data += clips[i]
+    body = index + data
+    return b"ASPB" + struct.pack("<HBBHHII", 1, 1, 0, len(ids), 0, len(data), zlib.crc32(body)) + body
+
+
+def test_partition_layout(phrases):
+    assert phrases.partition("phrases") == (0x620000, 0x40000)
+    # Appended after the app slots: the earlier offsets are unchanged.
+    assert phrases.partition("nvs") == (0x9000, 0x10000)
+    assert phrases.partition("ota_0") == (0x20000, 0x300000)
+    assert phrases.partition("ota_1") == (0x320000, 0x300000)
+
+
+def test_bank_checks(phrases):
+    good = make_bank({0: b"\x01\x02", 10: b"\x03" * 100})
+    assert phrases.check_bank(good, 0x40000) == (2, len(good))
+    assert phrases.check_bank(good + b"\xff" * 4096, 0x40000) == (2, len(good))
+    for bad, why in [
+        (b"\xff" * 64, "magic"),
+        (good[:-1], "truncated"),
+        (good[:-1] + bytes([good[-1] ^ 1]), "checksum"),
+        (good[:4] + b"\x02" + good[5:], "version"),
+    ]:
+        with pytest.raises(phrases.PhrasesError, match=why):
+            phrases.check_bank(bad, 0x40000)
+    with pytest.raises(phrases.PhrasesError, match="holds"):
+        phrases.check_bank(make_bank({0: b"\x00" * 300_000}), 0x40000)
+
+
+def test_dry_runs_name_the_partition(tmp_path):
+    bank = tmp_path / "bank.bin"
+    bank.write_bytes(make_bank({1: b"\x05" * 10}))
+    out = subprocess.run([sys.executable, str(FLASH_PHRASES), str(bank), "--dry-run"],
+                         capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    assert "CRC ok" in out.stdout and "write-bin --non-interactive 0x620000" in out.stdout
+    out = subprocess.run([sys.executable, str(FLASH_PHRASES), "--erase", "--dry-run"],
+                         capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    assert "erase-region --non-interactive 0x620000 0x40000" in out.stdout
+    bad = tmp_path / "bad.bin"
+    bad.write_bytes(b"\xff" * 64)
+    out = subprocess.run([sys.executable, str(FLASH_PHRASES), str(bad), "--dry-run"],
+                         capture_output=True, text=True, timeout=30)
+    assert out.returncode == 1 and "bad magic" in out.stderr
+
+
+def test_images_must_end_below_the_partition(tmp_path, phrases):
+    small = tmp_path / "merged.bin"
+    small.write_bytes(b"\0" * 1000)
+    phrases.check_images([str(small)])
+    big = tmp_path / "huge.bin"
+    with open(big, "wb") as f:
+        f.truncate(0x620001)
+    with pytest.raises(phrases.PhrasesError, match="overwrite"):
+        phrases.check_images([str(big)])

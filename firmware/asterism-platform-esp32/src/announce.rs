@@ -3,11 +3,10 @@
 //! with `asterism-plugin-announce` as the voice.
 //!
 //! Sound: speech from a phrase bank in a raw flash partition labelled
-//! `phrases`, memory-mapped so the clips stay in flash and never occupy RAM;
-//! tones and CW when there is no such partition or it does not hold a valid
-//! bank. The partition table in `firmware/partitions.csv` has no `phrases`
-//! partition yet, so the boards use tones and CW (see
-//! docs/configuration.md, "Announcements").
+//! `phrases` (256 KiB at 0x620000 in `firmware/partitions.csv`, written with
+//! `flash-phrases`), memory-mapped so the clips stay in flash and never
+//! occupy RAM; tones and CW when the partition is erased or does not hold a
+//! valid bank (see docs/configuration.md, "Announcements").
 //!
 //! Provisioning keys: `announce` (default true) and `announce_mode`
 //! (`local`, the default, or `all`).
@@ -38,7 +37,8 @@ pub fn setup(cfg: &DeviceConfig) -> (Option<Announcer>, String) {
     match phrase_bank() {
         Ok(bank) => {
             let line = format!(
-                "announcements: on, audience {mode}, phrase bank in flash partition `{PARTITION_LABEL}` ({} clips, {} bytes); tones and CW as fallback",
+                "announcements: on, audience {mode}, phrase bank in flash partition `{PARTITION_LABEL}`: version {}, {} clips, {} bytes, CRC ok; tones and CW as fallback",
+                asterism_plugin_announce::bank::VERSION,
                 bank.len(),
                 bank.byte_len()
             );

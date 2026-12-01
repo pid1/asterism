@@ -157,6 +157,9 @@ in
       python tools/check_image_secrets.py "$out/$crate" "$out/$crate.bin" "$out/$crate-merged.bin" "$out/bootloader.bin"
       python tools/check_image_secrets_selftest.py "$out/$crate.bin" "$out/$crate-merged.bin"
       python tools/ram_report.py "$out/$crate"
+      # The merged image must end below the phrase-bank partition, so
+      # flashing it never touches a bank (or leaves an erased one erased).
+      python tools/flash_phrases.py --check-image "$out/$crate-merged.bin"
       echo "✓ firmware/$out/$crate"
     '';
 
@@ -187,6 +190,14 @@ in
         --partition-table partitions.csv \
         "$out/$crate"
       if [ "$provision" = 1 ]; then python tools/provision.py; fi
+    '';
+
+    # flash-phrases <bank file> | --erase | --where [--port P] [--dry-run]:
+    # writes an announcement phrase bank into the board's `phrases` partition
+    # (checked first: magic, version, CRC, size), or erases it so the node
+    # falls back to tones and CW. Touches nothing else on the board.
+    flash-phrases.exec = ''
+      python "${root}/firmware/tools/flash_phrases.py" "$@"
     '';
 
     # provision [--secrets PATH] [--port P]: writes the board's config (Wi-Fi,
@@ -239,6 +250,7 @@ in
     echo "  build-firmware   build a board's firmware: e290 (default) or generic"
     echo "  flash            build, flash and provision a board: e290 (default) or generic"
     echo "  provision        write Wi-Fi and node settings to the board's NVS"
+    echo "  flash-phrases    write (or --erase) the announcement phrase bank on the board"
     echo "  monitor          show the board's serial output, no restart (--reset: restart first)"
     echo ""
     if ! rustup toolchain list 2>/dev/null | grep -q '^esp'; then

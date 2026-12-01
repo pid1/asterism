@@ -3,6 +3,7 @@
 //! ```text
 //! cargo run -p asterism-plugin-announce --example phrasebank -- build <clip-dir> <bank.bin> [--allow-missing]
 //! cargo run -p asterism-plugin-announce --example phrasebank -- synth <clip-dir>
+//! cargo run -p asterism-plugin-announce --example phrasebank -- synth-bank <bank.bin>
 //! cargo run -p asterism-plugin-announce --example phrasebank -- info <bank.bin>
 //! ```
 //!
@@ -16,6 +17,9 @@
 //! `synth` writes a synthetic `<name>.ulaw` for every phrase: a tone whose
 //! pitch depends on the phrase, not speech. Use it to try the tools and the
 //! node without any voice audio.
+//!
+//! `synth-bank` writes a bank of those synthetic clips in one step (the test
+//! bank for `flash-phrases` on a board).
 //!
 //! `info` checks a bank and lists its clips.
 
@@ -34,7 +38,7 @@ const TRIM_KEEP: usize = 160;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: phrasebank build <clip-dir> <bank.bin> [--allow-missing]\n       phrasebank synth <clip-dir>\n       phrasebank info <bank.bin>"
+        "usage: phrasebank build <clip-dir> <bank.bin> [--allow-missing]\n       phrasebank synth <clip-dir>\n       phrasebank synth-bank <bank.bin>\n       phrasebank info <bank.bin>"
     );
     ExitCode::from(2)
 }
@@ -50,6 +54,7 @@ fn main() -> ExitCode {
         ["build", dir, out] => build(Path::new(dir), Path::new(out), false),
         ["build", dir, out, "--allow-missing"] => build(Path::new(dir), Path::new(out), true),
         ["synth", dir] => synth(Path::new(dir)),
+        ["synth-bank", out] => synth_bank(Path::new(out)),
         ["info", bank] => info(Path::new(bank)),
         _ => return usage(),
     };
@@ -188,6 +193,18 @@ fn synth(dir: &Path) -> Result<(), String> {
         "wrote {} synthetic clips (tones, not speech) to {}",
         phrase::ALL.len(),
         dir.display()
+    );
+    Ok(())
+}
+
+fn synth_bank(out: &Path) -> Result<(), String> {
+    let b = bank::synthetic_bank();
+    std::fs::write(out, &b).map_err(|e| format!("{}: {e}", out.display()))?;
+    println!(
+        "wrote {} ({} synthetic clips, tones not speech, {} bytes)",
+        out.display(),
+        phrase::ALL.len(),
+        b.len()
     );
     Ok(())
 }

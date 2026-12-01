@@ -408,11 +408,21 @@ recorded words (format in `crates/asterism-plugin-announce/src/bank.rs`, word
 list in `crates/asterism-plugin-announce/phrases.txt`). None ships yet; on
 the host point `phrase_bank` at one built with `cargo run -p
 asterism-plugin-announce --example phrasebank -- build <clip-dir> <out>`.
-The boards would read it from a raw flash partition labelled `phrases`,
-memory-mapped so the clips stay out of RAM; the partition table has no such
-partition yet, so the boards use tones and CW. A missing or damaged bank, or
-one without a word an announcement needs, means tones and CW for that
-announcement, never a mix.
+The boards read it from a raw 256 KiB flash partition labelled `phrases`
+(offset 0x620000), memory-mapped so the clips stay out of RAM; write it with
+`flash-phrases <bank>` (see [Installation](installation.md) for the route
+without devenv) and remove it with `flash-phrases --erase`. Firmware images
+never touch that partition, so it is erased on a new board and a bank
+survives updates. The boot log says which: `announcements: on, audience
+local, phrase bank in flash partition `phrases`: version 1, 18 clips, …
+bytes, CRC ok` or `… tones and CW (`phrases` holds no valid phrase bank: no
+phrase bank here (bad magic))`. A missing or damaged bank, or one without a
+word an announcement needs, means tones and CW for that announcement, never
+a mix.
+
+Known limit: a status report names node links only. Clients (phone apps,
+web logins) are left out of both the spoken and the CW status, because the
+word list cannot say callsigns.
 
 ## asterism-host (laptop) settings
 
@@ -471,5 +481,5 @@ checked against ESP-IDF's CA bundle.
 - **Encrypted NVS, flash encryption and Secure Boot** for release builds.
 - **A LAN-only web page** for later changes, behind an admin password.
 - **Export and import** of the configuration as JSON, without secrets.
-- **Spoken announcements**: the voice clips for the phrase bank, and a
-  flash partition for it on the boards (tones and CW work today).
+- **Spoken announcements**: the voice clips for the phrase bank (the
+  partition and `flash-phrases` exist; tones and CW work today).
