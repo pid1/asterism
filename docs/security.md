@@ -62,10 +62,24 @@ purpose. To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 - **The admin password** starts as `asterism` on every board. Until it is
   changed every page warns, and firmware update and any unsigned-image
   override are unavailable. It is stored as PBKDF2-HMAC-SHA256 with a random
-  16-byte salt and 20 000 iterations, an amount the board can afford; the
-  login limit, not the hash, is the defence against guessing. Five wrong
-  passwords from one device pause its logins for 10 minutes; twenty from all
-  devices together pause every login.
+  16-byte salt; the login limit, not the hash, is the defence against
+  guessing. Five wrong passwords from one device pause its logins for 10
+  minutes; twenty from all devices together pause every login.
+- **The hash's cost.** 20 000 iterations. On the board the ESP32-S3's SHA
+  accelerator computes it (through ESP-IDF's mbedTLS, shared safely with
+  TLS); in pure Rust it took about 2.1 s there, which is why it no longer
+  does. The aim is about 250 ms per hash, so a login (one hash, none while
+  the password is the default) and a password change (two: check the
+  current password, hash the new one) each finish well under a second.
+  When the web UI starts, the board checks its accelerated hash against a
+  shared test vector and times it: if 20 000 iterations take more than
+  300 ms, new passwords get the count that takes about 250 ms (never fewer
+  than 5 000), stored in the record; existing records are always checked at
+  their own count. The boot log says which. Either way the hash runs in
+  slices of 256 iterations with a 1 ms sleep between them, so it never
+  holds core 0 for more than a few milliseconds and cannot starve other
+  tasks or trip the watchdog; the node's audio runs on core 1. The default
+  password is recognised by a constant-time comparison, never by hashing.
 - **Sessions:** a random 128-bit token in an `HttpOnly`, `SameSite=Strict`
   cookie; at most four at once; each ends after 30 minutes idle or 12 hours.
   Every form carries a CSRF token, and a form posted from another site is

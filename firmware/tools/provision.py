@@ -106,16 +106,14 @@ ADMIN_KEY = "web_admin_password"
 ADMIN_NVS_KEY = "webui_admin"
 ADMIN_ITERATIONS = 20_000
 ADMIN_MIN_LEN, ADMIN_MAX_LEN = 8, 128
-# The default password's record (salt "asterism-default"); a new password
-# that matches it is refused, as in the web UI.
-DEFAULT_ADMIN_SALT = b"asterism-default"
-DEFAULT_ADMIN_HASH = "cb0169230a3f0dc4f156b6e368476c481231ef1a94467f66ecdff9c2f1935aa8"
+# The default password (not a secret: it is documented). A new password
+# equal to it is refused, as in the web UI (password::DEFAULT_PASSWORD).
+DEFAULT_ADMIN_PASSWORD = "asterism"
 
 
 def admin_policy_problem(pw: str) -> str | None:
     """Why `pw` cannot be the admin password (never contains it): the
     firmware's policy, 8 to 128 characters, one line, not the default."""
-    import hashlib
     import hmac
 
     if len(pw) < ADMIN_MIN_LEN:
@@ -124,8 +122,7 @@ def admin_policy_problem(pw: str) -> str | None:
         return f"{ADMIN_KEY} must be at most {ADMIN_MAX_LEN} characters"
     if any(c in pw for c in "\n\r\0"):
         return f"{ADMIN_KEY} must be a single line"
-    h = hashlib.pbkdf2_hmac("sha256", pw.encode(), DEFAULT_ADMIN_SALT, ADMIN_ITERATIONS)
-    if hmac.compare_digest(h.hex(), DEFAULT_ADMIN_HASH):
+    if hmac.compare_digest(pw.encode(), DEFAULT_ADMIN_PASSWORD.encode()):
         return f"{ADMIN_KEY} must not be the default password"
     return None
 

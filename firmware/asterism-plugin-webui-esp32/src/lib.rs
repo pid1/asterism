@@ -26,6 +26,8 @@
 //!   `webui_admin` in the same namespace; `provision` sets it from
 //!   `web_admin_password` or reads it back and keeps it.
 
+mod kdf;
+
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -76,6 +78,7 @@ struct FirmwareBackend {
     node_number: Option<String>,
     callsign: Option<String>,
     iax_port: u16,
+    kdf: kdf::BoardKdf,
 }
 
 impl Backend for FirmwareBackend {
@@ -92,6 +95,10 @@ impl Backend for FirmwareBackend {
             Some(s) => view.with_snapshot(&s),
             None => view,
         }
+    }
+
+    fn kdf(&self) -> &dyn asterism_plugin_webui::password::Kdf {
+        &self.kdf
     }
 
     fn now_ms(&mut self) -> u64 {
@@ -372,6 +379,9 @@ pub fn start(
         return Ok(None);
     }
     let default_password = stored.admin.is_none();
+    // Checks the accelerated password hash and measures it (about a
+    // quarter of a second, sliced).
+    let kdf = kdf::BoardKdf::start();
     let ui = WebUi::new(
         UiConfig {
             allow_loopback: false,
@@ -391,6 +401,7 @@ pub fn start(
             node_number: cfg.node_number.clone(),
             callsign: cfg.callsign.clone(),
             iax_port: cfg.iax_port,
+            kdf,
         },
     }));
     let conf = Configuration {
