@@ -101,6 +101,8 @@ impl Backend for Fake {
             connecting: vec![],
             counters: Some(Default::default()),
             config_problems: 2,
+            refusing_new: true,
+            maintenance: Some("a firmware update".into()),
         }
     }
     fn now_ms(&mut self) -> u64 {
@@ -302,6 +304,7 @@ fn status_page_is_open_and_shows_state_with_words() {
     assert!(t.contains("Receiving"));
     assert!(t.contains("Jitter buffer 60 ms \u{00b7} late 1 \u{00b7} lost 2 \u{00b7} concealed 3 \u{00b7} dropped 0"));
     assert!(t.contains("2 settings not in use"));
+    assert!(t.contains("Not taking new calls or links:</strong> a firmware update is in progress."));
     assert!(t.contains("href=\"/settings\""));
     assert!(t.contains("transceive"));
     assert!(t.contains("Log in"));

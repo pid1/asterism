@@ -120,6 +120,10 @@ pub struct StatusView {
     /// Settings the node could not use at start (disabled accounts,
     /// refused node lists).
     pub config_problems: u32,
+    /// The node refuses new calls and links (maintenance).
+    pub refusing_new: bool,
+    /// What holds the maintenance lock ("a firmware update"), when known.
+    pub maintenance: Option<String>,
 }
 
 impl StatusView {
@@ -159,6 +163,7 @@ impl StatusView {
         self.config_problems = self
             .config_problems
             .saturating_add(snapshot.config_problems);
+        self.refusing_new = snapshot.refusing_new;
         if self.node_number.is_none() {
             self.node_number = Some(snapshot.node_number.clone());
         }

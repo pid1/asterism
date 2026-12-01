@@ -32,11 +32,6 @@ pub enum UpdatePhase {
         /// Bytes expected, once known.
         total: Option<u64>,
     },
-    /// Waiting for a call to end before writing more.
-    Paused {
-        /// Bytes received.
-        received: u64,
-    },
     /// Installed; runs after a restart.
     Installed {
         /// The new version, when the image had one.

@@ -100,7 +100,6 @@ impl Updater for OtaUpdater {
                 Phase::Idle => UpdatePhase::Idle,
                 Phase::Checking => UpdatePhase::Checking,
                 Phase::Receiving { received, total } => UpdatePhase::Receiving { received, total },
-                Phase::Paused { received } => UpdatePhase::Paused { received },
                 Phase::Installed { version } => UpdatePhase::Installed { version },
                 Phase::Failed { error } => UpdatePhase::Failed { error },
             },
