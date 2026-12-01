@@ -79,7 +79,8 @@ ASTERISM_HOST_BIN=$PWD/target/debug/asterism-host ASTERISM_ASL3=127.0.0.1:4569 \
 
 `conformance-suite` (`run-dut-suite`) does all of this in one go, as CI does: it builds
 `asterism-host`, runs `test_links.py` and `test_registration.py`, then `test_scenarios.py` against
-an MD5 and an `auth = "none"` asterism-host, and fails on any unexpected skip. See
+an MD5 and an `auth = "none"` asterism-host, then `test_clients.py` (several client accounts, no
+VM), and fails on any unexpected skip. See
 [docs/conformance.md](../docs/conformance.md#ways-to-run-it).
 
 Only point the harness at the ASL3 reference peer, your own node or the scripted server. Never at a
@@ -176,6 +177,7 @@ The full catalog (every ID, its pass criteria and status) is in
 | LNK-03, LNK-06, BR-02, REL-01, REL-02 | Implemented (`test_links.py`): managed `asterism-host` plus scripted peers (LNK-06 skips on a machine with no private IPv4 address) |
 | TOK-01 | Implemented (`test_links.py`): the DUT links to a scripted node that answers CALLTOKEN from source call 0 or 1, with no duplicate, a late duplicate CALLTOKEN before ACCEPT, or one on the established link; asserted from the DUT's own pcap. Also against ASL3 1998 (VM) |
 | REG-01, REG-02 | Implemented (`test_registration.py`): managed `asterism-host` as node 123456 with `[registration_mock]` pointed at `regmock.py`; REG-02 holds a client call up and PINGs it throughout |
+| CLI-03, AUTH-01 | Implemented (`test_clients.py`): managed `asterism-host` with three made-up client accounts; CLI-01's checks for each (shared in `asterism_conformance/checks.py`), revocation by restart, and the failed-login block |
 | DTM-01, BR-03, TOT-01, ID-01, AUD-01 | Planned |
 
 The self-tests also run every scenario against the scripted server as a stand-in DUT, in both

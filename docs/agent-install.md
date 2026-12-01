@@ -256,9 +256,11 @@ grep -E "leg up|leg down|keyed|auth rejected|validated|refused" /tmp/asterism-ca
 
 Result: `callsign "<CALL>" validated` and `leg up ... user="allstar-public"`.
 
-For a LAN-only test without an AllStarLink app, the person can add a test
-client (`test_client_user`, `test_client_secret` with a long random secret)
-and `echo_test = "true"` to `firmware/secrets.toml` and run `provision`;
+For a LAN-only test without an AllStarLink app, the person can add a client
+account (a `[[client]]` table with a `username` and no `secret`, at the end
+of `firmware/secrets.toml`) and `echo_test = "true"`, and run `provision` in
+a terminal, which offers to generate the secret and saves it in the file
+without showing it (the person copies it into the client from there);
 then an MD5 IAX client (a softphone) on the LAN that dials the node number
 hears its own audio back 1 s after it stops talking. Turn `echo_test` off
 again afterwards.
@@ -270,12 +272,12 @@ them to add to `firmware/secrets.toml` in their editor (these are not
 secrets, so you may also add them yourself):
 
 ```toml
-test_may_command = "true"
 link_allowlist = "<their other node>"
 ```
 
-plus a test client (step 13), then run `devenv shell -- provision`. From the
-test client, the DTMF digits `*3<their other node>` link the board to it,
+plus a client account (step 13) with `may_command = "true"` in its
+`[[client]]` table, then run `devenv shell -- provision`. From that
+client, the DTMF digits `*3<their other node>` link the board to it,
 `*1<their other node>` disconnects. Check:
 
 ```sh
@@ -285,8 +287,9 @@ grep -E "command|link leg|leg up|leg down|text leg" /tmp/asterism-link.log
 Result: `command *3… : connecting …`, then `leg up … kind=Node … user="radio"`
 and `text leg… "!NEWKEY1!"`. Before sending any audio over the link, check
 the other node has nothing else linked (its `text … "L …"` line lists its
-links; `L ` alone means none). Afterwards remove `test_may_command` or set
-it to `false`, and keep `link_allowlist` unless the person wants it gone.
+links; `L ` alone means none). Afterwards set that client's `may_command`
+back to `"false"` (or remove the line), and keep `link_allowlist` unless the
+person wants it gone.
 
 ## Release image instead of a build
 

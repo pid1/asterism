@@ -488,6 +488,7 @@ pub fn build_auth_with(
                     RoleConfig::Transceive => LegRole::Transceive,
                     RoleConfig::Monitor => LegRole::MonitorOnly,
                 },
+                may_command: c.may_command,
             })
             .collect();
         let a = IaxClientAuth::new(clients, seed)

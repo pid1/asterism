@@ -422,6 +422,102 @@ fn md5_failure_rejects_and_limits() {
     get_token(&mut n, &mut c, &mut rec, T0 + 8_400 + 60_000);
 }
 
+/// Issue #27: are repeated wrong-secret MD5 attempts from one address
+/// bounded? An attacker at one IP address tries every 100 ms for 10
+/// minutes, with a new source port, call number and username each time
+/// (so neither a per-call nor a per-username limit would apply), and does
+/// everything a real client must: the token round trip, NEW, a wrong
+/// AUTHREP, ACK of the REJECT. Each AUTHREQ it gets is one guess. The
+/// failed-auth limit (5 per 60 s, then 60 s of silence) bounds it to 5
+/// guesses per minute; the NEW rate limit alone would allow 30.
+#[test]
+fn md5_guesses_from_one_address_are_bounded() {
+    let mut n = node(TestAuth::default());
+    let mut rec = Rec::default();
+    let ip = addr(77, 4569).ip();
+    let users = ["example-a", "example-b", "nobody", "admin", "radio-ish"];
+    let wrong = ie::encode_to_vec(&[Ie::Md5Result("00000000000000000000000000000000")]).unwrap();
+    let minutes = 10u64;
+    let (mut guesses, mut no_token, mut silent_new) = (0u64, 0u64, 0u64);
+    let mut per_minute = vec![0u64; minutes as usize];
+    let mut attempt: u32 = 0;
+    let mut now = T0;
+    while now < T0 + minutes * 60_000 {
+        attempt += 1;
+        let port = 10_000 + (attempt % 50_000) as u16;
+        let mut c = Client::new(SocketAddr::new(ip, port), 0x100 + (attempt % 0x7000) as u16);
+        c.username = users[attempt as usize % users.len()];
+        // Token round trip; nothing back means the address is blocked.
+        let start = rec.0.len();
+        let d = c.new_frame(Some(&[]), format::ULAW);
+        n.handle_datagram(now, c.addr, &d, &mut rec);
+        let fs = c.take(&rec, start);
+        let Some(t) = fs
+            .iter()
+            .find(|f| f.kind == iax(IaxSubclass::CallToken))
+            .and_then(|f| ie::find(f.payload, ie::id::CALLTOKEN))
+            .map(|i| i.data.to_vec())
+        else {
+            no_token += 1;
+            now += 100;
+            n.tick(now, &mut rec);
+            continue;
+        };
+        let start = rec.0.len();
+        let d = c.new_frame(Some(&t), format::ULAW);
+        n.handle_datagram(now, c.addr, &d, &mut rec);
+        let fs = c.take(&rec, start);
+        if !fs.iter().any(|f| f.kind == iax(IaxSubclass::AuthReq)) {
+            // Rate limited (or blocked): dropped silently.
+            silent_new += 1;
+            now += 100;
+            n.tick(now, &mut rec);
+            continue;
+        }
+        guesses += 1;
+        per_minute[((now - T0) / 60_000) as usize] += 1;
+        let start = rec.0.len();
+        let d = c.full(iax(IaxSubclass::AuthRep), 20, &wrong);
+        n.handle_datagram(now, c.addr, &d, &mut rec);
+        let fs = c.take(&rec, start);
+        let rej = fs
+            .iter()
+            .find(|f| f.kind == iax(IaxSubclass::Reject))
+            .expect("a wrong secret is REJECTed");
+        let ack = c.full(iax(IaxSubclass::Ack), rej.timestamp, &[]);
+        n.handle_datagram(now, c.addr, &ack, &mut rec);
+        now += 100;
+        n.tick(now, &mut rec);
+        drain(&mut n);
+    }
+    let s = n.snapshot();
+    // Every failed guess was counted, the address was blocked repeatedly,
+    // and no call was left behind.
+    assert_eq!(s.counters.auth_failures, guesses);
+    assert!(s.counters.blocked > 0 && no_token > 0, "{s:?}");
+    assert_eq!(s.calls, 0);
+    // 5 guesses, then a minute of silence (not even a CALLTOKEN): 5 in
+    // each minute, 50 in 10 minutes, out of 6000 tries; the NEW rate limit
+    // alone would have allowed 30 a minute.
+    assert!(per_minute.iter().all(|&g| g <= 5), "{per_minute:?}");
+    assert_eq!(
+        guesses,
+        minutes * 5,
+        "{per_minute:?}; silent NEWs {silent_new}, no token {no_token}"
+    );
+    assert_eq!(u64::from(attempt), guesses + no_token + silent_new);
+    // A client at another address is not affected.
+    let mut other = Client::new(addr(78, 4569), 0x7777);
+    let t = get_token(&mut n, &mut other, &mut rec, now);
+    let start = rec.0.len();
+    let d = other.new_frame(Some(&t), format::ULAW);
+    n.handle_datagram(now, other.addr, &d, &mut rec);
+    assert!(other
+        .take(&rec, start)
+        .iter()
+        .any(|f| f.kind == iax(IaxSubclass::AuthReq)));
+}
+
 #[test]
 fn deny_all_rejects_after_token() {
     let mut n = node(DenyAll);

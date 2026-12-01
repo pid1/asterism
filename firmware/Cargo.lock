@@ -55,6 +55,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "asterism-device-config"
+version = "0.1.0"
+dependencies = [
+ "asterism-core",
+ "asterism-plugin-auth-asl-node",
+ "asterism-plugin-auth-iaxclient",
+]
+
+[[package]]
 name = "asterism-e290"
 version = "0.1.0"
 dependencies = [
@@ -83,6 +92,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "asterism-core",
+ "asterism-device-config",
  "asterism-plugin-auth-asl-node",
  "asterism-plugin-auth-asl-public",
  "asterism-plugin-auth-iaxclient",

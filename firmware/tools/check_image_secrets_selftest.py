@@ -32,6 +32,11 @@ DUMMY = {
     "node_password": "selftest-node-password-b06a",
     "test_client_secret": "selftest-client-secret-not-real-93f2e8",
 }
+# Client accounts ([[client]] tables): the check names them by position.
+DUMMY_CLIENTS = {
+    "client 1 secret": "selftest-account-one-not-real-5a0c71",
+    "client 2 secret": "selftest-account-two-not-real-e83b24",
+}
 
 
 def run(secrets: Path, files: list[Path]) -> subprocess.CompletedProcess:
@@ -51,7 +56,13 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="asterism-selftest-") as tmp:
         tmp = Path(tmp)
         secrets = tmp / "secrets.toml"
-        secrets.write_text("".join(f'{k} = "{v}"\n' for k, v in DUMMY.items()))
+        secrets.write_text(
+            "".join(f'{k} = "{v}"\n' for k, v in DUMMY.items())
+            + "".join(
+                f'[[client]]\nusername = "selftest-{i}"\nsecret = "{v}"\n'
+                for i, v in enumerate(DUMMY_CLIENTS.values(), 1)
+            )
+        )
 
         r = run(secrets, files)
         if r.returncode != 0:
@@ -60,7 +71,7 @@ def main() -> int:
         base = files[0].read_bytes()
         mid = len(base) // 2
         cases = 0
-        for key, value in DUMMY.items():
+        for key, value in {**DUMMY, **DUMMY_CLIENTS}.items():
             for enc in ("utf-8", "utf-16-le"):
                 planted = tmp / f"planted-{key}-{enc}.bin"
                 planted.write_bytes(base[:mid] + value.encode(enc) + base[mid:])
@@ -79,7 +90,7 @@ def main() -> int:
         return 1
     print(
         f"secrets check self-test: passed: clean images pass; all {cases} planted dummy values "
-        f"({', '.join(DUMMY)}; raw and UTF-16LE) were caught"
+        f"({', '.join([*DUMMY, *DUMMY_CLIENTS])}; raw and UTF-16LE) were caught"
     )
     return 0
 

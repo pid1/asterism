@@ -8,6 +8,12 @@
 //! Unknown usernames are challenged too, against a random dummy secret that
 //! no reply can match, so a caller cannot tell an unknown username from a
 //! wrong password. Lookup scans every entry without stopping early.
+//!
+//! Revoking a client is removing its entry: its username is then unknown
+//! and challenged against the dummy, and no other entry changes. Whether a
+//! client may run DTMF commands is per entry ([`ClientEntry::may_command`]);
+//! the platform asks [`IaxClientAuth::command_policy`] when a client leg
+//! comes up.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -29,6 +35,8 @@ pub struct ClientEntry {
     pub secret: Secret,
     /// Transceive or monitor-only.
     pub role: LegRole,
+    /// May run DTMF commands such as `*3<node>`.
+    pub may_command: bool,
 }
 
 /// Why the client list was refused.
@@ -107,6 +115,34 @@ impl IaxClientAuth {
     pub fn is_empty(&self) -> bool {
         self.clients.is_empty()
     }
+
+    /// The configured usernames, in order (never the secrets).
+    pub fn usernames(&self) -> impl Iterator<Item = &str> {
+        self.clients.iter().map(|c| c.username.as_str())
+    }
+
+    /// Which usernames may run DTMF commands, without the secrets.
+    pub fn command_policy(&self) -> CommandPolicy {
+        CommandPolicy(
+            self.clients
+                .iter()
+                .filter(|c| c.may_command)
+                .map(|c| c.username.clone())
+                .collect(),
+        )
+    }
+}
+
+/// The usernames whose client legs may run DTMF commands
+/// ([`IaxClientAuth::command_policy`]). Anything not listed may not.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CommandPolicy(Vec<String>);
+
+impl CommandPolicy {
+    /// True if a client leg authenticated as `username` may command.
+    pub fn allows(&self, username: &str) -> bool {
+        self.0.iter().any(|u| u == username)
+    }
 }
 
 /// Compares without stopping at the first difference.
@@ -167,11 +203,13 @@ mod tests {
                     username: "example-client".to_string(),
                     secret: Secret::new(b"example-secret-not-real".to_vec()),
                     role: LegRole::Transceive,
+                    may_command: true,
                 },
                 ClientEntry {
                     username: "listener".to_string(),
                     secret: Secret::new(b"another-fake-secret".to_vec()),
                     role: LegRole::MonitorOnly,
+                    may_command: false,
                 },
             ],
             99,
@@ -226,6 +264,7 @@ mod tests {
             username: u.to_string(),
             secret: Secret::new(s.to_vec()),
             role: LegRole::Transceive,
+            may_command: false,
         };
         assert_eq!(
             IaxClientAuth::new(vec![e("", b"x")], 0).err(),
@@ -239,6 +278,62 @@ mod tests {
             IaxClientAuth::new(vec![e("a", b"x"), e("a", b"y")], 0).err(),
             Some(ConfigError::DuplicateUsername("a".to_string()))
         );
+    }
+
+    #[test]
+    fn command_policy_is_per_client() {
+        let p = plugin();
+        let c = p.command_policy();
+        assert!(c.allows("example-client"));
+        assert!(!c.allows("listener"));
+        assert!(!c.allows("nobody"));
+        assert!(!c.allows(""));
+        assert_eq!(
+            p.usernames().collect::<alloc::vec::Vec<_>>(),
+            ["example-client", "listener"]
+        );
+        assert!(!alloc::format!("{c:?}").contains("secret-not-real"));
+    }
+
+    #[test]
+    fn revoking_one_client_leaves_the_others() {
+        let entry = |u: &str, s: &[u8], cmd: bool| ClientEntry {
+            username: u.to_string(),
+            secret: Secret::new(s.to_vec()),
+            role: LegRole::Transceive,
+            may_command: cmd,
+        };
+        let all = vec![
+            entry("example-a", b"example-a-secret-not-real-000001", true),
+            entry("example-b", b"example-b-secret-not-real-000002", false),
+            entry("example-c", b"example-c-secret-not-real-000003", true),
+        ];
+        let before = IaxClientAuth::new(all.clone(), 5).unwrap();
+        let after = IaxClientAuth::new(
+            all.into_iter()
+                .filter(|c| c.username != "example-b")
+                .collect(),
+            5,
+        )
+        .unwrap();
+        let secret_of = |p: &IaxClientAuth, u: &str| match p.decide(&call(u)) {
+            AuthDecision::Md5 { secret, .. } => secret,
+            _ => panic!("always MD5"),
+        };
+        // The revoked client is challenged against the dummy: its old
+        // secret no longer matches anything.
+        assert_eq!(
+            secret_of(&before, "example-b").as_bytes(),
+            b"example-b-secret-not-real-000002"
+        );
+        assert_eq!(secret_of(&after, "example-b"), after.dummy);
+        assert!(!after.command_policy().allows("example-b"));
+        // The others keep their secrets and their command rights.
+        for u in ["example-a", "example-c"] {
+            assert_eq!(secret_of(&before, u), secret_of(&after, u));
+            assert!(after.command_policy().allows(u));
+        }
+        assert_eq!(after.len(), 2);
     }
 
     #[test]

@@ -4,12 +4,15 @@
 //! writes them into the `nvs` partition at flash time. NVS is not encrypted
 //! yet, so anyone with the board can read them back.
 //!
-//! Secrets (`wifi_pass`, `node_password`, `test_client_secret`) never appear
-//! in `Debug` output or logs.
+//! Secrets (`wifi_pass`, `node_password`, client secrets) never appear in
+//! `Debug` output or logs. Who may connect (`link_allowlist`, the inbound
+//! node lists and the client accounts) is read and checked by
+//! [`asterism_device_config`], which is unit-tested on the host.
 
 use core::fmt;
 
 use asterism_core::lookup::{parse_node_table, StaticLookup, TableError};
+use asterism_device_config::{AccessConfig, AccessProblem, Store};
 use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs, NvsDefault};
 use esp_idf_svc::sys::{EspError, ESP_ERR_NVS_NOT_FOUND};
 
@@ -36,15 +39,12 @@ pub struct DeviceConfig {
     pub iax_port: u16,
     /// Owner's callsign (optional, not used yet).
     pub callsign: Option<String>,
-    /// Username of a LAN test client (`iaxclient` auth).
-    pub test_client_user: Option<String>,
-    /// That client's secret. Secret.
-    pub test_client_secret: Option<String>,
-    /// The test client may run DTMF commands (default false).
-    pub test_may_command: bool,
-    /// `link_allowlist`: if set, the only node numbers that may be linked,
-    /// outbound or inbound. `None`: no restriction.
-    pub link_allowlist: Option<Vec<String>>,
+    /// `link_allowlist`, the inbound node lists and the MD5 client
+    /// accounts. Its `Debug` shows usernames, never secrets.
+    pub access: AccessConfig,
+    /// Why the access settings could not be used ([`DeviceConfig::check`]
+    /// refuses to start with them). Never holds a value.
+    pub access_error: Option<AccessProblem>,
     /// Add a local echo leg (test only).
     pub echo_test: bool,
     /// `nodes`: static node table, consulted before DNS (owner's own nodes
@@ -71,10 +71,7 @@ impl fmt::Debug for DeviceConfig {
             .field("node_password", &set(&self.node_password))
             .field("iax_port", &self.iax_port)
             .field("callsign", &set(&self.callsign))
-            .field("test_client_user", &self.test_client_user)
-            .field("test_client_secret", &set(&self.test_client_secret))
-            .field("test_may_command", &self.test_may_command)
-            .field("link_allowlist", &self.link_allowlist)
+            .field("access", &self.access)
             .field("echo_test", &self.echo_test)
             .field(
                 "nodes",
@@ -99,12 +96,10 @@ pub enum ConfigProblem {
     BadNodeNumber,
     /// `iax_port` is 0.
     BadPort,
-    /// `link_allowlist` is set but is not a comma-separated list of node
-    /// numbers. The node refuses to start rather than run unrestricted.
-    BadAllowlist,
-    /// `test_client_user` is a username another plugin owns (`radio`,
-    /// `allstar-public`).
-    ReservedTestUser,
+    /// A node list (`link_allowlist`, `inbound_allow`, `inbound_deny`) or a
+    /// client account is unusable. The node refuses to start rather than
+    /// run with a weaker setting.
+    Access(AccessProblem),
     /// `nodes` is not a valid static node table.
     BadNodeTable(TableError),
     /// `dns_domain` is not a DNS name.
@@ -123,12 +118,7 @@ impl fmt::Display for ConfigProblem {
                 "node_number is missing or not 1 to 10 digits; run `provision`"
             }
             ConfigProblem::BadPort => "iax_port must not be 0",
-            ConfigProblem::BadAllowlist => {
-                "link_allowlist must be comma-separated node numbers; run `provision`"
-            }
-            ConfigProblem::ReservedTestUser => {
-                "test_client_user must not be `radio` or `allstar-public`; run `provision`"
-            }
+            ConfigProblem::Access(p) => return write!(f, "{p}"),
             ConfigProblem::BadNodeTable(e) => {
                 return write!(
                     f,
@@ -156,6 +146,10 @@ impl DeviceConfig {
             Err(e) => return Err(e),
         };
         let s = |key: &str| read_str(&nvs, key);
+        let (access, access_error) = match AccessConfig::read(&NvsStore(&nvs))? {
+            Ok(a) => (a, None),
+            Err(p) => (AccessConfig::default(), Some(p)),
+        };
         let (nodes, nodes_error) = match s("nodes")? {
             Some(v) => match parse_node_table(&v, MAX_NODE_TABLE) {
                 Ok(t) => (t, None),
@@ -170,10 +164,8 @@ impl DeviceConfig {
             node_password: s("node_password")?.filter(|v| !v.is_empty()),
             iax_port: nvs.get_u16("iax_port")?.unwrap_or(DEFAULT_IAX_PORT),
             callsign: s("callsign")?.filter(|v| !v.is_empty()),
-            test_client_user: s("test_user")?.filter(|v| !v.is_empty()),
-            test_client_secret: s("test_secret")?.filter(|v| !v.is_empty()),
-            test_may_command: nvs.get_u8("test_may_cmd")?.unwrap_or(0) != 0,
-            link_allowlist: s("link_allow")?.map(|v| parse_allowlist(&v)),
+            access,
+            access_error,
             echo_test: nvs.get_u8("echo_test")?.unwrap_or(0) != 0,
             nodes,
             nodes_error,
@@ -202,20 +194,8 @@ impl DeviceConfig {
         if self.iax_port == 0 {
             return Err(ConfigProblem::BadPort);
         }
-        if let Some(list) = &self.link_allowlist {
-            let ok = !list.is_empty()
-                && list
-                    .iter()
-                    .all(|n| asterism_core::lookup::is_node_number(n));
-            if !ok {
-                return Err(ConfigProblem::BadAllowlist);
-            }
-        }
-        if matches!(
-            self.test_client_user.as_deref(),
-            Some("radio" | "allstar-public")
-        ) {
-            return Err(ConfigProblem::ReservedTestUser);
+        if let Some(p) = self.access_error {
+            return Err(ConfigProblem::Access(p));
         }
         if let Some(e) = self.nodes_error {
             return Err(ConfigProblem::BadNodeTable(e));
@@ -229,23 +209,19 @@ impl DeviceConfig {
         }
         Ok(())
     }
-
-    /// The test client, when both its username and secret are set.
-    pub fn test_client(&self) -> Option<(&str, &str)> {
-        Some((
-            self.test_client_user.as_deref()?,
-            self.test_client_secret.as_deref()?,
-        ))
-    }
 }
 
-/// Splits `link_allowlist` on commas and whitespace. An entry that is not a
-/// node number is kept, so [`DeviceConfig::check`] refuses the list.
-pub fn parse_allowlist(v: &str) -> Vec<String> {
-    v.split(|c: char| c == ',' || c.is_whitespace())
-        .filter(|n| !n.is_empty())
-        .map(str::to_owned)
-        .collect()
+/// The NVS namespace as an [`asterism_device_config::Store`].
+struct NvsStore<'a>(&'a EspNvs<NvsDefault>);
+
+impl Store for NvsStore<'_> {
+    type Error = EspError;
+    fn get_str(&self, key: &str) -> Result<Option<String>, EspError> {
+        read_str(self.0, key)
+    }
+    fn get_u8(&self, key: &str) -> Result<Option<u8>, EspError> {
+        self.0.get_u8(key)
+    }
 }
 
 fn read_str(nvs: &EspNvs<NvsDefault>, key: &str) -> Result<Option<String>, EspError> {

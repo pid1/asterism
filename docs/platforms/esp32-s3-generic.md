@@ -55,8 +55,8 @@ needed for this board).
 
 ## What it runs
 
-The same as the E290: auth chain `asl-public` + `asl-node` + the optional
-`iaxclient` test client, HTTPS registration (`reg-asl-http`), AllStarLink DNS
+The same as the E290: auth chain `asl-public` + `asl-node` (with the
+inbound node lists) + `iaxclient` with the client accounts, HTTPS registration (`reg-asl-http`), AllStarLink DNS
 node lookup (`lookup-asl-dns`), DTMF link commands. Settings come from NVS,
 written by `provision` (see [Configuration](../configuration.md)).
 

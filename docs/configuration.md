@@ -16,8 +16,8 @@ planned for release builds; development builds have none of them. Do not
 give away, sell or leave unattended a board that holds credentials you care
 about without erasing it first (`espflash erase-flash`).
 
-The node password and Wi-Fi passphrase are never printed by the firmware, by
-`provision` or by `build-firmware`.
+The node password, the Wi-Fi passphrase and client secrets are never
+printed by the firmware, by `provision` or by `build-firmware`.
 
 ## The settings
 
@@ -29,23 +29,24 @@ The node password and Wi-Fi passphrase are never printed by the firmware, by
 | `node_password` | `node_password` | no | The node's password from the AllStarLink portal. Without it the node runs unregistered |
 | `iax_port` | `iax_port` (u16) | no | IAX2 UDP port, default 4569. Must match the port on the node's server record in the portal |
 | `callsign` | `callsign` | no | Your callsign (stored; not used yet) |
-| `test_client_user` | `test_user` | no | Username of one MD5 IAX client, for LAN testing |
-| `test_client_secret` | `test_secret` | no | That client's secret (at least 24 random characters) |
-| `test_may_command` | `test_may_cmd` (u8) | no | `true` lets the test client run DTMF link commands (`*1`, `*2`, `*3`, `*70`, `*76`). Default `false` |
-| `link_allowlist` | `link_allow` | no | Comma-separated node numbers. When set, the node links out only to these nodes and accepts inbound node links only from them. Unset: no restriction |
+| `[[client]]` tables | `cl0_user`, `cl0_secret`, `cl0_cmd` (u8) to `cl7_*` | no | MD5 IAX client accounts, at most 8, each with its own username, secret and `may_command`. See [Client accounts](#client-accounts) |
+| `inbound_allow` | `in_allow` | no | Comma-separated node numbers. When set, only these nodes may link in. See [Inbound node lists](#inbound-node-lists) |
+| `inbound_deny` | `in_deny` | no | Comma-separated node numbers that may never link in; checked before `inbound_allow` |
+| `link_allowlist` | `link_allow` | no | Testing rail. Comma-separated node numbers. When set, the node links out only to these nodes and accepts inbound node links only from them, whatever the inbound lists say. Unset: no restriction |
+| `test_client_user`, `test_client_secret`, `test_may_command` | written as client account `cl0` | no | The single test client of earlier versions, still accepted: see [Earlier test-client keys](#earlier-test-client-keys) |
 | `echo_test` | `echo_test` (u8) | no | `true` adds an echo leg: a single caller hears itself 1 s after it stops talking. Testing only |
 | `status_led_gpio` | `status_led_gpio` (u8) | no | Generic ESP32-S3 build only: the GPIO of a plain status LED (lit when high), which then blinks once a second. One of 1, 2, 4 to 18, 21, 38 to 42, 47, 48. Unset: no LED, no GPIO touched. The E290 build ignores it (its LED is fixed) |
 | `nodes` | `nodes` | no | Static node table, consulted before DNS: comma-separated `node=ip:port` entries (port defaults to 4569; IP addresses only, no host names; at most 16 entries). For your own nodes on your LAN. See [The static node table](#the-static-node-table) |
 | `dns_domain` | `dns_domain` | no | Zone for node records, default `nodes.allstarlink.org` |
 | `allow_same_nat` | `same_nat` (u8) | no | Default `true`. Accept an inbound node link from a LAN address when the calling node's address is this node's own public address. See [Same NAT](#same-nat) |
 
-NVS keys are limited to 15 characters, hence the shorter names for the test
-client and the link settings. `provision` refuses a `link_allowlist` that is
-not a list of node numbers, a `nodes` table it cannot parse (it names the
-entry, never the address), a `dns_domain` that is not a DNS name, and a
-`test_client_user` of `radio` or `allstar-public` (those usernames belong
-to node links and web logins); the firmware refuses to start with any of
-them rather than run without the restriction.
+NVS keys are limited to 15 characters, hence the shorter names for the
+client accounts and the link settings. `provision` refuses a node list
+(`link_allowlist`, `inbound_allow`, `inbound_deny`) that is not node
+numbers, a `nodes` table it cannot parse (it names the entry, never the
+address), a `dns_domain` that is not a DNS name, and a client account it
+cannot use (below); the firmware refuses to start with any of them rather
+than run with a weaker setting, and logs which setting (never a value).
 
 What the node does with them:
 
@@ -65,11 +66,11 @@ Inbound calls are accepted from:
 - AllStarLink web-transceiver style logins (`allstar-public`, checked with
   AllStarLink's validation service);
 - other AllStarLink nodes linking in (`asl-node`, IAX2 user `radio`): the
-  caller's node number must resolve (static node table first, then
-  AllStarLink DNS) to the IP address the call comes from (the port is not
-  compared), or pass the [same-NAT rule](#same-nat), and be in
-  `link_allowlist` if that is set;
-- the test client, when configured.
+  caller's node number must pass the [inbound node lists](#inbound-node-lists)
+  and resolve (static node table first, then AllStarLink DNS) to the IP
+  address the call comes from (the port is not compared), or pass the
+  [same-NAT rule](#same-nat);
+- [client accounts](#client-accounts), each with its own secret (MD5).
 
 Everything else is rejected.
 
@@ -84,8 +85,8 @@ server the board got from DHCP; answers are cached for the record's TTL
 most 32 nodes). The node thread never waits for DNS.
 
 Links are placed by DTMF commands from a leg allowed to command. On the
-board that is the test client with `test_may_command = "true"`; web logins
-and node links may not command.
+board that is a client account with `may_command = "true"`; web logins,
+node links and every other client may not.
 
 | DTMF | Command |
 |---|---|
@@ -157,6 +158,103 @@ link to any other node is refused (`node … not found (not in
 link_allowlist)`) without a DNS query, and an inbound link from any other
 node is rejected.
 
+## Inbound node lists
+
+`inbound_deny` and `inbound_allow` decide which nodes may link in, apart
+from `link_allowlist` (which also limits outbound links and is meant for
+testing). They are checked in this order, before any lookup:
+
+1. `link_allowlist`, if set: a node not on it is rejected;
+2. `inbound_deny`: a node on it is rejected, even if it is also on
+   `inbound_allow`;
+3. `inbound_allow`, if set: a node not on it is rejected.
+
+A node that passes still needs its address to check out (lookup and
+[same-NAT rule](#same-nat)). Neither list affects outbound links. The board
+logs the lists at start, for example `auth: asl-public + asl-node (radio,
+source IP checked, same-NAT rule on) + iaxclient; inbound node links:
+link_allowlist unset, deny 123458, allow any; client accounts:
+example-phone (commands), example-hotspot`. A link the lists refuse is
+logged as `auth rejected from <address> user="radio": denied`.
+
+The board uses the same `asl-node` plugin as `asterism-host`, whose
+`[asl_node] allow` and `deny` are these lists.
+
+## Client accounts
+
+Each MD5 IAX client (a phone app, a softphone, a hotspot, `aslcall`) gets
+its own account: a `[[client]]` table in `firmware/secrets.toml`, after
+every other setting.
+
+```toml
+[[client]]
+username = "example-phone"
+secret = "example-secret-not-real-0123456789"
+may_command = "true"
+
+[[client]]
+username = "example-hotspot"
+```
+
+- **username**: 1 to 32 letters, digits, `.`, `_` or `-`; not `radio` or
+  `allstar-public` (node links and web logins); each used once.
+- **secret**: 24 to 128 printable ASCII characters, no spaces. There is no
+  shared or default secret. Leave it out (or leave a short one) and run
+  `provision` on a terminal: it offers to generate a random 32-character
+  secret (192 bits) and writes it into that table in the file, mode 600.
+  It never prints it: open the file in your editor and copy it into the
+  client. Without a terminal `provision` refuses the account instead.
+- **may_command**: `"true"` lets this client run DTMF link commands;
+  default `false` (on `asterism-host` the default is `true`).
+
+At most 8 accounts (`cl0` to `cl7` in NVS). An unknown username is
+challenged like a known one, against a secret no client has, so a caller
+cannot tell a wrong username from a wrong secret. The board logs the
+usernames at start, never the secrets.
+
+**Revoking a client**: delete its table and run `provision`. The other
+accounts keep their usernames, secrets and command rights; their slot
+numbers may shift, which nothing depends on. Provisioning replaces the
+whole NVS partition, so nothing of the revoked account stays behind. To
+change a secret, delete its `secret` line and let `provision` generate a
+new one.
+
+MD5 challenge and response is weak against offline guessing by anyone who
+captures a login, so long random secrets are the main defence: let
+`provision` generate them.
+
+### Earlier test-client keys
+
+`test_client_user`, `test_client_secret` and `test_may_command` still
+work: `provision` writes them as client account `cl0` (before the
+`[[client]]` tables) and says so, and the firmware still reads a board
+provisioned before accounts existed (`test_user`, `test_secret`,
+`test_may_cmd` in NVS) as one more account. The rules are the new ones,
+though: a test-client secret shorter than 24 characters, which used to be
+only a warning, is now refused by `provision`, and a board that still holds
+one does not start (`config: test client (test_user, test_secret): secret
+must be 24 to 128 characters; run `provision``). Move the client into a
+`[[client]]` table without a secret and let `provision` generate one.
+
+### Failed logins
+
+The core limits guessing from any one address, whatever the username:
+
+- every NEW must first complete a call-token round trip, so the source
+  address is real;
+- at most 5 NEWs per address per 10 s pass the token check (one more
+  every 2 s), and at most 10 calls may be waiting to authenticate at once;
+- 5 failed MD5 logins (a wrong secret or an unknown username) from one
+  address within 60 s block it for 60 s: its NEWs, even token requests,
+  then get no reply at all.
+
+So one address gets at most 5 guesses a minute (unit test
+`md5_guesses_from_one_address_are_bounded`: 50 guesses in 10 minutes of
+trying every 100 ms; scenario AUTH-01 against `asterism-host`). The limit
+is per address: the table of addresses holds 64, least recently seen
+first out, so an attacker with many addresses (an IPv6 prefix, a botnet)
+is limited per address, not in total.
+
 ## The secrets file
 
 `firmware/secrets.toml` is gitignored. Create it from the example in your
@@ -220,10 +318,11 @@ Edit `firmware/secrets.toml` and run `provision`. No rebuild is needed.
 ## Checking an image is credential-free
 
 `build-firmware` ends by searching the built ELF, the flashable app image and
-the bootloader for the values of `wifi_ssid`, `wifi_pass`, `node_password`
-and `test_client_secret` from `firmware/secrets.toml`
-(`firmware/tools/check_image_secrets.py`). It fails the build if any is
-found, and prints key names only.
+the bootloader for the values of `wifi_ssid`, `wifi_pass`, `node_password`,
+`test_client_secret` and every `[[client]]` secret from
+`firmware/secrets.toml` (`firmware/tools/check_image_secrets.py`). It fails
+the build if any is found, and prints key names only (`client 2 secret` for
+the second table).
 
 ## asterism-host (laptop) settings
 
@@ -242,7 +341,7 @@ keys:
 | `[asl_node] public_ip` | unset | This node's public address (the host does not register with the real service, so it is a setting); without it the same-NAT rule never applies |
 | `[asl_node] allow` | unset | Only these node numbers may link in |
 | `[asl_node] deny` | `[]` | These may never link in |
-| `[[client]] may_command` | `true` | That client may run DTMF commands |
+| `[[client]] may_command` | `true` | That client may run DTMF commands (the board's default is `false`) |
 
 See `crates/asterism-platform-host/example.toml` and [Plugins](plugins.md).
 
