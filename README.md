@@ -137,7 +137,7 @@ devenv shell
 esp-setup          # once: the Xtensa Rust toolchain
 cp firmware/secrets.toml.example firmware/secrets.toml   # then edit it yourself
 flash e290         # build, flash, and write your settings (or: flash generic)
-monitor            # restart the board and watch it boot (Ctrl+C quits)
+monitor --reset    # restart the board and watch it boot (Ctrl+C quits)
 ```
 
 The first firmware build downloads and builds ESP-IDF, which takes a while.

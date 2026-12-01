@@ -267,7 +267,17 @@ Together that is about 330 KB of the 512 KB internal SRAM, still over the
 project's internal-RAM budget of 280 KB. Most of the rest is ESP-IDF, Wi-Fi
 and lwIP.
 
-The CPU runs at ESP-IDF's default 160 MHz.
+The CPU runs at a fixed 160 MHz.
+
+### Power saving: off
+
+No power saving runs on the E290 (AGENTS.md, rule 9): Wi-Fi power save is
+off (the status line shows `Wi-Fi power save off`, and the platform puts it
+back with a warning if anything turns it on), and power management, light
+sleep, tickless idle, frequency scaling and radio power-down are pinned off
+in `firmware/sdkconfig.defaults` (checked in the effective `sdkconfig`). The
+one exception is the e-ink controller's deep sleep between display updates,
+below.
 
 ### Call setup failures (issue #58)
 
@@ -385,6 +395,10 @@ node's status once a second over a bounded channel from the main task,
 keeps only the newest, and does all SPI work; the node thread on core 1
 never waits for it. A display that fails to start is logged and the node
 runs without it.
+
+The controller's deep sleep between updates is the one deliberate exception
+to the no-power-saving rule, by the maintainer's decision of 2026-11-30: it
+protects the panel, and the panel is not on the packet or audio path.
 
 ### Bring-up checklist
 

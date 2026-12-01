@@ -51,7 +51,7 @@ toolchain from scratch, delete `firmware/.embuild` and `firmware/target`.
 | `build-firmware [board] [cargo options]` | Release build of a board's crate: `e290` (default, `firmware/asterism-e290`) or `generic` (`firmware/asterism-esp32s3-generic`); cargo options such as `--features display` are passed on. Writes the app image `<crate>.bin`, `partitions.bin` and `<crate>-merged.bin` (bootloader, partition table and app, flashed at 0x0). Then `firmware/tools/check_image_secrets.py` fails if the ELF, app image, merged image or bootloader contains a credential from `firmware/secrets.toml`, and `check_image_secrets_selftest.py` plants dummy credentials in copies of the images and fails unless the check catches every one |
 | `flash [board] [--no-provision] [cargo options]` | Builds, flashes bootloader, `partitions.csv` and the app with espflash, then runs `provision`. `--no-provision` flashes the app only. `board` as for `build-firmware`; other options (such as `--features display`) go to cargo |
 | `provision` | `firmware/tools/provision.py`: writes the settings from `firmware/secrets.toml` (asking for missing ones on a terminal) into the `nvs` partition with `espflash write-bin` (or esptool). `--secrets PATH`, `--port P`, `--check`, `--flasher`. Also runs without devenv from a virtual environment with `firmware/tools/requirements-provision.txt` |
-| `monitor` | Restarts the board and shows its serial output from the boot log on (`firmware/tools/monitor.py`). `--seconds N` stops after N seconds, `--log FILE` saves a copy, `--port P` picks the port. Ctrl+C quits |
+| `monitor` | Shows the board's serial output without restarting it (`firmware/tools/monitor.py`); `--reset` restarts it through `espflash reset` first, so the output starts with the boot log. `--seconds N` stops after N seconds, `--log FILE` saves a copy, `--port P` picks the port. Ctrl+C quits |
 
 Run any of them without entering the shell with `devenv shell -- <command>`.
 
@@ -146,15 +146,39 @@ away when OTA (planned) writes `otadata`.
 
 ### Serial console
 
-`monitor` opens the port with DTR and RTS deasserted, which restarts the
-ESP32-S3 into a normal boot, so you always see the boot log. It is a small
-pyserial script rather than `espflash monitor`: on macOS, `espflash monitor`
-(even with `--no-reset`) leaves DTR asserted when it opens the port, which
-restarts the ESP32-S3 into its ROM download mode (`boot:0x0
-(DOWNLOAD(USB/UART0))`, "waiting for download") and nothing more is printed.
+`monitor` attaches to the running board without restarting it: it opens the
+port raw with HUPCL cleared and never sets DTR or RTS, so no reset edge
+reaches the chip, and output starts wherever the board is (the node prints a
+status line every 60 s). `monitor --reset` first restarts the board through
+`espflash reset`, the same reset espflash does after flashing, so the output
+starts with the boot log.
+
+Restart the board only through espflash. Restarting it by toggling DTR/RTS
+when the port is opened, which `monitor` used to do, left the USB console
+dead several times on macOS: the bootloader's log ran to `boot: Disabling RNG
+early entropy source...`, nothing followed, and the port answered nothing
+more (no console, no reset, no flashing) until the board was unplugged, while
+the node itself kept running. Ten `espflash reset` cycles and ten
+attach/detach cycles of the new `monitor` did not reproduce it (#62; the
+cause is not known). `espflash monitor` is not used either: on macOS it
+leaves DTR asserted, which restarts the ESP32-S3 into its ROM download mode
+(`boot:0x0 (DOWNLOAD(USB/UART0))`, "waiting for download").
 The cost is that backtraces are not decoded; decode one with
 `xtensa-esp32s3-elf-addr2line` from `firmware/.embuild` against
 `firmware/target/xtensa-esp32s3-espidf/release/asterism-<board>`.
+
+### Power saving is off
+
+No power saving of any kind runs on a board (AGENTS.md, rule 9):
+`firmware/sdkconfig.defaults` pins power management off (no automatic light
+sleep, no dynamic frequency scaling), no tickless idle, nothing powered down
+in light sleep, no Wi-Fi power management while disconnected, and a fixed
+160 MHz CPU. Wi-Fi modem sleep is a run-time setting: the platform turns it
+off when Wi-Fi starts, checks it every 10 s, switches it off again with a
+warning if anything turned it on, and the status line shows it (`Wi-Fi power
+save off`). The one exception, by the maintainer's decision of 2026-11-30,
+is the e-ink controller's own deep sleep between display updates, which
+protects the panel and cannot delay packets or audio.
 
 ### Settings and secrets
 

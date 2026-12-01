@@ -15,6 +15,18 @@ No platform is fully supported yet. The conformance harness's implemented
 scenarios (TOK-02, CLI-01, HAR-CALL-01) pass against the E290 over a LAN, but
 most of the catalog is still planned.
 
+## Requirements for every board port
+
+- **No power saving of any kind** (AGENTS.md, rule 9): Wi-Fi power save off
+  at run time and shown in the status line; power management, light sleep,
+  tickless idle, dynamic frequency scaling and radio power-down pinned off in
+  the board's sdkconfig, and checked in the effective `sdkconfig`. A panel
+  controller's own sleep between updates (the E290's e-ink) is the one
+  allowed exception.
+- **Restart only through espflash** (`monitor --reset`, `espflash reset`):
+  toggling DTR/RTS on the ESP32-S3's USB Serial/JTAG port has left the
+  console dead until the board was replugged (#62).
+
 ## Tested hardware
 
 Every row is one board running one firmware image, filled in only from
@@ -41,7 +53,7 @@ secrets file in the PR: replace node numbers with 123456, addresses with
    `flash <board>`, or a release's merged image at 0x0), and say which and
    how in the "Image" column. Record the date, the firmware version from the
    boot log and the commit.
-2. **Boot and Wi-Fi**: `monitor --seconds 60 --log boot.log`; paste the
+2. **Boot and Wi-Fi**: `monitor --reset --seconds 60 --log boot.log`; paste the
    lines with the chip, flash, PSRAM, `Wi-Fi: connected`, `UDP bound` and,
    with a node password, `registration: registered node …`.
 3. **Conformance on hardware**: `ASTERISM_DUT=<board>:<port>

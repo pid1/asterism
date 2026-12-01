@@ -297,7 +297,7 @@ impl Running {
             None => registration::describe(&RegState::Unregistered) + " (no password)",
         };
         info!(
-            "status: up {} s, ticks {} late>5ms {} max late {} us skipped {}, rx {} tx {} retransmits tx {} rx {}, send errors {}, log dropped {}, validation timeouts {}; registration {reg}",
+            "status: up {} s, ticks {} late>5ms {} max late {} us skipped {}, rx {} tx {} retransmits tx {} rx {}, send errors {}, log dropped {}, validation timeouts {}; registration {reg}; Wi-Fi power save {}",
             sys::now_ms() / 1000,
             st.ticks,
             st.late_ticks,
@@ -310,6 +310,7 @@ impl Running {
             st.send_errors,
             st.log_dropped,
             st.validation_timeouts,
+            wifi::power_save_status(),
         );
         if let Some(snap) = &st.snapshot {
             let c = &snap.counters;
