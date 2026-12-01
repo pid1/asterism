@@ -1,0 +1,20 @@
+[package]
+name = "asterism-plugin-ble-onboard"
+version.workspace = true
+description = "Asterism Bluetooth LE onboarding on ESP32 (NimBLE through esp-idf-svc): the GATT server, the onboarding thread, button and NVS; the profile and state machine are in asterism-ble-onboard"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+harness = false # no test harness on the device
+
+[dependencies]
+esp-idf-svc = { workspace = true, features = ["std"] }
+log.workspace = true
+anyhow.workspace = true
+asterism-platform-esp32.workspace = true
+asterism-ble-onboard.workspace = true
+asterism-plugin-reg-asl-http.workspace = true

@@ -1,0 +1,468 @@
+<!doctype html>
+<!--
+  Asterism setup page: onboarding over Bluetooth LE with Web Bluetooth.
+  One static file, no external fonts, scripts or analytics; nothing leaves
+  the browser except to the board over Bluetooth. The GATT profile is in
+  docs/ble-onboarding.md. BSD-3-Clause, like the rest of Asterism.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<meta name="color-scheme" content="light dark">
+<title>Asterism setup</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --fg: #1a1a1a;
+    --muted: #555b61;
+    --line: #c9cdd2;
+    --field: #ffffff;
+    --accent: #0b5cad;
+    --accent-fg: #ffffff;
+    --ok: #1d6b2c;
+    --bad: #a3261b;
+    --wait: #7a5200;
+    --card: #f4f5f7;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #121416;
+      --fg: #eceef0;
+      --muted: #a9afb5;
+      --line: #3b4046;
+      --field: #1c1f22;
+      --accent: #5aa2ec;
+      --accent-fg: #0b1420;
+      --ok: #6fcf7f;
+      --bad: #ff8a7d;
+      --wait: #f0c15a;
+      --card: #1c1f22;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 18px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 36rem; margin: 0 auto; padding: 16px 16px 48px; }
+  h1 { font-size: 1.6rem; margin: 8px 0 4px; }
+  h2 { font-size: 1.2rem; margin: 28px 0 8px; }
+  p { margin: 8px 0; }
+  .muted { color: var(--muted); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin: 12px 0; }
+  .status { display: flex; gap: 10px; align-items: baseline; font-weight: 600; }
+  .status .sym { width: 1.3em; text-align: center; flex: none; }
+  .ok { color: var(--ok); }
+  .bad { color: var(--bad); }
+  .wait { color: var(--wait); }
+  label { display: block; font-weight: 600; margin: 16px 0 4px; }
+  .hint { display: block; font-weight: 400; color: var(--muted); font-size: 0.9rem; }
+  input, select {
+    width: 100%; min-height: 48px; padding: 10px 12px; font: inherit;
+    color: var(--fg); background: var(--field);
+    border: 1px solid var(--line); border-radius: 8px;
+  }
+  input:focus, select:focus, button:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
+  input[aria-invalid="true"] { border: 2px solid var(--bad); }
+  .secret { display: flex; gap: 8px; }
+  .secret input { flex: 1; }
+  button {
+    min-height: 48px; min-width: 48px; padding: 10px 18px; font: inherit; font-weight: 600;
+    border-radius: 8px; border: 1px solid var(--accent); cursor: pointer;
+    background: var(--accent); color: var(--accent-fg);
+  }
+  button.plain { background: transparent; color: var(--accent); }
+  button:disabled { opacity: 0.5; cursor: default; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+  details { margin-top: 20px; }
+  summary { padding: 12px 0; cursor: pointer; font-weight: 600; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 8px 0 0; }
+  dt { color: var(--muted); }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Set up an Asterism node</h1>
+  <p class="muted">Sends Wi-Fi and node settings to your board over Bluetooth. Nothing is sent anywhere else.</p>
+
+  <div id="unsupported" class="card" hidden>
+    <div class="status bad"><span class="sym" aria-hidden="true">✕</span><span>Bluetooth not available in this browser</span></div>
+    <p id="unsupported-why"></p>
+  </div>
+
+  <section id="connect-step">
+    <h2>1. Connect</h2>
+    <p>Power the board. A new board advertises until it is set up; on a configured one, hold its button for 3 seconds to open a 5-minute window.</p>
+    <div class="card" role="status" aria-live="polite">
+      <div class="status" id="conn-status"><span class="sym" aria-hidden="true">○</span><span>Not connected</span></div>
+      <p id="conn-detail" class="muted"></p>
+    </div>
+    <div class="row">
+      <button id="connect" type="button">Connect to board</button>
+      <button id="disconnect" type="button" class="plain" hidden>Disconnect</button>
+    </div>
+  </section>
+
+  <section id="settings-step" hidden>
+    <h2>2. Settings</h2>
+    <p class="muted" id="settings-note"></p>
+    <form id="form" novalidate autocomplete="off">
+      <label for="wifi_ssid">Wi-Fi network name <span class="hint">2.4 GHz network, as written</span></label>
+      <input id="wifi_ssid" name="wifi_ssid" maxlength="32" autocapitalize="off" spellcheck="false">
+
+      <label for="wifi_pass">Wi-Fi passphrase <span class="hint">8 to 64 characters; leave empty for an open network on a new board</span></label>
+      <div class="secret"><input id="wifi_pass" name="wifi_pass" type="password" maxlength="64" autocapitalize="off" spellcheck="false"><button type="button" class="plain show" aria-controls="wifi_pass" aria-pressed="false">Show</button></div>
+
+      <label for="node_number">AllStarLink node number</label>
+      <input id="node_number" name="node_number" inputmode="numeric" pattern="[0-9]*" maxlength="10">
+
+      <label for="node_password">Node password <span class="hint">From the AllStarLink portal; without it the node runs unregistered (LAN only)</span></label>
+      <div class="secret"><input id="node_password" name="node_password" type="password" autocapitalize="off" spellcheck="false"><button type="button" class="plain show" aria-controls="node_password" aria-pressed="false">Show</button></div>
+
+      <label for="callsign">Callsign <span class="hint">Optional</span></label>
+      <input id="callsign" name="callsign" autocapitalize="characters" spellcheck="false">
+
+      <label for="iax_port">IAX2 port <span class="hint">Optional; default 4569. Must match the portal</span></label>
+      <input id="iax_port" name="iax_port" inputmode="numeric" pattern="[0-9]*" maxlength="5" placeholder="4569">
+
+      <details>
+        <summary>More settings</summary>
+        <label for="web_admin_password">Web page admin password <span class="hint">Optional; 12 to 128 characters</span></label>
+        <div class="secret"><input id="web_admin_password" name="web_admin_password" type="password" autocapitalize="off" spellcheck="false"><button type="button" class="plain show" aria-controls="web_admin_password" aria-pressed="false">Show</button></div>
+
+        <label for="link_allowlist">Link allowlist <span class="hint">Comma-separated node numbers allowed to link; empty: no change</span></label>
+        <input id="link_allowlist" name="link_allowlist" spellcheck="false">
+
+        <label for="nodes">Static node table <span class="hint">node=ip:port, comma-separated; your own nodes on your LAN</span></label>
+        <input id="nodes" name="nodes" spellcheck="false" autocapitalize="off">
+
+        <label for="dns_domain">DNS domain for node records <span class="hint">Default nodes.allstarlink.org</span></label>
+        <input id="dns_domain" name="dns_domain" spellcheck="false" autocapitalize="off">
+
+        <label for="allow_same_nat">Same-NAT rule</label>
+        <select id="allow_same_nat" name="allow_same_nat">
+          <option value="">No change</option><option value="true">On</option><option value="false">Off</option>
+        </select>
+
+        <label for="ble_boot_window">Bluetooth window after every power-on <span class="hint">For boards without a button</span></label>
+        <select id="ble_boot_window" name="ble_boot_window">
+          <option value="">No change</option><option value="true">On</option><option value="false">Off</option>
+        </select>
+
+        <div id="gpio-fields" hidden>
+          <label for="status_led_gpio">Status LED GPIO <span class="hint">Generic boards</span></label>
+          <input id="status_led_gpio" name="status_led_gpio" inputmode="numeric" maxlength="2">
+          <label for="button_gpio">Button GPIO <span class="hint">Generic boards; 0 is BOOT on most</span></label>
+          <input id="button_gpio" name="button_gpio" inputmode="numeric" maxlength="2">
+        </div>
+      </details>
+
+      <div class="card" role="alert" id="form-error" hidden>
+        <div class="status bad"><span class="sym" aria-hidden="true">✕</span><span id="form-error-text"></span></div>
+      </div>
+
+      <div class="row">
+        <button id="save" type="submit">Save to board</button>
+        <button id="close" type="button" class="plain">End Bluetooth window</button>
+      </div>
+    </form>
+  </section>
+
+  <section id="result-step" hidden>
+    <h2>3. Result</h2>
+    <div class="card" role="status" aria-live="polite">
+      <div class="status" id="wifi-status"><span class="sym" aria-hidden="true">…</span><span>Wi-Fi: waiting</span></div>
+      <div class="status" id="reg-status"><span class="sym" aria-hidden="true">…</span><span>Registration: waiting</span></div>
+      <dl id="result-details"></dl>
+    </div>
+  </section>
+
+  <p class="muted" style="margin-top:32px">iPhone and iPad: Safari has no Web Bluetooth. Use a native app or provision over USB (see the installation guide). Works in Chrome or Edge on Android, Windows, macOS, Linux and ChromeOS.</p>
+</main>
+<script>
+"use strict";
+(() => {
+  const uuid = (n) => "4937" + n.toString(16).padStart(4, "0") + "-a708-4ebb-a954-3b93f46381c4";
+  const SERVICE = uuid(1), INFO = uuid(2), SETTING = uuid(3), CONTROL = uuid(4), STATUS = uuid(5);
+  const PROFILE_VERSION = 1;
+  const FIELDS = {
+    wifi_ssid: 0x01, wifi_pass: 0x02, node_number: 0x03, node_password: 0x04, iax_port: 0x05,
+    callsign: 0x06, web_admin_password: 0x07, link_allowlist: 0x10, nodes: 0x11, dns_domain: 0x12,
+    allow_same_nat: 0x13, status_led_gpio: 0x20, button_gpio: 0x21, ble_boot_window: 0x22,
+  };
+  const NAMES = Object.fromEntries(Object.entries(FIELDS).map(([k, v]) => [v, k]));
+  const REQUIRED = ["wifi_ssid", "node_number"];
+  const CHUNK = 180;
+  const $ = (id) => document.getElementById(id);
+  const enc = new TextEncoder(), dec = new TextDecoder();
+
+  let device = null, chars = {}, info = {}, busy = false;
+
+  function show(el, cls, sym, text) {
+    el.className = "status " + cls;
+    el.children[0].textContent = sym;
+    el.children[1].textContent = text;
+  }
+  const connStatus = (cls, sym, text, detail = "") => {
+    show($("conn-status"), cls, sym, text);
+    $("conn-detail").textContent = detail;
+  };
+
+  function tlv(view) {
+    const b = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+    const out = [];
+    for (let i = 0; i + 2 <= b.length;) {
+      const tag = b[i], n = b[i + 1];
+      if (i + 2 + n > b.length) break;
+      out.push([tag, b.slice(i + 2, i + 2 + n)]);
+      i += 2 + n;
+    }
+    return out;
+  }
+  const u16 = (v) => v[0] | (v[1] << 8);
+  const ip = (v) => v.length === 4 ? Array.from(v).join(".")
+    : v.length === 16 ? Array.from({ length: 8 }, (_, i) => ((v[2 * i] << 8) | v[2 * i + 1]).toString(16)).join(":") : "?";
+
+  function decodeInfo(view) {
+    const r = {};
+    for (const [t, v] of tlv(view)) {
+      if (t === 1) r.version = v[0];
+      else if (t === 2) r.firmware = dec.decode(v);
+      else if (t === 3) r.board = dec.decode(v);
+      else if (t === 4) r.pairing = v[0] === 1 ? "passkey" : "button";
+      else if (t === 5) r.provisioned = v[0] === 1;
+      else if (t === 6) r.fields = Array.from(v).map((b) => NAMES[b]).filter(Boolean);
+    }
+    return r;
+  }
+  function decodeStatus(view) {
+    const r = {};
+    for (const [t, v] of tlv(view)) {
+      if (t === 0x10) r.session = v[0];
+      else if (t === 0x11) r.error = { code: v[0], field: NAMES[v[1]] };
+      else if (t === 0x12) r.errorText = dec.decode(v);
+      else if (t === 0x15) r.window = u16(v);
+      else if (t === 0x20) r.wifi = v[0];
+      else if (t === 0x21) r.wifiReason = u16(v);
+      else if (t === 0x22) r.address = ip(v);
+      else if (t === 0x30) r.reg = v[0];
+      else if (t === 0x31) r.regFailure = v[0];
+      else if (t === 0x32) r.publicAddress = ip(v);
+      else if (t === 0x33) r.publicPort = u16(v);
+    }
+    return r;
+  }
+
+  if (!("bluetooth" in navigator)) {
+    $("unsupported").hidden = false;
+    $("unsupported-why").textContent = window.isSecureContext
+      ? "Use Chrome or Edge on Android, Windows, macOS, Linux or ChromeOS. On iPhone and iPad, Safari has no Web Bluetooth: use a native app or provision over USB."
+      : "Web Bluetooth needs a secure page: open this page over https (or from localhost).";
+    $("connect").disabled = true;
+  }
+
+  async function readStatus() { return decodeStatus(await chars.status.readValue()); }
+
+  async function attach() {
+    connStatus("wait", "…", "Connecting", "If asked, pair: type the passkey shown on the board's screen.");
+    const server = await device.gatt.connect();
+    const svc = await server.getPrimaryService(SERVICE);
+    for (const [k, u] of [["info", INFO], ["setting", SETTING], ["control", CONTROL], ["status", STATUS]]) {
+      chars[k] = await svc.getCharacteristic(u);
+    }
+    info = decodeInfo(await chars.info.readValue());
+    if (info.version !== PROFILE_VERSION) {
+      throw new Error("This board speaks a newer setup profile (version " + info.version + "). Use an updated setup page.");
+    }
+    // The first protected read makes the browser pair.
+    let st = await readStatus();
+    for (let i = 0; st.session === 0 && i < 120; i++) {
+      connStatus("wait", "…", "Waiting for the button", "Press the button on the board once to allow this connection.");
+      await new Promise((r) => setTimeout(r, 1000));
+      st = await readStatus();
+    }
+    if (st.session !== 1 && st.session !== undefined) {
+      if (st.session === 0) throw new Error("The board did not see a button press.");
+    }
+    const how = info.pairing === "passkey" ? "Paired with the passkey shown on the board." : "Allowed by a button press on the board.";
+    connStatus("ok", "✓", "Connected to " + (device.name || "board"), (info.board || "") + ", firmware " + (info.firmware || "?") + ". " + how);
+    return st;
+  }
+
+  function describeError(e) {
+    const m = String(e && e.message || e);
+    if (/User cancelled|chooser/i.test(m)) return "No board was chosen.";
+    if (/authenticat|encrypt|pair/i.test(m)) return "Pairing did not complete. Check the passkey and try again.";
+    if (/disconnected|not connected|GATT Server/i.test(m)) return "The board disconnected. Is its Bluetooth window still open?";
+    return m;
+  }
+
+  $("connect").addEventListener("click", async () => {
+    try {
+      device = await navigator.bluetooth.requestDevice({ filters: [{ services: [SERVICE] }] });
+      device.addEventListener("gattserverdisconnected", () => {
+        if (!busy) connStatus("", "○", "Not connected", "");
+        $("disconnect").hidden = true;
+      });
+      await attach();
+      $("disconnect").hidden = false;
+      $("settings-step").hidden = false;
+      $("gpio-fields").hidden = !(info.fields || []).includes("button_gpio");
+      $("settings-note").textContent = info.provisioned
+        ? "This board is set up. Fill in only what you want to change; empty fields keep their current value."
+        : "This board is new: Wi-Fi network, passphrase and node number are required.";
+    } catch (e) {
+      connStatus("bad", "✕", "Not connected", describeError(e));
+    }
+  });
+
+  $("disconnect").addEventListener("click", () => device && device.gatt.disconnect());
+
+  for (const b of document.querySelectorAll("button.show")) {
+    b.addEventListener("click", () => {
+      const input = $(b.getAttribute("aria-controls"));
+      const showing = input.type === "text";
+      input.type = showing ? "password" : "text";
+      b.textContent = showing ? "Show" : "Hide";
+      b.setAttribute("aria-pressed", String(!showing));
+    });
+  }
+
+  function formError(text, field) {
+    for (const el of document.querySelectorAll("[aria-invalid]")) {
+      el.removeAttribute("aria-invalid");
+      el.removeAttribute("aria-describedby");
+    }
+    const old = $("field-error");
+    if (old) old.remove();
+    $("form-error").hidden = !text;
+    $("form-error-text").textContent = text || "";
+    if (field && $(field)) {
+      // The same message under the field itself, read out with it.
+      const p = document.createElement("p");
+      p.id = "field-error";
+      p.className = "status bad";
+      p.innerHTML = '<span class="sym" aria-hidden="true">✕</span><span></span>';
+      p.children[1].textContent = text;
+      const box = $(field).closest(".secret") || $(field);
+      box.after(p);
+      $(field).setAttribute("aria-describedby", "field-error");
+      $(field).setAttribute("aria-invalid", "true");
+      if (field !== "wifi_ssid" && $(field).closest("details")) $(field).closest("details").open = true;
+      $(field).focus();
+    }
+  }
+
+  async function writeField(key, value) {
+    const raw = enc.encode(value);
+    for (let i = 0; i === 0 || i < raw.length; i += CHUNK) {
+      const chunk = raw.slice(i, i + CHUNK);
+      const msg = new Uint8Array(2 + chunk.length);
+      msg[0] = FIELDS[key]; msg[1] = i === 0 ? 0 : 1; msg.set(chunk, 2);
+      await chars.setting.writeValueWithResponse(msg);
+      msg.fill(0);
+    }
+  }
+
+  async function refused(e) {
+    try {
+      const st = await readStatus();
+      if (st.errorText) return { text: st.errorText, field: st.error && st.error.field };
+    } catch (_) { /* fall through */ }
+    return { text: describeError(e) };
+  }
+
+  $("form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    if (busy) return;
+    formError("");
+    const values = {};
+    for (const key of Object.keys(FIELDS)) {
+      const el = $(key);
+      if (!el || (el.closest("#gpio-fields") && $("gpio-fields").hidden)) continue;
+      const v = el.value;
+      if (v !== "" || (key === "wifi_pass" && !info.provisioned)) values[key] = key === "callsign" ? v.trim().toUpperCase() : v;
+    }
+    if (!info.provisioned) {
+      for (const k of REQUIRED) if (!values[k]) return formError("This field is required on a new board.", k);
+    }
+    if (!Object.keys(values).length) return formError("Nothing to save: fill in at least one field.");
+    busy = true;
+    $("save").disabled = true;
+    try {
+      for (const [k, v] of Object.entries(values)) {
+        connStatus("wait", "…", "Sending", k.replace(/_/g, " "));
+        try { await writeField(k, v); } catch (e) { const r = await refused(e); throw Object.assign(new Error(r.text), { field: r.field || k }); }
+      }
+      connStatus("wait", "…", "Saving", "Checking and storing the settings.");
+      try { await chars.control.writeValueWithResponse(Uint8Array.of(1)); } catch (e) { const r = await refused(e); throw Object.assign(new Error(r.text), { field: r.field }); }
+      for (const k of ["wifi_pass", "node_password", "web_admin_password"]) $(k).value = "";
+      connStatus("wait", "…", "Saved, restarting", "The board restarts with the new settings. Reconnecting…");
+      await awaitResult();
+    } catch (e) {
+      formError(e.message || describeError(e), e.field);
+      connStatus("bad", "✕", "Not saved", "Nothing was changed on the board.");
+    } finally {
+      busy = false;
+      $("save").disabled = false;
+    }
+  });
+
+  $("close").addEventListener("click", async () => {
+    try {
+      await chars.control.writeValueWithResponse(Uint8Array.of(3));
+      connStatus("", "○", "Window closed", "Bluetooth is off on the board until the next long press.");
+    } catch (e) {
+      connStatus("bad", "✕", "Could not close", describeError(e));
+    }
+  });
+
+  const WIFI = { 0: ["", "—", "Wi-Fi: not configured"], 1: ["wait", "…", "Wi-Fi: joining"], 2: ["ok", "✓", "Wi-Fi: connected"], 3: ["bad", "✕", "Wi-Fi: could not join"] };
+  const REG = { 0: ["", "—", "Registration: off (no node password)"], 1: ["wait", "…", "Registration: waiting for the server"], 2: ["ok", "✓", "Registered with AllStarLink"], 3: ["bad", "✕", "Registration failed"] };
+  const REASONS = { 15: "wrong passphrase?", 202: "wrong passphrase?", 204: "wrong passphrase?", 201: "network not found" };
+
+  function showResult(st) {
+    $("result-step").hidden = false;
+    show($("wifi-status"), ...(WIFI[st.wifi] || WIFI[1]));
+    show($("reg-status"), ...(REG[st.reg] || REG[1]));
+    const rows = [];
+    if (st.address) rows.push(["Address on your network", st.address]);
+    if (st.wifiReason !== undefined) rows.push(["Wi-Fi reason", st.wifiReason + (REASONS[st.wifiReason] ? " (" + REASONS[st.wifiReason] + ")" : "")]);
+    if (st.regFailure) rows.push(["Registration", st.regFailure === 1 ? "server unreachable" : "refused by the server"]);
+    if (st.publicAddress) rows.push(["Server sees", st.publicAddress + (st.publicPort ? ":" + st.publicPort : "")]);
+    const dl = $("result-details");
+    dl.replaceChildren(...rows.flatMap(([k, v]) => {
+      const dt = document.createElement("dt"); dt.textContent = k;
+      const dd = document.createElement("dd"); dd.textContent = v;
+      return [dt, dd];
+    }));
+  }
+
+  async function awaitResult() {
+    const end = Date.now() + 120000;
+    while (Date.now() < end) {
+      await new Promise((r) => setTimeout(r, 3000));
+      try { await attach(); break; } catch (_) { /* still restarting */ }
+    }
+    if (!device.gatt.connected) throw new Error("Could not reconnect after the restart. Check the board's screen or serial log.");
+    while (Date.now() < end) {
+      const st = await readStatus();
+      showResult(st);
+      if (st.wifi === 3 || (st.wifi === 2 && st.reg !== 1)) {
+        connStatus(st.wifi === 2 ? "ok" : "bad", st.wifi === 2 ? "✓" : "✕", st.wifi === 2 ? "Set up" : "Wi-Fi failed", st.wifi === 2 ? "Done. You can disconnect." : "Check the network name and passphrase, then save again.");
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  }
+})();
+</script>
+</body>
+</html>

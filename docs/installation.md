@@ -4,9 +4,11 @@ Asterism is in early development. This page covers two ways onto a board:
 flashing a release image with Python alone, or building from source. No
 release has been published yet; the release workflow builds the generic
 ESP32-S3 image, which has not yet been verified on hardware (see
-[ESP32-S3, generic](platforms/esp32-s3-generic.md)). Installing from a
-browser or from your phone is planned. If you use an AI coding agent, it can
-do all of this for you: see [Install with your AI agent](agent-install.md).
+[ESP32-S3, generic](platforms/esp32-s3-generic.md)). Once the firmware is
+on the board, the settings can also go in over Bluetooth instead of USB
+([Settings over Bluetooth](#settings-over-bluetooth)); flashing itself still
+needs USB. If you use an AI coding agent, it can do all of this for you: see
+[Install with your AI agent](agent-install.md).
 
 ## What you need
 
@@ -125,6 +127,33 @@ password back. Encrypted storage is planned for release builds.
 | `flash e290 --no-provision` | Flashes the app only; the settings already on the board stay |
 | `provision` | Writes the settings again without rebuilding or touching the app |
 | `flash-phrases <bank>` | Writes an announcement phrase bank into the `phrases` partition (0x620000); `--erase` removes it |
+
+## Settings over Bluetooth
+
+Instead of `provision`, a board can take its settings over Bluetooth LE
+([how it works](ble-onboarding.md)). **Not yet run on a board**: until it
+has been, USB provisioning is the tested route.
+
+1. Flash without provisioning (`flash e290 --no-provision`, or a release
+   image), or erase the settings. A board without settings advertises as
+   `Asterism-XXXX` until it is set up. On a configured board, hold the
+   button for 3 seconds (E290: the button that is not BOOT; generic: the
+   one set by `button_gpio`) to open a 5-minute window.
+2. Open the [setup page](setup/index.html) in Chrome or Edge (Android,
+   Windows, macOS, Linux, ChromeOS; it must be served over https), or run
+   `firmware/tools/ble_onboard.py setup` (see the profile page).
+3. Pair: type the passkey from the E290's screen, or, on a board without a
+   display, press its button once when asked.
+4. Enter the Wi-Fi network, passphrase, node number and node password, and
+   save. The board checks them, stores them, restarts, and the page shows
+   whether Wi-Fi joined and registration worked.
+
+iPhone and iPad: Safari has no Web Bluetooth, so use USB provisioning (or
+the planned native app).
+
+On a board without a display, anyone within Bluetooth range during the
+window could intercept what you send; see
+[Security](security.md#bluetooth-onboarding).
 
 ## What a good boot looks like
 

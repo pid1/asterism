@@ -1,0 +1,4 @@
+# For firmware/tools/ble_onboard.py, the Bluetooth onboarding reference
+# client. Pinned; install into a virtual environment:
+#   python3 -m venv .venv && .venv/bin/pip install -r firmware/tools/requirements-ble.txt
+bleak==0.22.3

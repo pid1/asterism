@@ -112,6 +112,8 @@ KEYS: dict[str, tuple[str, str, bool]] = {
     # signed with the board's key, then clears both keys.
     "ota_url": ("ota_url", "string", False),
     "ota_allow_older": ("ota_older", "u8", False),
+    "button_gpio": ("button_gpio", "u8", False),
+    "ble_boot_window": ("ble_boot_window", "u8", False),
 }
 # The web UI's admin password. `web_admin_password` in secrets.toml is never
 # written as text: provision stores the same salted record the firmware's web
@@ -385,7 +387,7 @@ def read_nvs(offset: int, size: int, port: str | None, flasher: str, out: Path) 
 
 
 # u8 keys written as 1 or 0 from true/false.
-BOOL_KEYS = ("echo_test", "test_may_command", "allow_same_nat", "announce", "webui", "ota_allow_older")
+BOOL_KEYS = ("echo_test", "test_may_command", "allow_same_nat", "announce", "webui", "ota_allow_older", "ble_boot_window")
 BOOL_WORDS = ("1", "0", "true", "false", "yes", "no", "on", "off")
 # Most entries in `nodes` (MAX_NODE_TABLE in the firmware's config.rs).
 MAX_NODE_TABLE = 16
@@ -406,6 +408,9 @@ RESERVED_USERNAMES = ("radio", "allstar-public")
 # GPIOs the generic ESP32-S3 build accepts for `status_led_gpio` (see
 # firmware/asterism-esp32s3-generic/src/board.rs).
 LED_GPIOS = {1, 2, *range(4, 19), 21, *range(38, 43), 47, 48}
+# GPIOs it accepts for `button_gpio`: the same, plus GPIO0 (the BOOT button
+# on most boards).
+BUTTON_GPIOS = {0, *LED_GPIOS}
 
 # Asked for when missing: (key, prompt, hidden, default).
 REQUIRED = [
@@ -761,10 +766,16 @@ def validate(values: dict[str, str]) -> list[str]:
             errs.append("ota_url must be an http:// or https:// URL (at most 500 characters)")
     if "ota_allow_older" in values and "ota_url" not in values:
         errs.append("ota_allow_older goes with ota_url")
-    if "status_led_gpio" in values:
-        g = values["status_led_gpio"].strip()
-        if not (g.isascii() and g.isdigit() and int(g) in LED_GPIOS):
-            errs.append("status_led_gpio must be one of " + ",".join(map(str, sorted(LED_GPIOS))))
+    gpios = {}
+    for k, allowed in (("status_led_gpio", LED_GPIOS), ("button_gpio", BUTTON_GPIOS)):
+        if k in values:
+            g = values[k].strip()
+            if g.isascii() and g.isdigit() and int(g) in allowed:
+                gpios[k] = int(g)
+            else:
+                errs.append(f"{k} must be one of " + ",".join(map(str, sorted(allowed))))
+    if len(gpios) == 2 and gpios["status_led_gpio"] == gpios["button_gpio"]:
+        errs.append("button_gpio and status_led_gpio must be different GPIOs")
     if "announce_mode" in values and values["announce_mode"] not in ("local", "all"):
         errs.append("announce_mode must be local or all")
     for k in BOOL_KEYS:
@@ -938,7 +949,7 @@ def nvs_rows(values: dict[str, str], clients: list[ClientTable]) -> list[list[st
             v = "1" if truthy(v) else "0"
         elif k in NODE_LISTS or k == "nodes":
             v = ",".join(split_list(v))
-        elif k == "status_led_gpio":
+        elif k in ("status_led_gpio", "button_gpio"):
             v = str(int(v))
         rows.append([nvs_key, "data", enc, v])
     for n, c in enumerate(clients):
