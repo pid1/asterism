@@ -1,0 +1,22 @@
+[package]
+name = "asterism-plugin-webui"
+version.workspace = true
+description = "Asterism LAN web UI, platform-independent part: routing, LAN-only check, sessions and CSRF, admin password hashing, settings schema, config export and import, HTML pages"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.80"
+categories = ["embedded", "no-std", "web-programming::http-server"]
+keywords = ["allstarlink", "ham-radio", "no-std", "web-ui"]
+
+[dependencies]
+asterism-core = { path = "../asterism-core" }
+asterism-plugin-auth-asl-node = { path = "../asterism-plugin-auth-asl-node" }
+asterism-plugin-lookup-asl-dns = { path = "../asterism-plugin-lookup-asl-dns" }
+asterism-plugin-reg-asl-http = { path = "../asterism-plugin-reg-asl-http" }
+hmac = { version = "0.12", default-features = false }
+sha2 = { version = "0.10", default-features = false }
+
+[build-dependencies]
+# Gzips assets/ into OUT_DIR at build time; nothing of it is linked.
+flate2 = "1"

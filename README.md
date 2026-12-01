@@ -67,6 +67,12 @@ Today:
 
 Built but not yet verified on hardware:
 
+- **A web UI on your local network**: an open status page, and settings,
+  config export and import and the admin password behind a login. It
+  answers only private and link-local addresses. **Its admin password
+  starts as `asterism`: change it first** (every page warns until you do).
+  See [the web UI](docs/configuration.md#the-web-ui).
+
 - **An e-ink status screen** on the E290 (callsign, node number,
   registration, address, links and who was last heard), off by default
   behind the firmware's `display` feature until it has run on a board. See
@@ -78,8 +84,7 @@ Planned:
   list and tools exist; the voice clips do not yet).
 - **Encrypted settings storage**, flash encryption and Secure Boot for
   release builds.
-- **Onboards from your phone** over Bluetooth, with a LAN-only web page for
-  later changes.
+- **Onboards from your phone** over Bluetooth.
 - **Updates itself** with signed A/B firmware images, only when you ask.
 
 ## What it looks like

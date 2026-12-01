@@ -1,0 +1,956 @@
+//! The device settings: one schema for the settings page, validation and
+//! config export and import.
+//!
+//! The keys, NVS keys and NVS types are those `firmware/tools/provision.py`
+//! writes (a test compares them with its `KEYS` table), so a setting saved
+//! here is stored exactly as provisioning would store it, and the firmware
+//! reads both the same way at boot. Values are checked with the same rules
+//! as `provision` and the firmware's `DeviceConfig::check`.
+//!
+//! Secrets (`wifi_pass`, `node_password`, `test_client_secret`) are
+//! write-only: this module holds only whether each is set, never its value,
+//! and neither the pages nor an export ever contain one.
+
+use alloc::collections::BTreeMap;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+
+use asterism_core::lookup::{is_node_number, parse_node_table};
+use asterism_plugin_reg_asl_http::json;
+
+use crate::form::Form;
+
+/// Default IAX2 port.
+pub const DEFAULT_IAX_PORT: u16 = 4569;
+/// Most entries in the `nodes` table (the firmware's `MAX_NODE_TABLE`).
+pub const MAX_NODE_TABLE: usize = 16;
+/// Longest text value stored (as `provision` allows).
+pub const MAX_TEXT: usize = 1000;
+/// GPIOs the generic build accepts for `status_led_gpio`.
+pub const LED_GPIOS: [u8; 25] = [
+    1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 21, 38, 39, 40, 41, 42, 47, 48,
+];
+/// Export format name.
+pub const EXPORT_FORMAT: &str = "asterism-config";
+/// Export schema version. Raise it when a key changes meaning; import
+/// refuses any other version.
+pub const EXPORT_VERSION: u64 = 1;
+/// NVS key of the admin password record (not a provisioning key).
+pub const ADMIN_NVS_KEY: &str = "webui_admin";
+
+/// What kind of value a setting holds, and how it is stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// NVS string.
+    Text,
+    /// NVS string, write-only in the UI.
+    Secret,
+    /// NVS u16, 1 to 65535.
+    Port,
+    /// NVS u8, 1 or 0.
+    Flag {
+        /// Value when not stored.
+        default: bool,
+    },
+    /// NVS u8, one of [`LED_GPIOS`].
+    Gpio,
+}
+
+impl Kind {
+    /// The NVS type `provision.py` uses for it.
+    pub fn nvs_type(self) -> &'static str {
+        match self {
+            Kind::Text | Kind::Secret => "string",
+            Kind::Port => "u16",
+            Kind::Flag { .. } | Kind::Gpio => "u8",
+        }
+    }
+}
+
+/// Groups on the settings page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Section {
+    /// Wi-Fi.
+    WiFi,
+    /// Node identity and registration.
+    Node,
+    /// Links and lookups.
+    Links,
+    /// The LAN test client.
+    TestClient,
+    /// Board and web UI.
+    Device,
+}
+
+impl Section {
+    /// Every section, in page order.
+    pub const ALL: [Section; 5] = [
+        Section::WiFi,
+        Section::Node,
+        Section::Links,
+        Section::TestClient,
+        Section::Device,
+    ];
+
+    /// Heading.
+    pub fn title(self) -> &'static str {
+        match self {
+            Section::WiFi => "Wi-Fi",
+            Section::Node => "Node",
+            Section::Links => "Links",
+            Section::TestClient => "Test client",
+            Section::Device => "Device",
+        }
+    }
+}
+
+/// One setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Field {
+    /// Name in `secrets.toml`, forms and exports.
+    pub name: &'static str,
+    /// Key in NVS (at most 15 characters).
+    pub nvs: &'static str,
+    /// Kind of value.
+    pub kind: Kind,
+    /// Must be set for the node to start.
+    pub required: bool,
+    /// Label on the page.
+    pub label: &'static str,
+    /// One line of help.
+    pub help: &'static str,
+    /// Group.
+    pub section: Section,
+}
+
+macro_rules! field {
+    ($name:literal, $nvs:literal, $kind:expr, $req:literal, $sec:ident, $label:literal, $help:literal) => {
+        Field {
+            name: $name,
+            nvs: $nvs,
+            kind: $kind,
+            required: $req,
+            label: $label,
+            help: $help,
+            section: Section::$sec,
+        }
+    };
+}
+
+/// Every setting, in page order. Client accounts (issue #27) are not here:
+/// they get a page of their own.
+pub const FIELDS: &[Field] = &[
+    field!("wifi_ssid", "wifi_ssid", Kind::Text, true, WiFi, "Network name (SSID)",
+        "The 2.4 GHz network the node joins, at most 32 bytes."),
+    field!("wifi_pass", "wifi_pass", Kind::Secret, false, WiFi, "Passphrase",
+        "8 to 64 characters. Tick \u{201c}Open network\u{201d} for a network without one."),
+    field!("node_number", "node_number", Kind::Text, true, Node, "Node number",
+        "Your AllStarLink node number, 1 to 10 digits."),
+    field!("node_password", "node_password", Kind::Secret, false, Node, "Node password",
+        "From the AllStarLink portal. Without it the node runs unregistered, reachable on this network only."),
+    field!("iax_port", "iax_port", Kind::Port, false, Node, "IAX2 port",
+        "UDP port, 4569 when empty. Must match the port on the node's server record in the portal."),
+    field!("callsign", "callsign", Kind::Text, false, Node, "Callsign",
+        "Stored; not used yet."),
+    field!("link_allowlist", "link_allow", Kind::Text, false, Links, "Link allowlist",
+        "Comma-separated node numbers. When set, only these nodes may link, in either direction. Empty: any node."),
+    field!("nodes", "nodes", Kind::Text, false, Links, "Static node table",
+        "Comma-separated node=ip:port entries for your own nodes on this network, at most 16. Consulted before DNS."),
+    field!("dns_domain", "dns_domain", Kind::Text, false, Links, "DNS zone for node records",
+        "Empty: nodes.allstarlink.org."),
+    field!("allow_same_nat", "same_nat", Kind::Flag { default: true }, false, Links, "Same-NAT rule",
+        "Accept a link from this network for a node registered at this node's own public address. Any device here could then claim to be such a node."),
+    field!("test_client_user", "test_user", Kind::Text, false, TestClient, "Username",
+        "One MD5 IAX client for testing on this network. Not radio or allstar-public."),
+    field!("test_client_secret", "test_secret", Kind::Secret, false, TestClient, "Secret",
+        "At least 24 random characters. Username and secret go together."),
+    field!("test_may_command", "test_may_cmd", Kind::Flag { default: false }, false, TestClient, "May run DTMF commands",
+        "Lets the test client link and unlink nodes (*1, *2, *3, *70, *76)."),
+    field!("echo_test", "echo_test", Kind::Flag { default: false }, false, TestClient, "Echo test leg",
+        "Testing only: a single caller hears itself 1 s after it stops talking."),
+    field!("status_led_gpio", "status_led_gpio", Kind::Gpio, false, Device, "Status LED GPIO",
+        "Generic build only: the GPIO of a plain status LED. Empty: no LED and no pin touched."),
+    field!("webui", "webui", Kind::Flag { default: true }, false, Device, "Web UI",
+        "This page. Turned off, it stays off until it is turned on again with provision over USB."),
+];
+
+/// The field named `name`.
+pub fn field(name: &str) -> Option<&'static Field> {
+    FIELDS.iter().find(|f| f.name == name)
+}
+
+/// Whether a secret is stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecretState {
+    /// Not stored.
+    NotSet,
+    /// Stored, and empty (an open Wi-Fi network).
+    Empty,
+    /// Stored, not empty.
+    Set,
+}
+
+/// A stored value as the UI knows it. Secrets carry only their state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Value {
+    /// Text.
+    Text(String),
+    /// A secret's state.
+    Secret(SecretState),
+    /// A port.
+    Port(u16),
+    /// A flag.
+    Flag(bool),
+    /// A GPIO number.
+    Gpio(u8),
+}
+
+/// The settings as stored: a field is absent when it is not stored.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Settings {
+    values: BTreeMap<&'static str, Value>,
+}
+
+/// One NVS write.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Write {
+    /// Store a string.
+    Str(&'static str, String),
+    /// Store a u16.
+    U16(&'static str, u16),
+    /// Store a u8.
+    U8(&'static str, u8),
+    /// Remove the key.
+    Erase(&'static str),
+}
+
+impl core::fmt::Debug for Write {
+    /// Key names only: a write may carry a secret.
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Write::Str(k, _) => write!(f, "Str({k}, ..)"),
+            Write::U16(k, v) => write!(f, "U16({k}, {v})"),
+            Write::U8(k, v) => write!(f, "U8({k}, {v})"),
+            Write::Erase(k) => write!(f, "Erase({k})"),
+        }
+    }
+}
+
+impl Write {
+    /// The NVS key written.
+    pub fn key(&self) -> &'static str {
+        match self {
+            Write::Str(k, _) | Write::U16(k, _) | Write::U8(k, _) | Write::Erase(k) => k,
+        }
+    }
+}
+
+/// A problem with a setting. Messages never contain values.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Problem {
+    /// The field, or `""` for the whole form.
+    pub field: &'static str,
+    /// What is wrong.
+    pub message: String,
+}
+
+fn problem(field: &'static str, message: &str) -> Problem {
+    Problem {
+        field,
+        message: message.to_string(),
+    }
+}
+
+impl Settings {
+    /// No settings stored.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Records a stored value (used by the platform when loading).
+    pub fn set(&mut self, name: &str, v: Value) {
+        if let Some(f) = field(name) {
+            self.values.insert(f.name, v);
+        }
+    }
+
+    /// Forgets a value (not stored).
+    pub fn unset(&mut self, name: &str) {
+        self.values.remove(name);
+    }
+
+    /// The stored value of `name`.
+    pub fn get(&self, name: &str) -> Option<&Value> {
+        self.values.get(name)
+    }
+
+    /// Text value, if stored and not empty.
+    pub fn text(&self, name: &str) -> Option<&str> {
+        match self.values.get(name) {
+            Some(Value::Text(t)) if !t.is_empty() => Some(t),
+            _ => None,
+        }
+    }
+
+    /// A flag's value, or its default.
+    pub fn flag(&self, name: &str) -> bool {
+        match (self.values.get(name), field(name).map(|f| f.kind)) {
+            (Some(Value::Flag(b)), _) => *b,
+            (_, Some(Kind::Flag { default })) => default,
+            _ => false,
+        }
+    }
+
+    /// The IAX2 port.
+    pub fn iax_port(&self) -> u16 {
+        match self.values.get("iax_port") {
+            Some(Value::Port(p)) => *p,
+            _ => DEFAULT_IAX_PORT,
+        }
+    }
+
+    /// A secret's state.
+    pub fn secret(&self, name: &str) -> SecretState {
+        match self.values.get(name) {
+            Some(Value::Secret(s)) => *s,
+            _ => SecretState::NotSet,
+        }
+    }
+
+    /// A GPIO setting.
+    pub fn gpio(&self, name: &str) -> Option<u8> {
+        match self.values.get(name) {
+            Some(Value::Gpio(g)) => Some(*g),
+            _ => None,
+        }
+    }
+
+    /// The writes that turn `self` into `next` (secrets are written by the
+    /// caller, which alone has their new values).
+    fn diff(&self, next: &Settings) -> Vec<Write> {
+        let mut out = Vec::new();
+        for f in FIELDS {
+            if f.kind == Kind::Secret {
+                continue;
+            }
+            let (a, b) = (self.values.get(f.name), next.values.get(f.name));
+            if a == b {
+                continue;
+            }
+            out.push(match b {
+                None => Write::Erase(f.nvs),
+                Some(Value::Text(t)) => Write::Str(f.nvs, t.clone()),
+                Some(Value::Port(p)) => Write::U16(f.nvs, *p),
+                Some(Value::Flag(v)) => Write::U8(f.nvs, u8::from(*v)),
+                Some(Value::Gpio(g)) => Write::U8(f.nvs, *g),
+                Some(Value::Secret(_)) => continue,
+            });
+        }
+        out
+    }
+}
+
+/// Splits a list on commas and whitespace (as `provision` does).
+fn split_list(v: &str) -> Vec<&str> {
+    v.split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|e| !e.is_empty())
+        .collect()
+}
+
+fn normalise(name: &str, v: &str) -> String {
+    match name {
+        "link_allowlist" | "nodes" => split_list(v).join(","),
+        _ => v.trim().to_string(),
+    }
+}
+
+/// Checks a whole set of settings, as the firmware will at boot. Problems
+/// name fields, never values.
+pub fn validate(s: &Settings) -> Vec<Problem> {
+    let mut out = Vec::new();
+    match s.text("wifi_ssid") {
+        None => out.push(problem("wifi_ssid", "The network name is required.")),
+        Some(v) if v.len() > 32 => out.push(problem(
+            "wifi_ssid",
+            "The network name is longer than 32 bytes.",
+        )),
+        _ => {}
+    }
+    match s.text("node_number") {
+        Some(n) if is_node_number(n) => {}
+        _ => out.push(problem(
+            "node_number",
+            "The node number must be 1 to 10 digits.",
+        )),
+    }
+    if let Some(Value::Port(0)) = s.get("iax_port") {
+        out.push(problem("iax_port", "The port must be 1 to 65535."));
+    }
+    let user = s.text("test_client_user");
+    let secret = s.secret("test_client_secret") == SecretState::Set;
+    if user.is_some() != secret {
+        out.push(problem(
+            "test_client_user",
+            "The test client's username and secret go together: set both or neither.",
+        ));
+    }
+    if matches!(user, Some("radio" | "allstar-public")) {
+        out.push(problem("test_client_user", "The username must not be radio or allstar-public: those belong to node links and web logins."));
+    }
+    if let Some(v) = s.text("link_allowlist") {
+        if !split_list(v).iter().all(|n| is_node_number(n)) {
+            out.push(problem(
+                "link_allowlist",
+                "The allowlist must be comma-separated node numbers.",
+            ));
+        }
+    }
+    if let Some(v) = s.text("nodes") {
+        if let Err(e) = parse_node_table(v, MAX_NODE_TABLE) {
+            let mut m = String::from("The static node table is not valid: ");
+            m.push_str(&e.to_string());
+            m.push('.');
+            out.push(Problem {
+                field: "nodes",
+                message: m,
+            });
+        }
+    }
+    if let Some(d) = s.text("dns_domain") {
+        if !asterism_plugin_lookup_asl_dns::valid_domain(d) {
+            out.push(problem("dns_domain", "The DNS zone is not a DNS name."));
+        }
+    }
+    if let Some(g) = s.gpio("status_led_gpio") {
+        if !LED_GPIOS.contains(&g) {
+            out.push(problem("status_led_gpio", "That GPIO is not available for the LED: use 1, 2, 4 to 18, 21, 38 to 42, 47 or 48."));
+        }
+    }
+    for f in FIELDS {
+        if let Some(Value::Text(t)) = s.get(f.name) {
+            if t.len() > MAX_TEXT {
+                out.push(problem(f.name, "Too long."));
+            }
+            if t.contains(['\n', '\r']) {
+                out.push(problem(f.name, "Must be a single line."));
+            }
+        }
+    }
+    out
+}
+
+/// A change ready to store.
+#[derive(Debug, Clone)]
+pub struct Update {
+    /// NVS writes, in order.
+    pub writes: Vec<Write>,
+    /// The settings after them.
+    pub next: Settings,
+}
+
+/// Why a submitted settings form was not stored: its problems, and the
+/// non-secret values as entered, to show the form again.
+#[derive(Debug, Clone)]
+pub struct Rejected {
+    /// What is wrong.
+    pub problems: Vec<Problem>,
+    /// The form's non-secret values as entered (secrets dropped).
+    pub entered: Settings,
+}
+
+/// Turns a submitted settings form into NVS writes. For a secret field,
+/// an empty input keeps the stored value; `<name>_clear` clears it (for
+/// `wifi_pass`, stores an empty passphrase: an open network).
+pub fn from_form(current: &Settings, form: &Form) -> Result<Update, Rejected> {
+    let mut next = current.clone();
+    let mut problems = Vec::new();
+    let mut secret_writes = Vec::new();
+    for f in FIELDS {
+        let raw = form.get(f.name).unwrap_or("");
+        match f.kind {
+            Kind::Text => {
+                let v = normalise(f.name, raw);
+                if v.is_empty() {
+                    next.unset(f.name);
+                } else {
+                    next.set(f.name, Value::Text(v));
+                }
+            }
+            Kind::Port => match raw.trim() {
+                "" => next.unset(f.name),
+                p => match p.parse::<u16>() {
+                    Ok(n) if n > 0 => next.set(f.name, Value::Port(n)),
+                    _ => problems.push(problem(f.name, "The port must be 1 to 65535.")),
+                },
+            },
+            Kind::Flag { .. } => next.set(f.name, Value::Flag(form.has(f.name))),
+            Kind::Gpio => match raw.trim() {
+                "" => next.unset(f.name),
+                g => match g.parse::<u8>() {
+                    Ok(n) => next.set(f.name, Value::Gpio(n)),
+                    Err(_) => problems.push(problem(f.name, "The GPIO must be a number.")),
+                },
+            },
+            Kind::Secret => {
+                let mut clear = String::from(f.name);
+                clear.push_str("_clear");
+                if form.has(&clear) {
+                    if f.name == "wifi_pass" {
+                        secret_writes.push(Write::Str(f.nvs, String::new()));
+                        next.set(f.name, Value::Secret(SecretState::Empty));
+                    } else {
+                        secret_writes.push(Write::Erase(f.nvs));
+                        next.unset(f.name);
+                    }
+                } else if !raw.is_empty() {
+                    if let Some(p) = secret_problem(f.name, raw) {
+                        problems.push(p);
+                    } else {
+                        secret_writes.push(Write::Str(f.nvs, raw.to_string()));
+                        next.set(f.name, Value::Secret(SecretState::Set));
+                    }
+                }
+            }
+        }
+    }
+    // Flags left at their default are not stored unless they already were,
+    // as provisioning stores only what the secrets file sets.
+    for f in FIELDS {
+        if let Kind::Flag { default } = f.kind {
+            if current.get(f.name).is_none() && next.flag(f.name) == default {
+                next.unset(f.name);
+            }
+        }
+    }
+    problems.extend(validate(&next));
+    if !problems.is_empty() {
+        return Err(Rejected {
+            problems,
+            entered: next,
+        });
+    }
+    let mut writes = current.diff(&next);
+    writes.extend(secret_writes);
+    Ok(Update { writes, next })
+}
+
+fn secret_problem(name: &'static str, v: &str) -> Option<Problem> {
+    if v.contains(['\n', '\r']) {
+        return Some(problem(name, "Must be a single line."));
+    }
+    if v.len() > MAX_TEXT {
+        return Some(problem(name, "Too long."));
+    }
+    if name == "wifi_pass" && !(8..=64).contains(&v.len()) {
+        return Some(problem(name, "The passphrase must be 8 to 64 characters."));
+    }
+    None
+}
+
+/// The settings as JSON for download: every non-secret setting that is
+/// stored, and every flag. Secrets are left out entirely.
+pub fn export(s: &Settings) -> String {
+    let mut out = String::with_capacity(512);
+    out.push_str("{\n  \"format\": ");
+    json::write_string(&mut out, EXPORT_FORMAT);
+    out.push_str(",\n  \"version\": 1,\n  \"settings\": {");
+    let mut first = true;
+    for f in FIELDS {
+        let value = match (f.kind, s.get(f.name)) {
+            (Kind::Secret, _) => continue,
+            (Kind::Flag { .. }, _) => Some(if s.flag(f.name) {
+                "true".to_string()
+            } else {
+                "false".to_string()
+            }),
+            (_, Some(Value::Text(t))) => {
+                let mut q = String::new();
+                json::write_string(&mut q, t);
+                Some(q)
+            }
+            (_, Some(Value::Port(p))) => Some(p.to_string()),
+            (_, Some(Value::Gpio(g))) => Some(g.to_string()),
+            _ => None,
+        };
+        let Some(value) = value else { continue };
+        out.push_str(if first { "\n    " } else { ",\n    " });
+        first = false;
+        json::write_string(&mut out, f.name);
+        out.push_str(": ");
+        out.push_str(&value);
+    }
+    out.push_str("\n  }\n}\n");
+    out
+}
+
+/// Reads an export into new settings: every non-secret setting is replaced
+/// by the file's (absent means not stored); secrets are kept as stored. The
+/// result is validated as a whole.
+pub fn import(current: &Settings, text: &str) -> Result<Update, Vec<Problem>> {
+    let bad = |m: &str| alloc::vec![problem("", m)];
+    let doc = json::parse(text.trim().as_bytes()).map_err(|_| bad("The file is not JSON."))?;
+    let json::Value::Obj(top) = &doc else {
+        return Err(bad("The file is not an Asterism configuration export."));
+    };
+    let get = |k: &str| top.iter().find(|(n, _)| n == k).map(|(_, v)| v);
+    if get("format") != Some(&json::Value::Str(EXPORT_FORMAT.into())) {
+        return Err(bad("The file is not an Asterism configuration export."));
+    }
+    if get("version").and_then(json::Value::as_u64) != Some(EXPORT_VERSION) {
+        return Err(bad(
+            "This export is from a different version of the settings and cannot be imported here.",
+        ));
+    }
+    let Some(json::Value::Obj(members)) = get("settings") else {
+        return Err(bad("The file has no settings."));
+    };
+    let mut next = Settings::new();
+    for f in FIELDS.iter().filter(|f| f.kind == Kind::Secret) {
+        if let Some(v) = current.get(f.name) {
+            next.set(f.name, v.clone());
+        }
+    }
+    let mut problems = Vec::new();
+    for (name, v) in members {
+        let Some(f) = field(name) else {
+            problems.push(problem(
+                "",
+                "The file has a setting this firmware does not know.",
+            ));
+            continue;
+        };
+        let ok = match (f.kind, v) {
+            (Kind::Secret, _) => {
+                problems.push(problem(
+                    f.name,
+                    "Exports never contain secrets, so this file cannot be imported.",
+                ));
+                continue;
+            }
+            (Kind::Text, json::Value::Str(t)) => {
+                let t = normalise(f.name, t);
+                if !t.is_empty() {
+                    next.set(f.name, Value::Text(t));
+                }
+                true
+            }
+            (Kind::Flag { .. }, json::Value::Bool(b)) => {
+                next.set(f.name, Value::Flag(*b));
+                true
+            }
+            (Kind::Port, v) => match v.as_u64().and_then(|n| u16::try_from(n).ok()) {
+                Some(p) => {
+                    next.set(f.name, Value::Port(p));
+                    true
+                }
+                None => false,
+            },
+            (Kind::Gpio, v) => match v.as_u64().and_then(|n| u8::try_from(n).ok()) {
+                Some(g) => {
+                    next.set(f.name, Value::Gpio(g));
+                    true
+                }
+                None => false,
+            },
+            _ => false,
+        };
+        if !ok {
+            problems.push(problem(f.name, "This setting has the wrong type."));
+        }
+    }
+    // Flags equal to their default that were not stored stay unstored.
+    for f in FIELDS {
+        if let Kind::Flag { default } = f.kind {
+            if current.get(f.name).is_none() && next.flag(f.name) == default {
+                next.unset(f.name);
+            }
+        }
+    }
+    problems.extend(validate(&next));
+    if !problems.is_empty() {
+        return Err(problems);
+    }
+    Ok(Update {
+        writes: current.diff(&next),
+        next,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::format;
+    use alloc::vec;
+
+    pub(crate) fn example() -> Settings {
+        let mut s = Settings::new();
+        s.set("wifi_ssid", Value::Text("example-network".into()));
+        s.set("wifi_pass", Value::Secret(SecretState::Set));
+        s.set("node_number", Value::Text("123456".into()));
+        s.set("node_password", Value::Secret(SecretState::Set));
+        s.set("iax_port", Value::Port(4569));
+        s
+    }
+
+    fn form(pairs: &[(&str, &str)]) -> Form {
+        Form(
+            pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        )
+    }
+
+    fn base_form() -> Vec<(&'static str, &'static str)> {
+        vec![
+            ("wifi_ssid", "example-network"),
+            ("node_number", "123456"),
+            ("iax_port", "4569"),
+            ("allow_same_nat", "on"),
+            ("webui", "on"),
+        ]
+    }
+
+    #[test]
+    fn nvs_keys_fit() {
+        for f in FIELDS {
+            assert!(f.nvs.len() <= 15, "{}", f.nvs);
+        }
+        assert!(ADMIN_NVS_KEY.len() <= 15);
+        assert!(field(ADMIN_NVS_KEY).is_none());
+    }
+
+    #[test]
+    fn an_unchanged_form_writes_nothing() {
+        let u = from_form(&example(), &form(&base_form())).unwrap();
+        assert!(u.writes.is_empty(), "{:?}", u.writes);
+        assert_eq!(u.next, example());
+    }
+
+    #[test]
+    fn blank_secrets_are_kept_and_new_ones_written() {
+        let mut f = base_form();
+        f.push(("node_password", "example-node-password"));
+        let u = from_form(&example(), &form(&f)).unwrap();
+        assert_eq!(u.writes.len(), 1);
+        assert!(
+            matches!(&u.writes[0], Write::Str("node_password", v) if v == "example-node-password")
+        );
+        assert!(!format!("{:?}", u.writes).contains("example-node-password"));
+    }
+
+    #[test]
+    fn clearing_secrets() {
+        let mut f = base_form();
+        f.push(("wifi_pass_clear", "on"));
+        f.push(("node_password_clear", "on"));
+        let u = from_form(&example(), &form(&f)).unwrap();
+        assert!(u.writes.contains(&Write::Str("wifi_pass", String::new())));
+        assert!(u.writes.contains(&Write::Erase("node_password")));
+        assert_eq!(u.next.secret("wifi_pass"), SecretState::Empty);
+        assert_eq!(u.next.secret("node_password"), SecretState::NotSet);
+    }
+
+    #[test]
+    fn text_changes_and_normalisation() {
+        let mut f = base_form();
+        f.push(("link_allowlist", " 654321 ,654322  1999"));
+        f.push(("nodes", "654321=192.0.2.10:4569 , 654322=192.0.2.11"));
+        f.retain(|(k, _)| *k != "iax_port");
+        f.push(("iax_port", "4570"));
+        let u = from_form(&example(), &form(&f)).unwrap();
+        assert!(u
+            .writes
+            .contains(&Write::Str("link_allow", "654321,654322,1999".into())));
+        assert!(u.writes.contains(&Write::Str(
+            "nodes",
+            "654321=192.0.2.10:4569,654322=192.0.2.11".into()
+        )));
+        assert!(u.writes.contains(&Write::U16("iax_port", 4570)));
+    }
+
+    #[test]
+    fn flags_are_written_only_when_they_change() {
+        let mut f = base_form();
+        f.retain(|(k, _)| *k != "allow_same_nat");
+        f.push(("echo_test", "on"));
+        let u = from_form(&example(), &form(&f)).unwrap();
+        assert!(u.writes.contains(&Write::U8("same_nat", 0)));
+        assert!(u.writes.contains(&Write::U8("echo_test", 1)));
+        assert_eq!(u.writes.len(), 2);
+    }
+
+    #[test]
+    fn invalid_values_are_refused_by_name() {
+        let cases: &[(&str, &str, &str)] = &[
+            ("wifi_ssid", "", "wifi_ssid"),
+            (
+                "wifi_ssid",
+                "a-network-name-that-is-far-too-long-for-wifi",
+                "wifi_ssid",
+            ),
+            ("node_number", "12ab", "node_number"),
+            ("iax_port", "0", "iax_port"),
+            ("iax_port", "70000", "iax_port"),
+            ("link_allowlist", "123456,abc", "link_allowlist"),
+            ("nodes", "654321=not-an-ip", "nodes"),
+            ("dns_domain", "not a domain", "dns_domain"),
+            ("status_led_gpio", "3", "status_led_gpio"),
+            ("status_led_gpio", "x", "status_led_gpio"),
+            ("test_client_user", "radio", "test_client_user"),
+            ("wifi_pass", "short", "wifi_pass"),
+        ];
+        for (k, v, field) in cases {
+            let mut f: Vec<(&str, &str)> =
+                base_form().into_iter().filter(|(n, _)| n != k).collect();
+            f.push((k, v));
+            let r = from_form(&example(), &form(&f)).unwrap_err();
+            assert!(
+                r.problems.iter().any(|p| p.field == *field),
+                "{k}={v}: {:?}",
+                r.problems
+            );
+            for p in &r.problems {
+                // Messages name fields, never echo what was typed.
+                if *k != "test_client_user" && v.len() >= 3 {
+                    assert!(!p.message.contains(v), "{k}: {}", p.message);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_client_user_and_secret_go_together() {
+        let mut f = base_form();
+        f.push(("test_client_user", "example-client"));
+        assert!(from_form(&example(), &form(&f)).is_err());
+        f.push(("test_client_secret", "example-secret-not-real-0123456789"));
+        let u = from_form(&example(), &form(&f)).unwrap();
+        assert!(u
+            .writes
+            .contains(&Write::Str("test_user", "example-client".into())));
+    }
+
+    #[test]
+    fn rejected_forms_never_keep_secrets() {
+        let mut f = base_form();
+        f.retain(|(k, _)| *k != "node_number");
+        f.push(("node_number", "bad"));
+        f.push(("node_password", "example-node-password"));
+        let r = from_form(&example(), &form(&f)).unwrap_err();
+        assert!(!format!("{:?}", r.entered).contains("example-node-password"));
+    }
+
+    #[test]
+    fn export_has_no_secrets_and_round_trips() {
+        let mut s = example();
+        s.set("link_allowlist", Value::Text("654321".into()));
+        s.set("status_led_gpio", Value::Gpio(48));
+        let text = export(&s);
+        assert!(text.contains("\"format\": \"asterism-config\""));
+        assert!(text.contains("\"version\": 1"));
+        assert!(text.contains("\"wifi_ssid\": \"example-network\""));
+        assert!(text.contains("\"iax_port\": 4569"));
+        assert!(text.contains("\"webui\": true"));
+        for f in FIELDS.iter().filter(|f| f.kind == Kind::Secret) {
+            assert!(!text.contains(f.name), "{}", f.name);
+        }
+        let u = import(&s, &text).unwrap();
+        assert!(u.writes.is_empty(), "{:?}", u.writes);
+        assert_eq!(u.next, s);
+    }
+
+    #[test]
+    fn import_replaces_non_secrets_and_keeps_secrets() {
+        let current = example();
+        let text = r#"{"format":"asterism-config","version":1,"settings":{
+            "wifi_ssid":"example-network-2","node_number":"654321","echo_test":true}}"#;
+        let u = import(&current, text).unwrap();
+        assert_eq!(u.next.text("wifi_ssid"), Some("example-network-2"));
+        assert_eq!(u.next.secret("wifi_pass"), SecretState::Set);
+        assert_eq!(u.next.secret("node_password"), SecretState::Set);
+        assert!(u.writes.contains(&Write::Erase("iax_port")));
+        assert!(u.writes.contains(&Write::U8("echo_test", 1)));
+        assert!(u
+            .writes
+            .iter()
+            .all(|w| !matches!(w.key(), "wifi_pass" | "node_password" | "test_secret")));
+    }
+
+    #[test]
+    fn import_refusals() {
+        let s = example();
+        for (text, why) in [
+            ("not json", "JSON"),
+            ("[]", "not an Asterism"),
+            (
+                r#"{"format":"other","version":1,"settings":{}}"#,
+                "not an Asterism",
+            ),
+            (
+                r#"{"format":"asterism-config","version":2,"settings":{}}"#,
+                "different version",
+            ),
+            (r#"{"format":"asterism-config","version":1}"#, "no settings"),
+            (
+                r#"{"format":"asterism-config","version":1,"settings":{"wifi_ssid":"x","node_number":"1","wifi_pass":"example-pass"}}"#,
+                "never contain secrets",
+            ),
+            (
+                r#"{"format":"asterism-config","version":1,"settings":{"wifi_ssid":"x","node_number":"1","bogus":1}}"#,
+                "does not know",
+            ),
+            (
+                r#"{"format":"asterism-config","version":1,"settings":{"wifi_ssid":"x","node_number":"1","iax_port":"x"}}"#,
+                "wrong type",
+            ),
+            (
+                r#"{"format":"asterism-config","version":1,"settings":{"node_number":"1"}}"#,
+                "required",
+            ),
+        ] {
+            let p = import(&s, text).unwrap_err();
+            assert!(p.iter().any(|p| p.message.contains(why)), "{text}: {p:?}");
+            assert!(!format!("{p:?}").contains("example-pass"));
+        }
+    }
+
+    /// The schema matches the keys `provision` writes: same NVS key, type
+    /// and secrecy for every field here.
+    #[test]
+    fn schema_matches_provision_py() {
+        let text = include_str!("../../../firmware/tools/provision.py");
+        let start = text.find("KEYS: dict").expect("KEYS table in provision.py");
+        let table = &text[start
+            ..text[start..]
+                .find("\n}\n")
+                .map(|e| start + e)
+                .expect("end of KEYS")];
+        for f in FIELDS {
+            let line = table
+                .lines()
+                .find(|l| l.trim_start().starts_with(&format!("\"{}\":", f.name)))
+                .unwrap_or_else(|| panic!("{} missing from provision.py KEYS", f.name));
+            let secret = if f.kind == Kind::Secret {
+                "True"
+            } else {
+                "False"
+            };
+            let expected = format!("(\"{}\", \"{}\", {secret})", f.nvs, f.kind.nvs_type());
+            assert!(line.contains(&expected), "{}: {line} vs {expected}", f.name);
+        }
+        let bools = text
+            .lines()
+            .find(|l| l.starts_with("BOOL_KEYS"))
+            .expect("BOOL_KEYS");
+        for f in FIELDS {
+            if matches!(f.kind, Kind::Flag { .. }) {
+                assert!(
+                    bools.contains(&format!("\"{}\"", f.name)),
+                    "{} not in BOOL_KEYS",
+                    f.name
+                );
+            }
+        }
+    }
+}

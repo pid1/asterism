@@ -3,7 +3,7 @@
 # "esp" toolchain and build-std (see rust-toolchain.toml and .cargo/config.toml).
 [workspace]
 resolver = "2"
-members = ["asterism-e290", "asterism-esp32s3-generic", "asterism-platform-esp32", "asterism-plugin-display-e290"]
+members = ["asterism-e290", "asterism-esp32s3-generic", "asterism-platform-esp32", "asterism-plugin-display-e290", "asterism-plugin-webui-esp32"]
 
 [workspace.package]
 # Must equal the version in the root Cargo.toml (`check` compares them).
@@ -23,6 +23,7 @@ log = "0.4"
 anyhow = "1"
 asterism-platform-esp32 = { path = "asterism-platform-esp32" }
 asterism-plugin-display-e290 = { path = "asterism-plugin-display-e290" }
+asterism-plugin-webui-esp32 = { path = "asterism-plugin-webui-esp32" }
 # The platform-agnostic core and plugins from the host workspace.
 asterism-core = { path = "../crates/asterism-core" }
 asterism-device-config = { path = "../crates/asterism-device-config" }
@@ -33,6 +34,7 @@ asterism-plugin-auth-iaxclient = { path = "../crates/asterism-plugin-auth-iaxcli
 asterism-plugin-display-status = { path = "../crates/asterism-plugin-display-status" }
 asterism-plugin-lookup-asl-dns = { path = "../crates/asterism-plugin-lookup-asl-dns" }
 asterism-plugin-reg-asl-http = { path = "../crates/asterism-plugin-reg-asl-http" }
+asterism-plugin-webui = { path = "../crates/asterism-plugin-webui" }
 
 [profile.release]
 opt-level = "s"

@@ -90,9 +90,11 @@ KEYS: dict[str, tuple[str, str, bool]] = {
     "allow_same_nat": ("same_nat", "u8", False),
     "announce": ("announce", "u8", False),
     "announce_mode": ("announce_mode", "string", False),
+    # The LAN web UI (on when unset); see docs/configuration.md.
+    "webui": ("webui", "u8", False),
 }
 # u8 keys written as 1 or 0 from true/false.
-BOOL_KEYS = ("echo_test", "test_may_command", "allow_same_nat", "announce")
+BOOL_KEYS = ("echo_test", "test_may_command", "allow_same_nat", "announce", "webui")
 BOOL_WORDS = ("1", "0", "true", "false", "yes", "no", "on", "off")
 # Most entries in `nodes` (MAX_NODE_TABLE in the firmware's config.rs).
 MAX_NODE_TABLE = 16

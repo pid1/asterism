@@ -4,8 +4,9 @@ The firmware image holds no credentials and no node settings, so the same
 image works for everyone. Each board keeps its settings in its own flash, in
 the NVS partition (namespace `asterism`), and reads them at boot. You put them
 there at flash time with `flash` (which ends by provisioning) or later with
-`provision` alone. Onboarding from Pocket Shack over Bluetooth and a LAN web
-page are planned; until then, provisioning over USB is the only way.
+`provision` alone, and change them later from the [web UI](#the-web-ui)
+on your local network. Onboarding from Pocket Shack over Bluetooth is
+planned.
 
 ## Security today: read this
 
@@ -41,6 +42,7 @@ printed by the firmware, by `provision` or by `build-firmware`.
 | `allow_same_nat` | `same_nat` (u8) | no | Default `true`. Accept an inbound node link from a LAN address when the calling node's address is this node's own public address. See [Same NAT](#same-nat) |
 | `announce` | `announce` (u8) | no | Default `true`. Audio announcements for `*70` and link changes. See [Announcements](#announcements) |
 | `announce_mode` | `announce_mode` | no | Who hears them: `local` (default) or `all`. See [Announcements](#announcements) |
+| `webui` | `webui` (u8) | no | Default `true`. The [web UI](#the-web-ui) on port 80 of the board's LAN address. `false` turns it off (the web UI can do that too); only `provision` turns it back on |
 
 NVS keys are limited to 15 characters, hence the shorter names for the
 client accounts and the link settings. `provision` refuses a node list
@@ -366,7 +368,82 @@ driver's cached state; the board rebuilds that on its next connection.
 
 ## Changing a setting
 
-Edit `firmware/secrets.toml` and run `provision`. No rebuild is needed.
+Edit `firmware/secrets.toml` and run `provision`, or use the
+[web UI](#the-web-ui). No rebuild is needed either way.
+
+## The web UI
+
+The board serves a small web UI on port 80 of its address on your local
+network (the address is in the boot log and on the E290's screen): open
+`http://<address>/` in a browser on the same network. It is on by default;
+`webui = "false"` turns it off.
+
+**Change the admin password first.** The admin password starts as
+`asterism`, the same on every board. Until you change it, every page shows a
+warning, anyone on your network can change the node's settings, and firmware
+update (when it arrives) stays unavailable. Log in, open **Password**, and
+choose one of at least 8 characters.
+
+| Page | Login | What it does |
+|---|---|---|
+| Status (`/`) | no | Registration and the address AllStarLink saw, the node's LAN address and IAX2 port, links with their direction and mode, and the node's counters. No secrets. It updates itself every few seconds while open |
+| Settings | yes | Every setting in the table above. Secrets (Wi-Fi passphrase, node password, test client secret) are write-only: the page shows only whether each is set; leave a field empty to keep it. Also config export and import, and Restart |
+| Password | yes | Change the admin password |
+| Firmware | yes | The running version. Updating from the page is not available yet; while the admin password is the default, the page says updates need it changed first |
+
+**Settings take effect after a restart.** The node reads its settings when
+it starts, so after saving the page says so and offers **Restart now**
+(about ten seconds without links). The admin password takes effect at once.
+Saving writes to flash, which pauses the node for a moment: save while no one
+is talking. A wrong Wi-Fi setting takes the board off your network; then only
+`provision` over USB can fix it.
+
+Settings are stored exactly as `provision` stores them (same NVS keys and
+types), so the two agree. **`provision` rewrites the whole NVS partition**:
+it replaces anything changed in the web UI with what is in
+`firmware/secrets.toml`, and resets the admin password to the default.
+
+**Export and import.** *Download the settings* saves a JSON file with every
+setting except the secrets; *Import* takes such a file back and leaves the
+stored secrets as they are. The file names its format and schema version
+(`"format": "asterism-config"`, `"version": 1`); a file of another version,
+or one with a secret or an unknown key in it, is refused.
+
+```json
+{
+  "format": "asterism-config",
+  "version": 1,
+  "settings": {
+    "wifi_ssid": "example-network",
+    "node_number": "123456",
+    "allow_same_nat": true,
+    "webui": true
+  }
+}
+```
+
+How it is protected (details in [Security](security.md#the-web-ui)): it
+answers only requests from private (RFC 1918) and link-local addresses, so a
+port forward exposes nothing (never forward it anyway; see
+[Networking](networking.md)); plain HTTP on the LAN; the admin password is
+stored as a salted PBKDF2-HMAC-SHA256 hash; sessions use an `HttpOnly`,
+`SameSite=Strict` cookie and every form carries a CSRF token; five wrong
+passwords pause logins from that device for 10 minutes. HTTPS is a possible
+later option for boards with the resources for it.
+
+Screenshots (`asterism-host`, example data, phone width):
+
+<p>
+  <img src="images/webui/status-light.png" width="260" alt="Web UI status page in light appearance: the default-password warning, node 123456 not registered, one outgoing transceive node link to 654321 shown as Idle, and the node's counters.">
+  <img src="images/webui/settings-dark.png" width="260" alt="Web UI settings page in dark appearance: Wi-Fi, Node, Links, Test client and Device sections, with secrets shown only as Set or Not set.">
+</p>
+
+All of them, light and dark, are in [images/webui](images/webui/).
+
+Client accounts are being designed in
+[#27](https://github.com/pid1/asterism/issues/27); the web UI gets a page
+for them then.
+
 
 ## Checking an image is credential-free
 
@@ -446,6 +523,17 @@ keys:
 | `[announce] audience` | `"local"` | `"local"` or `"all"`, as `announce_mode` above |
 | `[announce] phrase_bank` | unset | A phrase bank file; unset, unreadable or invalid: tones and CW |
 
+| `[webui] enable` | `false` | Serve the [web UI](#the-web-ui) (the board's pages) on a TCP port of its own |
+| `[webui] bind`, `port` | `127.0.0.1`, `8080` | Where it listens |
+| `[webui] allow_loopback` | `true` | Also answer `127.0.0.1` (a board never does) |
+| `[webui] import` | unset | A config export to fill the in-memory device settings from |
+
+On the host, the device settings in the web UI (Wi-Fi, node password, ...)
+are kept in memory and never applied: they exist so the pages can be tried
+in a browser and by the conformance harness (`WEB-01` to `WEB-03`) without a
+board. The admin password is the default at every start, and Restart is not
+offered.
+
 See `crates/asterism-platform-host/example.toml` and [Plugins](plugins.md).
 
 ### Registration mock (host only, tests)
@@ -479,7 +567,7 @@ checked against ESP-IDF's CA bundle.
 - **Onboarding from Pocket Shack over Bluetooth**: Wi-Fi, callsign, node
   number and node password, written to NVS.
 - **Encrypted NVS, flash encryption and Secure Boot** for release builds.
-- **A LAN-only web page** for later changes, behind an admin password.
-- **Export and import** of the configuration as JSON, without secrets.
+- **Firmware update from the web UI** (with the OTA work), and HTTPS for
+  the web UI on boards with the resources for it.
 - **Spoken announcements**: the voice clips for the phrase bank (the
   partition and `flash-phrases` exist; tones and CW work today).
