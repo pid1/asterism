@@ -307,7 +307,8 @@ pub struct NodeConfig {
     pub max_legs: usize,
     /// Calls not yet Up at once (default 10).
     pub max_pending: usize,
-    /// Jitter buffer target depth in ms (default 60).
+    /// Jitter buffer starting target playout delay in ms (default 60); it
+    /// then adapts within 40..=300 ms.
     pub jitter_target_ms: u32,
     /// Largest accepted call-token age in seconds (default 10).
     pub token_max_age_secs: u64,
