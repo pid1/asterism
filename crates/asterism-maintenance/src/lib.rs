@@ -196,6 +196,12 @@ impl Lock {
         self.refuse.load(Ordering::Acquire)
     }
 
+    /// True if the node thread's last report (at most one tick old) had a
+    /// call, link or call setup up. False before the node thread runs.
+    pub fn calls_up(&self) -> bool {
+        self.node_running.load(Ordering::Acquire) && self.active.load(Ordering::Acquire) > 0
+    }
+
     /// For the node thread, once per tick: `apply` gets whether the node
     /// must refuse new calls and links, applies it, and returns how many
     /// calls, links and call setups are up after that.

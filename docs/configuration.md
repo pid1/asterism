@@ -407,9 +407,9 @@ it starts, so after saving the page says so and offers **Restart now**
 Saving writes to flash, which pauses the node for a moment, so **a save
 (the admin password included) is refused while any call, link or call setup
 is up**: the page says "Not saved: a call is up; save when the node is idle"
-and nothing changes. The check uses the node's status, which it publishes
-once a second, so a save tried within a second or two of a hang-up may be
-refused once this way; try again. A wrong Wi-Fi setting takes the board off your network; then only
+and nothing changes. A save is also refused, with the reason on the page,
+while a firmware update is running (and, on boards with Bluetooth
+onboarding, while a window is open): only one of them runs at a time. A wrong Wi-Fi setting takes the board off your network; then only
 `provision` over USB can fix it.
 
 Settings are stored exactly as `provision` stores them (same NVS keys and

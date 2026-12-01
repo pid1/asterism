@@ -35,6 +35,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use asterism_platform_esp32::config::{DeviceConfig, NAMESPACE};
+use asterism_platform_esp32::maintenance::{self, Activity, Busy};
 use asterism_platform_esp32::sys::{self, StackIn, ThreadSpec};
 use asterism_platform_esp32::StatusFeed;
 use asterism_plugin_webui::settings::{
@@ -120,15 +121,25 @@ impl Backend for FirmwareBackend {
     }
 
     fn store(&mut self, writes: &[Write]) -> Result<(), StoreError> {
+        // One maintenance activity at a time: no save during a firmware
+        // update or a Bluetooth onboarding window.
+        let _guard = maintenance::begin(Activity::SettingsSave).map_err(|b| {
+            StoreError::Busy(match b {
+                Busy::Other(Activity::Update) => {
+                    "a firmware update is in progress; try again when it ends"
+                }
+                Busy::Other(Activity::Onboarding) => {
+                    "a Bluetooth onboarding window is open; try again when it closes"
+                }
+                Busy::Other(Activity::SettingsSave) => {
+                    "another save is in progress; try again in a moment"
+                }
+                Busy::CallUp | Busy::NodeNotResponding => "the node is busy; try again",
+            })
+        })?;
         // Saving writes flash, which stalls the audio tick: never during a
-        // call, link or call setup (from the node's last status, at most a
-        // second old).
-        if self.feed.snapshot().is_some_and(|s| {
-            s.calls > 0
-                || s.pending > 0
-                || !s.connecting.is_empty()
-                || s.legs.iter().any(|l| l.peer.is_some())
-        }) {
+        // call. The node thread's report is at most one tick old.
+        if maintenance::LOCK.calls_up() {
             info!("webui: save refused: a call or link is up");
             return Err(StoreError::Busy("a call is up; save when the node is idle"));
         }
