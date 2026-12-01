@@ -12,6 +12,12 @@ publish = false
 name = "asterism-host"
 path = "src/bin/asterism-host.rs"
 
+[features]
+default = ["announce"]
+# Audio announcements (*70 status, link changes): speech from a phrase bank,
+# tones and CW without one. `[announce]` in the config turns them off.
+announce = ["dep:asterism-plugin-announce"]
+
 [dependencies]
 asterism-core = { path = "../asterism-core" }
 asterism-plugin-auth-asl-node = { path = "../asterism-plugin-auth-asl-node" }
@@ -19,6 +25,7 @@ asterism-plugin-auth-asl-public = { path = "../asterism-plugin-auth-asl-public" 
 asterism-plugin-auth-iaxclient = { path = "../asterism-plugin-auth-iaxclient" }
 asterism-plugin-lookup-asl-dns = { path = "../asterism-plugin-lookup-asl-dns" }
 asterism-plugin-reg-asl-http = { path = "../asterism-plugin-reg-asl-http" }
+asterism-plugin-announce = { path = "../asterism-plugin-announce", optional = true }
 getrandom = "0.4"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"

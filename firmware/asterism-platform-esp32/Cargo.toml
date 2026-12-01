@@ -11,12 +11,18 @@ publish = false
 [lib]
 harness = false # no test harness on the device
 
+[features]
+default = []
+# Audio announcements (*70 status, link changes). The board crates turn it on.
+announce = ["dep:asterism-plugin-announce"]
+
 [dependencies]
 esp-idf-svc = { workspace = true, features = ["std"] }
 log.workspace = true
 anyhow.workspace = true
 asterism-core.workspace = true
 asterism-device-config.workspace = true
+asterism-plugin-announce = { workspace = true, optional = true }
 asterism-plugin-auth-asl-node.workspace = true
 asterism-plugin-auth-asl-public.workspace = true
 asterism-plugin-auth-iaxclient.workspace = true

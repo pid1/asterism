@@ -2,9 +2,9 @@
 # Runs every DUT scenario against a freshly built asterism-host and the ASL3
 # reference peer, the ways docs/conformance.md describes:
 #
-#   links  scenarios/test_links.py: managed asterism-host as node 1997 on
-#          $ASTERISM_DUT_PORT, linked with the VM's private nodes 1998/1999
-#          and scripted peers
+#   links  scenarios/test_links.py and test_announce.py: managed
+#          asterism-host as node 1997 on $ASTERISM_DUT_PORT, linked with the
+#          VM's private nodes 1998/1999 and scripted peers
 #   registration  scenarios/test_registration.py (REG-01, REG-02): managed
 #          asterism-host as node 123456 registering with a local mock of the
 #          registration service (no VM needed; never the real service)
@@ -106,7 +106,7 @@ run_mode() {
   case "$mode" in
     links)
       (cd conformance && ASTERISM_HOST_BIN="$HOST_BIN" ASTERISM_ASL3="127.0.0.1:$IAX_PORT" \
-        ASTERISM_DUT_PORT="$DUT_PORT" python -m pytest scenarios/test_links.py \
+        ASTERISM_DUT_PORT="$DUT_PORT" python -m pytest scenarios/test_links.py scenarios/test_announce.py \
         --conformance-report "$report" "$@")
       rc=$?
       check_report "$report" || rc=1 ;;

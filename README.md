@@ -56,6 +56,11 @@ Today:
   AllStarLink DNS, and accepts links from nodes whose address matches the
   one they call from (with a rule for nodes behind your own router). An
   optional allowlist limits links to nodes you name.
+- **Announces what it did**: `*70` status and links coming up, going down
+  or failing, as tones and CW (20 WPM), only to the client that asked or the
+  clients on the node by default, and never over anyone talking. Spoken
+  announcements need a phrase bank of recorded words, which is not shipped
+  yet.
 - **Keeps credentials out of the firmware.** Wi-Fi and the node password are
   written to the board's flash at install time; the image is the same for
   everyone. (That storage is not encrypted yet.)
@@ -69,7 +74,8 @@ Built but not yet verified on hardware:
 
 Planned:
 
-- **Speech** for status and link announcements.
+- **Spoken announcements** from a phrase bank in flash (the format, word
+  list and tools exist; the voice clips do not yet).
 - **Encrypted settings storage**, flash encryption and Secure Boot for
   release builds.
 - **Onboards from your phone** over Bluetooth, with a LAN-only web page for

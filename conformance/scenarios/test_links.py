@@ -545,7 +545,9 @@ async def test_TXT_01_link_text_matches_capture(make_dut, asl3, details):
     sub = {"1998": DUT_NODE, "1999": "1998"}
     ref = [re.sub(r"199[89]", lambda m: sub[m.group(0)], t) for t in ref]
     details["capture_commanding_side"] = ref
-    dut = make_dut(nodes=asl3_table())
+    # Announcements on (as asterism-host defaults): the TEXT ASL3 expects is
+    # sent all the same.
+    dut = make_dut(nodes=asl3_table(), announce=True)
     t0 = time.time()
     dut.cmd("connect 1998")
     leg = await wait_leg(dut, "1998", 5.0)

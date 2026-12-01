@@ -88,9 +88,11 @@ KEYS: dict[str, tuple[str, str, bool]] = {
     "nodes": ("nodes", "string", False),
     "dns_domain": ("dns_domain", "string", False),
     "allow_same_nat": ("same_nat", "u8", False),
+    "announce": ("announce", "u8", False),
+    "announce_mode": ("announce_mode", "string", False),
 }
 # u8 keys written as 1 or 0 from true/false.
-BOOL_KEYS = ("echo_test", "test_may_command", "allow_same_nat")
+BOOL_KEYS = ("echo_test", "test_may_command", "allow_same_nat", "announce")
 BOOL_WORDS = ("1", "0", "true", "false", "yes", "no", "on", "off")
 # Most entries in `nodes` (MAX_NODE_TABLE in the firmware's config.rs).
 MAX_NODE_TABLE = 16
@@ -464,6 +466,8 @@ def validate(values: dict[str, str]) -> list[str]:
         g = values["status_led_gpio"].strip()
         if not (g.isascii() and g.isdigit() and int(g) in LED_GPIOS):
             errs.append("status_led_gpio must be one of " + ",".join(map(str, sorted(LED_GPIOS))))
+    if "announce_mode" in values and values["announce_mode"] not in ("local", "all"):
+        errs.append("announce_mode must be local or all")
     for k in BOOL_KEYS:
         if k in values and values[k].strip().lower() not in BOOL_WORDS:
             errs.append(f"{k} must be true or false")

@@ -12,6 +12,12 @@ publish = false
 name = "asterism-esp32s3-generic"
 harness = false # no test harness on the device; keeps rust-analyzer quiet
 
+[features]
+default = ["announce"]
+# Audio announcements: *70 status and link changes, as tones and CW until a
+# phrase-bank partition exists (see docs/configuration.md).
+announce = ["asterism-platform-esp32/announce"]
+
 [dependencies]
 esp-idf-svc = { workspace = true, features = ["std", "binstart"] }
 asterism-platform-esp32.workspace = true

@@ -1,0 +1,34 @@
+# Asterism announcement phrases: the word list for the phrase bank.
+#
+# One phrase per line: id, name, then the text to speak (the rest of the
+# line). The phrase bank stores one clip per id; `name` is the clip's file
+# name (<name>.ulaw or <name>.wav) when a bank is built from a directory.
+#
+# Ids are stable: never renumber or reuse one. A new phrase gets the next
+# free id, and the `Phrase` enum in src/phrase.rs must match this file (a
+# unit test checks it).
+#
+# What the node says with them:
+#   *70, no links:  "node 1 2 3 4 5 6, no links"
+#   *70, links:     "node 1 2 3 4 5 6, linked to, node 1 9 9 8 transceive, node 1 9 9 9 monitor"
+#   link up:        "node 1 9 9 8 connected"
+#   link down:      "node 1 9 9 8 disconnected"
+#   link failed:    "node 1 9 9 8 connection failed"
+0 zero zero
+1 one one
+2 two two
+3 three three
+4 four four
+5 five five
+6 six six
+7 seven seven
+8 eight eight
+9 nine nine
+10 node node
+11 connected connected
+12 disconnected disconnected
+13 connection_failed connection failed
+14 linked_to linked to
+15 no_links no links
+16 monitor monitor
+17 transceive transceive

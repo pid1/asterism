@@ -39,6 +39,8 @@ printed by the firmware, by `provision` or by `build-firmware`.
 | `nodes` | `nodes` | no | Static node table, consulted before DNS: comma-separated `node=ip:port` entries (port defaults to 4569; IP addresses only, no host names; at most 16 entries). For your own nodes on your LAN. See [The static node table](#the-static-node-table) |
 | `dns_domain` | `dns_domain` | no | Zone for node records, default `nodes.allstarlink.org` |
 | `allow_same_nat` | `same_nat` (u8) | no | Default `true`. Accept an inbound node link from a LAN address when the calling node's address is this node's own public address. See [Same NAT](#same-nat) |
+| `announce` | `announce` (u8) | no | Default `true`. Audio announcements for `*70` and link changes. See [Announcements](#announcements) |
+| `announce_mode` | `announce_mode` | no | Who hears them: `local` (default) or `all`. See [Announcements](#announcements) |
 
 NVS keys are limited to 15 characters, hence the shorter names for the
 client accounts and the link settings. `provision` refuses a node list
@@ -102,7 +104,7 @@ node links and every other client may not.
 | `*3<node>` | Link to a node, transceive |
 | `*2<node>` | Link to a node, monitor only (we hear it; it hears nothing from us) |
 | `*1<node>` | Disconnect that link |
-| `*70` | Status: one line of text in the log (no speech yet) |
+| `*70` | Status: one line of text in the log, and an [announcement](#announcements) to the leg that asked |
 | `*76` | Disconnect all node links |
 
 A node number ends after 6 digits, or after a 1.5 s pause once it has at
@@ -375,6 +377,43 @@ the bootloader for the values of `wifi_ssid`, `wifi_pass`, `node_password`,
 the build if any is found, and prints key names only (`client 2 secret` for
 the second table).
 
+## Announcements
+
+The node tells you what it did, as audio:
+
+| When | What you hear (no phrase bank: today) | With a phrase bank (not shipped yet) |
+|---|---|---|
+| `*70` | The node links in CW, as in the link list: `T1998 R1999`, or `NIL` | "node 1 2 3 4 5 6, linked to, node 1 9 9 8 transceive, node 1 9 9 9 monitor" or "… no links" |
+| A node link comes up (either side placed it) | Two rising tones, then the node number in CW | "node 1 9 9 8 connected" |
+| A node link goes down | Two falling tones, then the node number in CW | "node 1 9 9 8 disconnected" |
+| A link we placed fails, or `*2`/`*3` names a node that cannot be found | Three short low beeps, then the node number in CW | "node 1 9 9 8 connection failed" |
+
+CW is 20 WPM at 800 Hz; tones and CW are 12 dB below full scale.
+Announcements wait until nobody has been talking for 1 s and stop at once
+if anyone keys up while one plays (the rest is dropped, never talked over);
+one that has waited 15 s is dropped as stale; at most 10 start a minute and
+4 wait at once. The TEXT telemetry ASL3 nodes expect (`T … CONNECTED`, link
+lists) is sent either way.
+
+Who hears them (`announce_mode`, or `audience` on the host):
+
+- **`local`** (default): a command's result goes only to the leg that sent
+  the command; a link change goes to the clients connected directly to this
+  node (and a radio, when there is one). Linked nodes hear nothing.
+- **`all`**: every transceive leg hears every announcement, node links
+  included, as a traditional ASL3 node plays its telemetry.
+
+`announce = false` turns them off. Speech needs a *phrase bank*: a file of
+recorded words (format in `crates/asterism-plugin-announce/src/bank.rs`, word
+list in `crates/asterism-plugin-announce/phrases.txt`). None ships yet; on
+the host point `phrase_bank` at one built with `cargo run -p
+asterism-plugin-announce --example phrasebank -- build <clip-dir> <out>`.
+The boards would read it from a raw flash partition labelled `phrases`,
+memory-mapped so the clips stay out of RAM; the partition table has no such
+partition yet, so the boards use tones and CW. A missing or damaged bank, or
+one without a word an announcement needs, means tones and CW for that
+announcement, never a mix.
+
 ## asterism-host (laptop) settings
 
 The host build (`crates/asterism-platform-host`, used for development and
@@ -393,6 +432,9 @@ keys:
 | `[asl_node] allow` | unset | Only these node numbers may link in |
 | `[asl_node] deny` | `[]` | These may never link in |
 | `[[client]] may_command` | `true` | That client may run DTMF commands (the board's default is `false`) |
+| `[announce] enabled` | `true` | [Announcements](#announcements) (in builds with the `announce` feature, the default) |
+| `[announce] audience` | `"local"` | `"local"` or `"all"`, as `announce_mode` above |
+| `[announce] phrase_bank` | unset | A phrase bank file; unset, unreadable or invalid: tones and CW |
 
 See `crates/asterism-platform-host/example.toml` and [Plugins](plugins.md).
 
@@ -429,4 +471,5 @@ checked against ESP-IDF's CA bundle.
 - **Encrypted NVS, flash encryption and Secure Boot** for release builds.
 - **A LAN-only web page** for later changes, behind an admin password.
 - **Export and import** of the configuration as JSON, without secrets.
-- **Speech for `*70`** and link announcements.
+- **Spoken announcements**: the voice clips for the phrase bank, and a
+  flash partition for it on the boards (tones and CW work today).

@@ -5,7 +5,7 @@
 //! | `*1<node>` | disconnect a link (ilink,1) |
 //! | `*2<node>` | connect monitor-only (ilink,2) |
 //! | `*3<node>` | connect transceive (ilink,3) |
-//! | `*70` | link status (ilink,5); text only, no speech |
+//! | `*70` | link status (ilink,5): [`Event::Status`], and an announcement when an announcer is set |
 //! | `*76` | disconnect all links (ilink,6) |
 //!
 //! A command starts with `*`. `#` cancels it, as does a pause of
@@ -187,6 +187,9 @@ impl<A: Auth> Node<A> {
         let pending = core::mem::take(&mut self.pending_cmds);
         for p in pending {
             if now_ms >= p.deadline_ms {
+                if let DtmfCommand::Monitor(n) | DtmfCommand::Transceive(n) = &p.cmd {
+                    self.announce_failed_command(now_ms, p.leg, n);
+                }
                 self.emit(Event::DtmfCommand {
                     leg: p.leg,
                     digits: p.cmd.digits(),
@@ -240,6 +243,7 @@ impl<A: Auth> Node<A> {
         let digits = cmd.digits();
         let result = match &cmd {
             DtmfCommand::Status => {
+                self.announce_status(now_ms, leg);
                 let text = self.status_text();
                 self.emit(Event::Status {
                     leg,
@@ -304,10 +308,16 @@ impl<A: Auth> Node<A> {
                 let target = super::LinkTarget { node, addr };
                 Some(match self.connect(now_ms, target, role, out) {
                     Ok(l) => Ok(format!("connecting {node} at {addr} ({l})")),
-                    Err(e) => Err(format!("{e}")),
+                    Err(e) => {
+                        self.announce_failed_command(now_ms, leg, node);
+                        Err(format!("{e}"))
+                    }
                 })
             }
-            LookupResult::NotFound => Some(Err(format!("node {node} not found"))),
+            LookupResult::NotFound => {
+                self.announce_failed_command(now_ms, leg, node);
+                Some(Err(format!("node {node} not found")))
+            }
             LookupResult::Pending => {
                 self.pending_cmds.push(PendingCommand {
                     leg,
