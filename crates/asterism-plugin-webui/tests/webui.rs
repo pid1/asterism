@@ -7,7 +7,7 @@ use std::net::IpAddr;
 use asterism_plugin_webui::password::{Kdf, SoftKdf};
 use asterism_plugin_webui::session::{IDLE_MS, MAX_SESSIONS};
 use asterism_plugin_webui::settings::{SecretState, Settings, Value, Write};
-use asterism_plugin_webui::status::{Link, LinkKind, Registration, StatusView};
+use asterism_plugin_webui::status::{Jitter, Link, LinkKind, Registration, StatusView};
 use asterism_plugin_webui::{
     Backend, Method, Request, Response, StoreError, UiConfig, WebUi, LOGIN_COOKIE, SESSION_COOKIE,
 };
@@ -90,9 +90,17 @@ impl Backend for Fake {
                 transceive: true,
                 receiving: true,
                 sending: false,
+                jitter: Some(Jitter {
+                    target_ms: 60,
+                    late: 1,
+                    lost: 2,
+                    concealed: 3,
+                    dropped: 0,
+                }),
             }],
             connecting: vec![],
             counters: Some(Default::default()),
+            config_problems: 2,
         }
     }
     fn now_ms(&mut self) -> u64 {
@@ -292,6 +300,9 @@ fn status_page_is_open_and_shows_state_with_words() {
     assert!(t.contains("203.0.113.5:4569"));
     assert!(t.contains("654321"));
     assert!(t.contains("Receiving"));
+    assert!(t.contains("Jitter buffer 60 ms \u{00b7} late 1 \u{00b7} lost 2 \u{00b7} concealed 3 \u{00b7} dropped 0"));
+    assert!(t.contains("2 settings not in use"));
+    assert!(t.contains("href=\"/settings\""));
     assert!(t.contains("transceive"));
     assert!(t.contains("Log in"));
     assert!(t.contains("/app.js"));
