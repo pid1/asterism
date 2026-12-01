@@ -33,10 +33,9 @@ use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use asterism_core::{AuthChain, DenyAll, LegRole, NodeConfig, Secret, StatusSnapshot};
-use asterism_plugin_auth_asl_node::{AslNodeAuth, AslNodeConfig, OwnPublicIp};
-use asterism_plugin_auth_asl_public::AslPublicAuth;
-use asterism_plugin_auth_iaxclient::{ClientEntry, IaxClientAuth};
+use asterism_core::{AuthChain, NodeConfig, StatusSnapshot};
+use asterism_plugin_auth_asl_node::{AslNodeAuth, OwnPublicIp};
+use asterism_plugin_auth_iaxclient::CommandPolicy;
 use asterism_plugin_lookup_asl_dns as asl_dns;
 use asterism_plugin_reg_asl_http::{NodePassword, RegState, Registration};
 use log::{info, warn};
@@ -49,8 +48,6 @@ use crate::node::{NodeSetup, NodeStats};
 const LOG_QUEUE: usize = 64;
 /// Status and heap line interval.
 const STATUS_EVERY: Duration = Duration::from_secs(60);
-/// Shortest test-client secret accepted without a warning.
-const MIN_SECRET_LEN: usize = 24;
 
 /// The running node, serviced by the caller's task.
 pub struct Running {
@@ -94,66 +91,51 @@ impl StatusFeed {
 /// The `asl-node` plugin: inbound links as user `radio`, the caller's
 /// source IP checked against the node table or its DNS record (with the
 /// same-NAT rule when `allow_same_nat` is on and the node is registered),
-/// limited to `link_allowlist`.
+/// limited by `link_allowlist`, then `inbound_deny`, then `inbound_allow`.
 fn asl_node_auth(
     cfg: &DeviceConfig,
     node_number: &str,
     lookup: &Arc<DeviceLookup>,
     own_public: &Arc<OwnPublicIp>,
 ) -> AslNodeAuth<Arc<DeviceLookup>> {
-    let mut c = AslNodeConfig::new(node_number);
-    c.allow = cfg.link_allowlist.clone();
-    c.allow_same_nat = cfg.allow_same_nat;
+    let c = cfg.access.asl_node_config(node_number, cfg.allow_same_nat);
     AslNodeAuth::new(c, lookup.clone()).with_own_public_ip(own_public.clone())
 }
 
-/// Builds the auth chain: `asl-public` and `asl-node` (each handles only its
-/// own username), then the test client when both its username and secret
-/// are configured. Anything else is rejected ([`DenyAll`]).
+/// Builds the auth chain (`asterism_device_config::AccessConfig::auth_chain`:
+/// `asl-public`, `asl-node` with the inbound lists, `iaxclient` with the
+/// usable accounts, `DenyAll`) and logs it, then each unusable access
+/// setting once, at warn level and without values. Also returns which
+/// clients may run DTMF commands.
 fn build_auth(
     cfg: &DeviceConfig,
     node_number: &str,
     lookup: &Arc<DeviceLookup>,
     own_public: &Arc<OwnPublicIp>,
-) -> anyhow::Result<AuthChain> {
-    let mut chain: Vec<Box<dyn asterism_core::Auth + Send>> = vec![
-        Box::new(AslPublicAuth::new(node_number)),
-        Box::new(asl_node_auth(cfg, node_number, lookup, own_public)),
-    ];
-    let links = format!(
-        "{}, same-NAT rule {}",
-        match &cfg.link_allowlist {
-            Some(a) => format!("only from {}", a.join(",")),
-            None => "from any node".into(),
+) -> anyhow::Result<(AuthChain, CommandPolicy)> {
+    // Usernames and node numbers only, never secrets.
+    info!(
+        "auth: asl-public + asl-node (radio, source IP checked, same-NAT rule {}){}; {}",
+        if cfg.allow_same_nat { "on" } else { "off" },
+        if cfg.access.clients.is_empty() {
+            ""
+        } else {
+            " + iaxclient"
         },
-        if cfg.allow_same_nat { "on" } else { "off" }
+        cfg.access.summary()
     );
-    match cfg.test_client() {
-        Some((user, secret)) => {
-            if secret.len() < MIN_SECRET_LEN {
-                warn!("auth: test client secret is shorter than {MIN_SECRET_LEN} characters");
-            }
-            let a = IaxClientAuth::new(
-                vec![ClientEntry {
-                    username: user.into(),
-                    secret: Secret::new(secret.as_bytes().to_vec()),
-                    role: LegRole::Transceive,
-                }],
-                sys::random_u64(),
-            )
-            .map_err(|e| anyhow::anyhow!("test client: {e}"))?;
-            info!(
-                "auth: asl-public + asl-node (radio, source IP checked, {links}) + iaxclient (test client {user:?}, DTMF commands {})",
-                if cfg.test_may_command { "allowed" } else { "not allowed" }
-            );
-            chain.push(Box::new(a));
-        }
-        None => {
-            info!("auth: asl-public + asl-node (radio, source IP checked, {links}); no test client")
-        }
+    for p in &cfg.access.problems {
+        warn!("config: {p}");
     }
-    chain.push(Box::new(DenyAll));
-    Ok(AuthChain(chain))
+    cfg.access
+        .auth_chain(
+            node_number,
+            cfg.allow_same_nat,
+            lookup.clone(),
+            own_public.clone(),
+            sys::random_u64(),
+        )
+        .map_err(|e| anyhow::anyhow!("client accounts: {e}"))
 }
 
 impl Running {
@@ -165,7 +147,8 @@ impl Running {
             .clone()
             .ok_or_else(|| anyhow::anyhow!("no node number"))?;
         let domain = cfg.dns_domain.as_deref().unwrap_or(asl_dns::DOMAIN);
-        let lookup = DeviceLookup::spawn(cfg.link_allowlist.clone(), cfg.nodes.clone(), domain)?;
+        let lookup =
+            DeviceLookup::spawn(cfg.access.link_allowlist.clone(), cfg.nodes.clone(), domain)?;
         let table = if cfg.nodes.is_empty() {
             "no static node table".to_string()
         } else {
@@ -185,7 +168,7 @@ impl Running {
                     .join(",")
             )
         };
-        match &cfg.link_allowlist {
+        match &cfg.access.link_allowlist {
             Some(a) => info!(
                 "links: {table}, then DNS under {domain}; link_allowlist {} (outbound and inbound)",
                 a.join(",")
@@ -195,7 +178,7 @@ impl Running {
         // This node's public address as the registration server sees it,
         // for the same-NAT rule; set by the registration thread.
         let own_public = Arc::new(OwnPublicIp::new());
-        let auth = build_auth(cfg, &node_number, &lookup, &own_public)?;
+        let (auth, command_policy) = build_auth(cfg, &node_number, &lookup, &own_public)?;
         let validator = Some(validator::Validator::spawn()?);
         let (log_tx, log_rx) = sync_channel(LOG_QUEUE);
         let stats = Arc::new(Mutex::new(NodeStats::default()));
@@ -215,8 +198,8 @@ impl Running {
             stats: stats.clone(),
             lookup: lookup.clone(),
             node_auth: Some(asl_node_auth(cfg, &node_number, &lookup, &own_public)),
-            test_user: cfg.test_client_user.clone(),
-            test_may_command: cfg.test_may_command,
+            command_policy,
+            config_problems: cfg.access.problems.len() as u32,
             own_public: own_public.clone(),
         })?;
 
@@ -316,7 +299,7 @@ impl Running {
         if let Some(snap) = &st.snapshot {
             let c = &snap.counters;
             info!(
-                "status: {} legs up, {} calls ({} pending), max retransmit queue {}; datagrams {} parse errors {} tokens {} bad tokens {} rate limited {} auth failures {}",
+                "status: {} legs up, {} calls ({} pending), max retransmit queue {}; datagrams {} parse errors {} tokens {} bad tokens {} rate limited {} auth failures {} blocked {}; config problems {}",
                 snap.legs.len(),
                 snap.calls,
                 snap.pending,
@@ -327,6 +310,8 @@ impl Running {
                 c.bad_tokens,
                 c.rate_limited,
                 c.auth_failures,
+                c.blocked,
+                snap.config_problems,
             );
             for (leg, node) in &snap.connecting {
                 info!("status: {leg} link to node {node}: connecting");

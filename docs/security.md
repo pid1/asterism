@@ -20,9 +20,25 @@ purpose. To report a vulnerability, see [SECURITY.md](../SECURITY.md).
   address they are registered at (or pass the
   [same-NAT rule](configuration.md#same-nat)).
 - **App users** are checked against AllStarLink's own app-auth service.
-- **IAX clients** use MD5 challenge-response, the strongest method the
-  protocol offers. It is weak by modern standards: someone who captures a
+- **IAX clients** each have their own account: a username, a secret of at
+  least 24 characters (`provision` generates random ones) and whether it
+  may send link commands. There is no shared or default secret, and
+  revoking one account leaves the others alone. See
+  [Client accounts](configuration.md#client-accounts).
+- **MD5 challenge-response** is the strongest method the protocol offers
+  for clients. It is weak by modern standards: someone who captures a
   login can guess short secrets offline. Use long random secrets.
+- **Inbound node lists** (`inbound_allow`, `inbound_deny`) limit which
+  nodes may link in; deny wins over allow. See
+  [Inbound node lists](configuration.md#inbound-node-lists).
+- **Password guessing is rate limited**: 5 failed logins from one IPv4
+  address or IPv6 /64 within a minute block it for a minute, and other
+  sources cannot flush a block. Many sources (a botnet) still get 5 guesses
+  a minute each. See [Failed logins](configuration.md#failed-logins).
+- **A bad setting fails closed, item by item.** An unusable client account
+  is disabled; an unusable inbound list refuses every node link in. The
+  node keeps serving everything else and reports the problem. See
+  [When a setting is unusable](configuration.md#when-a-setting-is-unusable).
 - **Audio is not encrypted.** IAX2 voice crosses the internet in the clear,
   as it does on any AllStarLink node. Amateur radio rules expect that.
 

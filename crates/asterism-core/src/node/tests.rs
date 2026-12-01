@@ -422,6 +422,189 @@ fn md5_failure_rejects_and_limits() {
     get_token(&mut n, &mut c, &mut rec, T0 + 8_400 + 60_000);
 }
 
+/// Issue #27: are repeated wrong-secret MD5 attempts from one address
+/// bounded? An attacker at one IP address tries every 100 ms for 10
+/// minutes, with a new source port, call number and username each time
+/// (so neither a per-call nor a per-username limit would apply), and does
+/// everything a real client must: the token round trip, NEW, a wrong
+/// AUTHREP, ACK of the REJECT. Each AUTHREQ it gets is one guess. The
+/// failed-auth limit (5 per 60 s, then 60 s of silence) bounds it to 5
+/// guesses per minute; the NEW rate limit alone would allow 30.
+#[test]
+fn md5_guesses_from_one_address_are_bounded() {
+    let mut n = node(TestAuth::default());
+    let mut rec = Rec::default();
+    let ip = addr(77, 4569).ip();
+    let users = ["example-a", "example-b", "nobody", "admin", "radio-ish"];
+    let wrong = ie::encode_to_vec(&[Ie::Md5Result("00000000000000000000000000000000")]).unwrap();
+    let minutes = 10u64;
+    let (mut guesses, mut no_token, mut silent_new) = (0u64, 0u64, 0u64);
+    let mut per_minute = vec![0u64; minutes as usize];
+    let mut attempt: u32 = 0;
+    let mut now = T0;
+    while now < T0 + minutes * 60_000 {
+        attempt += 1;
+        let port = 10_000 + (attempt % 50_000) as u16;
+        let mut c = Client::new(SocketAddr::new(ip, port), 0x100 + (attempt % 0x7000) as u16);
+        c.username = users[attempt as usize % users.len()];
+        // Token round trip; nothing back means the address is blocked.
+        let start = rec.0.len();
+        let d = c.new_frame(Some(&[]), format::ULAW);
+        n.handle_datagram(now, c.addr, &d, &mut rec);
+        let fs = c.take(&rec, start);
+        let Some(t) = fs
+            .iter()
+            .find(|f| f.kind == iax(IaxSubclass::CallToken))
+            .and_then(|f| ie::find(f.payload, ie::id::CALLTOKEN))
+            .map(|i| i.data.to_vec())
+        else {
+            no_token += 1;
+            now += 100;
+            n.tick(now, &mut rec);
+            continue;
+        };
+        let start = rec.0.len();
+        let d = c.new_frame(Some(&t), format::ULAW);
+        n.handle_datagram(now, c.addr, &d, &mut rec);
+        let fs = c.take(&rec, start);
+        if !fs.iter().any(|f| f.kind == iax(IaxSubclass::AuthReq)) {
+            // Rate limited (or blocked): dropped silently.
+            silent_new += 1;
+            now += 100;
+            n.tick(now, &mut rec);
+            continue;
+        }
+        guesses += 1;
+        per_minute[((now - T0) / 60_000) as usize] += 1;
+        let start = rec.0.len();
+        let d = c.full(iax(IaxSubclass::AuthRep), 20, &wrong);
+        n.handle_datagram(now, c.addr, &d, &mut rec);
+        let fs = c.take(&rec, start);
+        let rej = fs
+            .iter()
+            .find(|f| f.kind == iax(IaxSubclass::Reject))
+            .expect("a wrong secret is REJECTed");
+        let ack = c.full(iax(IaxSubclass::Ack), rej.timestamp, &[]);
+        n.handle_datagram(now, c.addr, &ack, &mut rec);
+        now += 100;
+        n.tick(now, &mut rec);
+        drain(&mut n);
+    }
+    let s = n.snapshot();
+    // Every failed guess was counted, the address was blocked repeatedly,
+    // and no call was left behind.
+    assert_eq!(s.counters.auth_failures, guesses);
+    assert!(s.counters.blocked > 0 && no_token > 0, "{s:?}");
+    assert_eq!(s.calls, 0);
+    // 5 guesses, then a minute of silence (not even a CALLTOKEN): 5 in
+    // each minute, 50 in 10 minutes, out of 6000 tries; the NEW rate limit
+    // alone would have allowed 30 a minute.
+    assert!(per_minute.iter().all(|&g| g <= 5), "{per_minute:?}");
+    assert_eq!(
+        guesses,
+        minutes * 5,
+        "{per_minute:?}; silent NEWs {silent_new}, no token {no_token}"
+    );
+    assert_eq!(u64::from(attempt), guesses + no_token + silent_new);
+    // A client at another address is not affected.
+    let mut other = Client::new(addr(78, 4569), 0x7777);
+    let t = get_token(&mut n, &mut other, &mut rec, now);
+    let start = rec.0.len();
+    let d = other.new_frame(Some(&t), format::ULAW);
+    n.handle_datagram(now, other.addr, &d, &mut rec);
+    assert!(other
+        .take(&rec, start)
+        .iter()
+        .any(|f| f.kind == iax(IaxSubclass::AuthReq)));
+}
+
+fn block(n: &mut Node<TestAuth>, ip: IpAddr, now: u64) {
+    for _ in 0..n.config.auth_fail_limit {
+        n.record_auth_failure(SocketAddr::new(ip, 4569), now);
+    }
+}
+
+fn is_blocked(n: &Node<TestAuth>, ip: IpAddr, now: u64) -> bool {
+    n.fails
+        .get(fail_key(ip))
+        .is_some_and(|e| now < e.blocked_until)
+}
+
+/// 64 other addresses failing once each (filling the table) must not flush
+/// an existing block: unblocked entries are evicted first.
+#[test]
+fn other_addresses_cannot_flush_a_block() {
+    let mut n = node(TestAuth::default());
+    let attacker = addr(9, 4569).ip();
+    block(&mut n, attacker, T0);
+    assert!(is_blocked(&n, attacker, T0));
+    for i in 0..(LIMITER_TABLE_CAP as u32 + 100) {
+        let ip = IpAddr::V4(Ipv4Addr::from(0x0a00_0000 + i));
+        n.record_auth_failure(SocketAddr::new(ip, 1), T0 + 1 + u64::from(i));
+    }
+    assert_eq!(n.fails.0.len(), LIMITER_TABLE_CAP);
+    assert!(is_blocked(&n, attacker, T0 + 1_000));
+    // End to end: the attacker still gets no reply, not even a CALLTOKEN.
+    let mut rec = Rec::default();
+    let mut c = Client::new(SocketAddr::new(attacker, 7000), 0x99);
+    let d = c.new_frame(Some(&[]), format::ULAW);
+    n.handle_datagram(T0 + 1_000, c.addr, &d, &mut rec);
+    assert!(rec.0.is_empty());
+    // Once the block has expired the entry is ordinary again.
+    let later = T0 + n.config.auth_fail_window_ms + 1;
+    assert!(!is_blocked(&n, attacker, later));
+}
+
+/// When every entry is blocked, the least recently seen blocked one goes.
+#[test]
+fn a_full_table_of_blocks_evicts_the_oldest_block() {
+    let mut n = node(TestAuth::default());
+    let ips: Vec<IpAddr> = (0..=LIMITER_TABLE_CAP as u32)
+        .map(|i| IpAddr::V4(Ipv4Addr::from(0x0a00_0000 + i)))
+        .collect();
+    for (i, ip) in ips.iter().enumerate() {
+        block(&mut n, *ip, T0 + i as u64);
+    }
+    let now = T0 + 100;
+    assert_eq!(n.fails.0.len(), LIMITER_TABLE_CAP);
+    assert!(!is_blocked(&n, ips[0], now), "oldest block evicted");
+    assert!(ips[1..].iter().all(|ip| is_blocked(&n, *ip, now)));
+}
+
+/// IPv6 sources are limited per /64: failures from different addresses in
+/// one /64 add up, and the block covers the whole /64 but not the next one.
+#[test]
+fn ipv6_failures_are_grouped_by_64() {
+    let mut n = node(TestAuth::default());
+    let v6 = |s: &str| -> IpAddr { s.parse().unwrap() };
+    for i in 0..n.config.auth_fail_limit {
+        let ip = v6(&alloc::format!("2001:db8:1:2::{:x}", i + 1));
+        assert!(!is_blocked(&n, ip, T0));
+        n.record_auth_failure(SocketAddr::new(ip, 4569), T0);
+    }
+    assert!(is_blocked(&n, v6("2001:db8:1:2:ffff:1:2:3"), T0 + 1));
+    assert!(!is_blocked(&n, v6("2001:db8:1:3::1"), T0 + 1));
+    assert_eq!(n.fails.0.len(), 1);
+    // IPv4 (and IPv4-mapped IPv6) stay per address.
+    block(&mut n, addr(5, 1).ip(), T0);
+    assert!(is_blocked(&n, v6("::ffff:198.51.100.5"), T0 + 1));
+    assert!(!is_blocked(&n, addr(6, 1).ip(), T0 + 1));
+    // End to end from another address in the blocked /64.
+    let mut rec = Rec::default();
+    let mut c = Client::new(SocketAddr::new(v6("2001:db8:1:2::abcd"), 5000), 0x42);
+    let d = c.new_frame(Some(&[]), format::ULAW);
+    n.handle_datagram(T0 + 1, c.addr, &d, &mut rec);
+    assert!(rec.0.is_empty());
+}
+
+#[test]
+fn config_problems_are_in_the_snapshot() {
+    let mut n = node(TestAuth::default());
+    assert_eq!(n.snapshot().config_problems, 0);
+    n.set_config_problems(2);
+    assert_eq!(n.snapshot().config_problems, 2);
+}
+
 #[test]
 fn deny_all_rejects_after_token() {
     let mut n = node(DenyAll);

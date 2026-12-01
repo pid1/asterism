@@ -10,7 +10,8 @@ import asyncio
 
 import pytest
 
-from asterism_conformance.iax2 import IE, AuthMethod, FullFrame, IaxSubclass
+from asterism_conformance.checks import md5_client
+from asterism_conformance.iax2 import IE, FullFrame, IaxSubclass
 from asterism_conformance.peer import CallOptions
 
 pytestmark = pytest.mark.asyncio
@@ -89,21 +90,7 @@ async def test_CLI_01_md5_client(dut, creds, client_peer, details):
     """IAX client with MD5: accepted with the right secret, rejected with a wrong one."""
     if not (creds.user and creds.secret):
         pytest.skip("ASTERISM_DUT_USER / ASTERISM_DUT_SECRET not set")
-    call, res = await client_peer.call(dut, _opts(creds), timeout=10)
-    details["right_outcome"] = res.outcome
-    assert res.token, "no CALLTOKEN exchange happened"
-    assert res.authreq, "DUT accepted/handled the client without an MD5 challenge"
-    methods = [f.ies.get_int(IE.AUTHMETHODS) for f in call.rx_frames if f.is_iax(IaxSubclass.AUTHREQ)]
-    details["authmethods"] = methods
-    assert methods and methods[0] & AuthMethod.MD5, f"AUTHREQ did not offer MD5: {methods}"
-    assert res.outcome == "accepted", f"right secret not accepted: {res}"
-    await call.wait_answered(5)
-    assert await call.hangup(), "HANGUP not acknowledged"
-
-    bad, res_bad = await client_peer.call(dut, _opts(creds, secret=creds.secret + "-wrong"), timeout=10)
-    details["wrong_outcome"] = res_bad.outcome
-    details["wrong_cause"] = res_bad.cause
-    assert res_bad.outcome == "rejected", f"wrong secret must be REJECTed, got {res_bad}"
+    await md5_client(client_peer, dut, _opts(creds), details)
 
 
 @pytest.mark.scenario("AUTH-00")

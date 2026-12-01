@@ -6,10 +6,13 @@ node password and test settings from NVS (namespace `asterism`); this tool
 puts them there:
 
 1. reads `firmware/secrets.toml` (or --secrets PATH): `key = "value"` or
-   `key=value` lines, `#` comments;
+   `key=value` lines, `#` comments, and `[[client]]` tables (one per MD5
+   client account: `username`, `secret`, `may_command`);
 2. asks on the terminal for any required value that is missing (passphrase
    and node password hidden), and offers to save the answers to the secrets
-   file (mode 600);
+   file (mode 600); for a client account with no secret, or an unusable
+   one, offers to generate a random secret and save it in the file (it is
+   never shown);
 3. builds an NVS partition image with ESP-IDF's NVS partition generator
    (the `esp_idf_nvs_partition_gen` package: from the Python running this
    script if it has it, as after `pip install -r
@@ -47,6 +50,8 @@ import getpass
 import glob
 import importlib.util
 import os
+import re
+import secrets as secrets_rng
 import shutil
 import signal
 import stat
@@ -70,10 +75,14 @@ KEYS: dict[str, tuple[str, str, bool]] = {
     "node_password": ("node_password", "string", True),
     "iax_port": ("iax_port", "u16", False),
     "callsign": ("callsign", "string", False),
+    # The single test client of earlier versions: still accepted, and
+    # written as client account 0 (see clients_from), never to these keys.
     "test_client_user": ("test_user", "string", False),
     "test_client_secret": ("test_secret", "string", True),
     "test_may_command": ("test_may_cmd", "u8", False),
     "link_allowlist": ("link_allow", "string", False),
+    "inbound_allow": ("in_allow", "string", False),
+    "inbound_deny": ("in_deny", "string", False),
     "echo_test": ("echo_test", "u8", False),
     "status_led_gpio": ("status_led_gpio", "u8", False),
     "nodes": ("nodes", "string", False),
@@ -82,8 +91,22 @@ KEYS: dict[str, tuple[str, str, bool]] = {
 }
 # u8 keys written as 1 or 0 from true/false.
 BOOL_KEYS = ("echo_test", "test_may_command", "allow_same_nat")
+BOOL_WORDS = ("1", "0", "true", "false", "yes", "no", "on", "off")
 # Most entries in `nodes` (MAX_NODE_TABLE in the firmware's config.rs).
 MAX_NODE_TABLE = 16
+# Settings that are comma-separated node numbers.
+NODE_LISTS = ("link_allowlist", "inbound_allow", "inbound_deny")
+LEGACY_CLIENT_KEYS = ("test_client_user", "test_client_secret", "test_may_command")
+
+# Client accounts: `[[client]]` tables, written to NVS slots cl0 to cl7.
+# The rules are asterism-device-config's (crates/asterism-device-config),
+# which the firmware uses to read them back.
+CLIENT_KEYS = ("username", "secret", "may_command")
+MAX_CLIENTS = 8
+MIN_SECRET_LEN = 24
+MAX_SECRET_LEN = 128
+MAX_USERNAME_LEN = 32
+RESERVED_USERNAMES = ("radio", "allstar-public")
 
 # GPIOs the generic ESP32-S3 build accepts for `status_led_gpio` (see
 # firmware/asterism-esp32s3-generic/src/board.rs).
@@ -118,20 +141,76 @@ def unquote(v: str) -> str:
     return v
 
 
-def parse_secrets(text: str) -> dict[str, str]:
-    """`key = "value"`, `key=value`, quotes optional; `#` comment lines and
-    `[section]` lines ignored. A bare value is taken verbatim (a `#` inside it
-    is part of it, as passphrases may contain one)."""
+class ClientTable:
+    """One `[[client]]` table, or the earlier test_client_* keys. Line
+    numbers (0-based) let provision put a generated secret in the file.
+    (Not a dataclass: other tools load this file without importing it.)"""
+
+    def __init__(self, label: str, header_line: int | None = None, legacy: bool = False):
+        self.label = label
+        self.values: dict[str, str] = {}
+        self.lines: dict[str, int] = {}
+        self.header_line = header_line
+        self.legacy = legacy
+
+    def __repr__(self) -> str:
+        # Never the secret.
+        return f"ClientTable({self.label!r}, username={self.username!r})"
+
+    @property
+    def username(self) -> str | None:
+        return self.values.get("username")
+
+    @property
+    def secret(self) -> str | None:
+        return self.values.get("secret")
+
+    @property
+    def may_command(self) -> bool:
+        return truthy(self.values.get("may_command", "false"))
+
+    def name(self) -> str:
+        """How messages name it: the username when it is valid (usernames
+        are not secret), else its position."""
+        u = self.username
+        return f'client "{u}"' if u and username_problem(u) is None else self.label
+
+
+def parse_document(text: str) -> tuple[dict[str, str], list[ClientTable]]:
+    """Top-level keys and `[[client]]` tables. `key = "value"`, `key=value`,
+    quotes optional; `#` comment lines ignored. A bare value is taken
+    verbatim (a `#` inside it is part of it, as passphrases may contain
+    one). Keys after a `[[client]]` line belong to that client until the
+    next `[...]` line; other `[section]` lines are ignored."""
     out: dict[str, str] = {}
-    for line in text.splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or line.startswith("["):
+    clients: list[ClientTable] = []
+    current: ClientTable | None = None
+    for i, raw in enumerate(text.splitlines()):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("["):
+            if line.replace(" ", "") == "[[client]]":
+                current = ClientTable(label=f"[[client]] number {len(clients) + 1}", header_line=i)
+                clients.append(current)
+            else:
+                current = None
             continue
         if "=" not in line:
             continue
         k, v = line.split("=", 1)
-        out[k.strip()] = unquote(v.strip())
-    return out
+        k, v = k.strip(), unquote(v.strip())
+        if current is not None:
+            current.values[k] = v
+            current.lines[k] = i
+        else:
+            out[k] = v
+    return out, clients
+
+
+def parse_secrets(text: str) -> dict[str, str]:
+    """The top-level keys only (see parse_document)."""
+    return parse_document(text)[0]
 
 
 def quote(v: str) -> str:
@@ -144,6 +223,153 @@ def truthy(v: str) -> bool:
 
 def split_list(v: str) -> list[str]:
     return [e for e in v.replace(",", " ").split() if e]
+
+
+def username_problem(u: str) -> str | None:
+    """Same rules as asterism_device_config::username_problem."""
+    if not (1 <= len(u) <= MAX_USERNAME_LEN) or not re.fullmatch(r"[A-Za-z0-9._-]+", u):
+        return f"username must be 1 to {MAX_USERNAME_LEN} letters, digits, ., _ or -"
+    if u in RESERVED_USERNAMES:
+        return "username must not be radio or allstar-public"
+    return None
+
+
+def secret_problem(s: str) -> str | None:
+    """Same rules as asterism_device_config::secret_problem. Describes the
+    problem, never the value."""
+    raw = s.encode()
+    if len(raw) < MIN_SECRET_LEN:
+        return f"secret is shorter than {MIN_SECRET_LEN} characters"
+    if len(raw) > MAX_SECRET_LEN:
+        return f"secret is longer than {MAX_SECRET_LEN} characters"
+    if not all(0x21 <= b <= 0x7E for b in raw):
+        return "secret must be printable ASCII without spaces"
+    return None
+
+
+def generate_secret() -> str:
+    """A random secret: 32 characters of A-Z, a-z, 0-9, - and _ (192 bits)."""
+    return secrets_rng.token_urlsafe(24)
+
+
+def clients_from(values: dict[str, str], tables: list[ClientTable]) -> list[ClientTable]:
+    """Every client account, in NVS slot order: the earlier single test
+    client (test_client_user/test_client_secret/test_may_command) first,
+    then the `[[client]]` tables in file order."""
+    out = []
+    # Empty values count as unset, as they always have for these keys.
+    legacy = ClientTable(label="test_client_user/test_client_secret", legacy=True)
+    for k, ck in zip(LEGACY_CLIENT_KEYS[:2], CLIENT_KEYS[:2]):
+        if values.get(k):
+            legacy.values[ck] = values[k]
+    if legacy.values:
+        if "test_may_command" in values:
+            legacy.values["may_command"] = values["test_may_command"]
+        out.append(legacy)
+    return out + list(tables)
+
+
+def client_problems(clients: list[ClientTable]) -> tuple[list[str], list[tuple[ClientTable, str]]]:
+    """(problems other than secrets, [(client, why its secret is missing or
+    unusable)]). Messages name clients by username or position, never a
+    secret. A generated secret fixes the second kind."""
+    errs: list[str] = []
+    weak: list[tuple[ClientTable, str]] = []
+    if len(clients) > MAX_CLIENTS:
+        errs.append(f"at most {MAX_CLIENTS} client accounts (test_client_user counts as one)")
+    seen: set[str] = set()
+    for c in clients:
+        if not c.legacy:
+            for k in c.values:
+                if k not in CLIENT_KEYS:
+                    errs.append(f"{c.name()}: unknown key {k!r} (expected {', '.join(CLIENT_KEYS)})")
+        u = c.username
+        if u is None:
+            errs.append("test_client_user is empty" if c.legacy else f"{c.name()}: username is missing")
+        else:
+            p = username_problem(u)
+            if p:
+                errs.append(f"{c.name()}: {p}")
+            elif u in seen:
+                errs.append(f"{c.name()} is listed twice")
+            seen.add(u)
+        if "may_command" in c.values and c.values["may_command"].strip().lower() not in BOOL_WORDS:
+            errs.append(f"{c.name()}: may_command must be true or false")
+        if c.secret is None:
+            if c.legacy:
+                errs.append("test_client_secret is empty")
+            else:
+                weak.append((c, "secret is missing"))
+        else:
+            p = secret_problem(c.secret)
+            if p:
+                weak.append((c, p))
+    return errs, weak
+
+
+def write_private(path: Path, text: str) -> None:
+    """Replaces `path` with `text`, mode 600, through a temporary file."""
+    tmp = path.with_name(path.name + ".provision-tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)
+    os.replace(tmp, path)
+
+
+def store_secret(path: Path, client: ClientTable, secret: str) -> None:
+    """Puts `secret = "..."` into that `[[client]]` table in the file:
+    replacing its secret line, or right after its `[[client]]` line."""
+    lines = path.read_text().splitlines(keepends=True)
+    line = f"secret = {quote(secret)}\n"
+    if "secret" in client.lines:
+        i = client.lines["secret"]
+        indent = lines[i][: len(lines[i]) - len(lines[i].lstrip())]
+        lines[i] = indent + line
+    else:
+        assert client.header_line is not None
+        i = client.header_line
+        if not lines[i].endswith("\n"):
+            lines[i] += "\n"
+        lines.insert(i + 1, line)
+    write_private(path, "".join(lines))
+
+
+def weak_secret_message(c: ClientTable, why: str) -> str:
+    if c.legacy:
+        return (
+            f"test_client_secret: {why}. Replace it with at least {MIN_SECRET_LEN} random characters, or move "
+            "the client into a [[client]] table without a secret and run `provision` in a terminal to generate one"
+        )
+    return (
+        f"{c.name()}: {why}. Set one of at least {MIN_SECRET_LEN} random characters, or run `provision` "
+        "in a terminal and let it generate one"
+    )
+
+
+def settle_clients(path: Path | None, values: dict[str, str], allow_prompt: bool) -> list[ClientTable]:
+    """The client accounts, checked. On a terminal, a `[[client]]` table
+    whose secret is missing or unusable gets the offer of a random one,
+    saved in the file and never shown."""
+    while True:
+        tables = parse_document(path.read_text())[1] if path and path.exists() else []
+        clients = clients_from(values, tables)
+        errs, weak = client_problems(clients)
+        if errs:
+            raise ProvisionError("; ".join(errs))
+        if not weak:
+            return clients
+        c, why = weak[0]
+        if c.legacy or path is None or not (allow_prompt and interactive()):
+            raise ProvisionError("; ".join(weak_secret_message(c, why) for c, why in weak))
+        q = f"{c.name()}: {why}. Generate a random {len(generate_secret())}-character secret and save it in {path}? [Y/n]"
+        if not ask(q, False, "y").lower().startswith("y"):
+            raise ProvisionError(weak_secret_message(c, why))
+        store_secret(path, c, generate_secret())
+        print(
+            f"provision: saved a new secret for {c.name()} in {path}. It is not shown here: "
+            "open the file in your editor and copy it into that client."
+        )
 
 
 def parse_ip_port(addr: str) -> tuple[str, int] | None:
@@ -223,24 +449,23 @@ def validate(values: dict[str, str]) -> list[str]:
         errs.append("iax_port must be 1 to 65535")
     if ("test_client_user" in values) != ("test_client_secret" in values):
         errs.append("test_client_user and test_client_secret go together")
-    if values.get("test_client_user") in ("radio", "allstar-public"):
-        errs.append("test_client_user must not be radio or allstar-public")
     if "nodes" in values:
         problem = node_table_problem(values["nodes"])
         if problem:
             errs.append(problem)
     if "dns_domain" in values and not valid_domain(values["dns_domain"]):
         errs.append("dns_domain is not a DNS name")
-    if "link_allowlist" in values:
-        nodes = split_list(values["link_allowlist"])
-        if not nodes or not all(n.isascii() and n.isdigit() and 1 <= len(n) <= 10 for n in nodes):
-            errs.append("link_allowlist must be comma-separated node numbers")
+    for k in NODE_LISTS:
+        if k in values:
+            nodes = split_list(values[k])
+            if not nodes or not all(n.isascii() and n.isdigit() and 1 <= len(n) <= 10 for n in nodes):
+                errs.append(f"{k} must be comma-separated node numbers")
     if "status_led_gpio" in values:
         g = values["status_led_gpio"].strip()
         if not (g.isascii() and g.isdigit() and int(g) in LED_GPIOS):
             errs.append("status_led_gpio must be one of " + ",".join(map(str, sorted(LED_GPIOS))))
     for k in BOOL_KEYS:
-        if k in values and values[k].strip().lower() not in ("1", "0", "true", "false", "yes", "no", "on", "off"):
+        if k in values and values[k].strip().lower() not in BOOL_WORDS:
             errs.append(f"{k} must be true or false")
     for k, v in values.items():
         if KEYS.get(k, ("", "string", False))[1] == "string" and len(v.encode()) > 1000:
@@ -268,6 +493,14 @@ def ask(prompt: str, hidden: bool, default: str | None) -> str:
 
 
 def save_answers(path: Path, answers: dict[str, str]) -> None:
+    new = [f"{k} = {quote(v)}\n" for k, v in answers.items()]
+    if path.exists():
+        lines = path.read_text().splitlines(keepends=True)
+        first_table = next((i for i, l in enumerate(lines) if l.strip().startswith("[")), None)
+        if first_table is not None:
+            # Top-level keys must come before the first [[client]] table.
+            write_private(path, "".join(lines[:first_table] + new + lines[first_table:]))
+            return
     existed = path.exists()
     needs_newline = existed and path.stat().st_size > 0 and not path.read_bytes().endswith(b"\n")
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
@@ -281,7 +514,7 @@ def save_answers(path: Path, answers: dict[str, str]) -> None:
     os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
 
 
-def collect(secrets: Path | None, allow_prompt: bool) -> dict[str, str]:
+def collect(secrets: Path | None, allow_prompt: bool) -> tuple[dict[str, str], list[ClientTable]]:
     values: dict[str, str] = {}
     if secrets and secrets.exists():
         mode = secrets.stat().st_mode & 0o777
@@ -325,8 +558,9 @@ def collect(secrets: Path | None, allow_prompt: bool) -> dict[str, str]:
     errs = validate(values)
     if errs:
         raise ProvisionError("; ".join(errs))
+    clients = settle_clients(secrets, values, allow_prompt)
     values.setdefault("iax_port", str(DEFAULT_IAX_PORT))
-    return values
+    return values, clients
 
 
 def nvs_offset_and_size() -> tuple[int, int]:
@@ -382,25 +616,40 @@ def nvs_python() -> str:
     )
 
 
-def build_image(values: dict[str, str], workdir: Path, size: int) -> Path:
+def nvs_rows(values: dict[str, str], clients: list[ClientTable]) -> list[list[str]]:
+    """The rows of the NVS generator's CSV (they include secrets). Client
+    accounts go to slots cl0, cl1, ... in order (see clients_from); the
+    earlier test_client_* keys are never written as such."""
+    rows = [["key", "type", "encoding", "value"], [NAMESPACE, "namespace", "", ""]]
+    for k, (nvs_key, enc, _secret) in KEYS.items():
+        if k not in values or k in LEGACY_CLIENT_KEYS:
+            continue
+        v = values[k]
+        if k in BOOL_KEYS:
+            v = "1" if truthy(v) else "0"
+        elif k in NODE_LISTS or k == "nodes":
+            v = ",".join(split_list(v))
+        elif k == "status_led_gpio":
+            v = str(int(v))
+        rows.append([nvs_key, "data", enc, v])
+    for n, c in enumerate(clients):
+        assert c.username is not None and c.secret is not None
+        rows.append([f"cl{n}_user", "data", "string", c.username])
+        rows.append([f"cl{n}_secret", "data", "string", c.secret])
+        rows.append([f"cl{n}_cmd", "data", "u8", "1" if c.may_command else "0"])
+    return rows
+
+
+def write_rows(rows: list[list[str]], path: Path) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", newline="") as f:
+        csv.writer(f, quoting=csv.QUOTE_MINIMAL).writerows(rows)
+
+
+def build_image(values: dict[str, str], clients: list[ClientTable], workdir: Path, size: int) -> Path:
     csv_path = workdir / "nvs.csv"
     bin_path = workdir / "nvs.bin"
-    fd = os.open(csv_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w", newline="") as f:
-        w = csv.writer(f, quoting=csv.QUOTE_MINIMAL)
-        w.writerow(["key", "type", "encoding", "value"])
-        w.writerow([NAMESPACE, "namespace", "", ""])
-        for k, (nvs_key, enc, _secret) in KEYS.items():
-            if k not in values:
-                continue
-            v = values[k]
-            if k in BOOL_KEYS:
-                v = "1" if truthy(v) else "0"
-            elif k in ("link_allowlist", "nodes"):
-                v = ",".join(split_list(v))
-            elif k == "status_led_gpio":
-                v = str(int(v))
-            w.writerow([nvs_key, "data", enc, v])
+    write_rows(nvs_rows(values, clients), csv_path)
     r = subprocess.run(
         [nvs_python(), "-m", "esp_idf_nvs_partition_gen", "generate", str(csv_path), str(bin_path), hex(size)],
         capture_output=True,
@@ -478,30 +727,44 @@ def main() -> int:
     try:
         if args.check:
             if secrets and secrets.exists():
-                values = parse_secrets(secrets.read_text())
+                values, tables = parse_document(secrets.read_text())
             else:
-                values = {}
+                values, tables = {}, []
             if missing_required(values) and not interactive():
                 raise ProvisionError(
                     f"missing {', '.join(missing_required(values))} in "
                     f"{secrets or DEFAULT_SECRETS} and no terminal to ask on"
                 )
             errs = [e for e in validate(values) if "missing" not in e] if values else []
+            client_errs, weak = client_problems(clients_from(values, tables))
+            errs += client_errs
+            # provision offers to generate missing or short secrets on a terminal.
+            errs += [weak_secret_message(c, why) for c, why in weak if c.legacy or not interactive()]
             if errs:
                 raise ProvisionError("; ".join(errs))
             return 0
 
-        values = collect(secrets, allow_prompt=True)
+        values, clients = collect(secrets, allow_prompt=True)
         offset, size = nvs_offset_and_size()
         node = values["node_number"]
-        set_keys = ", ".join(k for k in KEYS if k in values)
+        set_keys = ", ".join(k for k in KEYS if k in values and k not in LEGACY_CLIENT_KEYS)
         print(f"provision: node {node}, IAX2 port {values['iax_port']}; writing {set_keys}")
+        if clients:
+            names = ", ".join(f"{c.username}{' (may command)' if c.may_command else ''}" for c in clients)
+            print(f"provision: {len(clients)} client account(s): {names}")
+        else:
+            print("provision: no client accounts (no IAX client can log in)")
+        if any(c.legacy for c in clients):
+            print(
+                "provision: note: test_client_user/test_client_secret/test_may_command are written as "
+                "client account 1; [[client]] tables are the current form (see secrets.toml.example)"
+            )
         if "node_password" not in values:
             print("provision: no node_password: the node will run unregistered (LAN only)")
         flasher = None if args.no_flash else pick_flasher(args.flasher)
         with tempfile.TemporaryDirectory(prefix="asterism-nvs-") as tmp:
             os.chmod(tmp, 0o700)
-            image = build_image(values, Path(tmp), size)
+            image = build_image(values, clients, Path(tmp), size)
             if args.no_flash:
                 if args.out:
                     shutil.copyfile(image, args.out)

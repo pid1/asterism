@@ -23,6 +23,7 @@ checks behavior against a real ASL3 reference peer (`reference/asl3`).
 |---|---|
 | `Cargo.toml` | Host workspace: `crates/*`, built with the pinned stable toolchain |
 | `crates/asterism-core` | Platform-agnostic core: IAX2, call tokens, μ-law, traits |
+| `crates/asterism-device-config` | Device access settings (inbound node lists, client accounts) as stored in NVS: decoding and validation, host-tested |
 | `firmware/` | Separate Cargo workspace for ESP32 boards (Xtensa `esp` toolchain, ESP-IDF via embuild) |
 | `firmware/asterism-e290` | Heltec Vision Master E290 firmware |
 | `firmware/asterism-esp32s3-generic` | Generic ESP32-S3 firmware (16 MB flash, 8 MB octal PSRAM): the release build |
@@ -64,11 +65,13 @@ All commands run inside `devenv shell` (or as `devenv shell -- <command>`).
 ### Firmware and the core
 
 The board runs the same core and plugins as `asterism-host`: auth chain
-`asl-public` + `asl-node` + the optional `iaxclient` test client; node lookup
+`asl-public` + `asl-node` + `iaxclient` when client accounts are
+provisioned, with the inbound node lists and accounts read and checked by
+`crates/asterism-device-config` (host-tested); node lookup
 by AllStarLink DNS (TXT over UDP on an `asl-dns` thread, codec in
 `asterism-plugin-lookup-asl-dns::wire`); DTMF link commands from legs with
-`may_command`. Device settings beyond the host's are provisioning keys
-(`test_may_command`, `link_allowlist`, `nodes`, `dns_domain`,
+`may_command`. Device settings are provisioning keys (`[[client]]` tables,
+`inbound_allow`, `inbound_deny`, `link_allowlist`, `nodes`, `dns_domain`,
 `allow_same_nat`; see docs/configuration.md). To link the ASL3 VM with the
 board, follow "Manual check" in docs/platforms/heltec-e290.md: for that test
 the board runs as the VM's private node 1997, unregistered. The

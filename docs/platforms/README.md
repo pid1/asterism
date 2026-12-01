@@ -58,7 +58,7 @@ secrets file in the PR: replace node numbers with 123456, addresses with
    with a node password, `registration: registered node …`.
 3. **Conformance on hardware**: `ASTERISM_DUT=<board>:<port>
    ASTERISM_DUT_USER=… ASTERISM_DUT_SECRET=… ASTERISM_DUT_NODE=…
-   conformance scenarios` with the board's test client (set the variables
+   conformance scenarios` with one of the board's client accounts (set the variables
    from a script, not on the command line); paste the pass/skip summary.
 4. **Client and bridge**: two IAX clients (two harness peers or a softphone
    plus a peer); one sends a 1 kHz tone, the other records it. State how many

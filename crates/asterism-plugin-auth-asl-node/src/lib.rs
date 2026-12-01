@@ -7,8 +7,11 @@
 //! only username `radio` and accepts a call when:
 //!
 //! 1. CALLED NUMBER is this node's number;
-//! 2. CALLING NUMBER is a node number, not on the deny list, and on the
-//!    allow list if one is configured;
+//! 2. CALLING NUMBER is a node number; in `link_allowlist` if that is set
+//!    (a device's testing rail, which limits outbound links too); not on
+//!    the deny list; and on the allow list if one is configured. The lists
+//!    are checked in that order, so `link_allowlist` wins over both and
+//!    deny wins over allow ([`AslNodeConfig::list_check`]);
 //! 3. with `enforce_source_ip` (the default), CALLING NUMBER resolves
 //!    through the [`NodeLookup`] to the IP address the NEW came from, or
 //!    the same-NAT rule below applies. [`LookupResult::NotFound`] or a
@@ -79,9 +82,13 @@ pub struct AslNodeConfig {
     /// crate docs). Has no effect until the platform knows that address
     /// ([`AslNodeAuth::with_own_public_ip`]).
     pub allow_same_nat: bool,
+    /// If set, the only node numbers that may link at all, checked before
+    /// `deny` and `allow` (a device's `link_allowlist`, which also limits
+    /// outbound links; the host has no such setting).
+    pub link_allowlist: Option<Vec<String>>,
     /// If set, only these node numbers may link.
     pub allow: Option<Vec<String>>,
-    /// These node numbers may never link (checked first).
+    /// These node numbers may never link (checked before `allow`).
     pub deny: Vec<String>,
 }
 
@@ -93,9 +100,30 @@ impl AslNodeConfig {
             node_number: node_number.into(),
             enforce_source_ip: true,
             allow_same_nat: true,
+            link_allowlist: None,
             allow: None,
             deny: Vec::new(),
         }
+    }
+
+    /// The node-number lists alone, in their order: `link_allowlist`, then
+    /// `deny`, then `allow`. `Ok` means the lists let `caller` through
+    /// (the other checks still apply).
+    pub fn list_check(&self, caller: &str) -> Result<(), Refusal> {
+        if let Some(rail) = &self.link_allowlist {
+            if !rail.iter().any(|a| a == caller) {
+                return Err(Refusal::NotInLinkAllowlist);
+            }
+        }
+        if self.deny.iter().any(|d| d == caller) {
+            return Err(Refusal::Denied);
+        }
+        if let Some(allow) = &self.allow {
+            if !allow.iter().any(|a| a == caller) {
+                return Err(Refusal::NotAllowed);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -106,7 +134,11 @@ pub enum Refusal {
     WrongCalledNumber,
     /// CALLING NUMBER is not a node number.
     BadCallingNumber,
-    /// On the deny list, or missing from the allow list.
+    /// Not in `link_allowlist` (checked first).
+    NotInLinkAllowlist,
+    /// On the deny list (checked before the allow list).
+    Denied,
+    /// An allow list is set and the caller is not on it.
     NotAllowed,
     /// The lookup does not know the caller's node.
     UnknownNode,
@@ -265,14 +297,7 @@ impl<L: NodeLookup> AslNodeAuth<L> {
         if !is_node_number(caller) {
             return Err(Refusal::BadCallingNumber);
         }
-        if c.deny.iter().any(|d| d == caller) {
-            return Err(Refusal::NotAllowed);
-        }
-        if let Some(allow) = &c.allow {
-            if !allow.iter().any(|a| a == caller) {
-                return Err(Refusal::NotAllowed);
-            }
-        }
+        c.list_check(caller)?;
         if !c.enforce_source_ip {
             return Ok(Verdict::Accept(None));
         }
@@ -417,13 +442,52 @@ mod tests {
         let a = AslNodeAuth::new(cfg, table());
         assert_eq!(
             a.check(&call("192.0.2.9:4569", "1997", "1995")),
-            Err(Refusal::NotAllowed)
+            Err(Refusal::Denied)
         );
         assert_eq!(
             a.check(&call("192.0.2.9:4569", "1997", "1996")),
             Err(Refusal::NotAllowed)
         );
         assert!(accepted(a.decide(&call("192.0.2.9:4569", "1997", "1998"))));
+    }
+
+    #[test]
+    fn list_precedence_rail_then_deny_then_allow() {
+        let mut c = AslNodeConfig::new("1997");
+        // No lists: anyone passes the lists.
+        assert_eq!(c.list_check("123456"), Ok(()));
+        // Deny before allow: on both lists means refused.
+        c.allow = Some(vec!["123456".into(), "123457".into()]);
+        c.deny = vec!["123456".into()];
+        assert_eq!(c.list_check("123456"), Err(Refusal::Denied));
+        assert_eq!(c.list_check("123457"), Ok(()));
+        assert_eq!(c.list_check("123458"), Err(Refusal::NotAllowed));
+        // link_allowlist before both: a node on the allow list but not in
+        // the rail is refused, and the rail never overrides deny.
+        c.link_allowlist = Some(vec!["123456".into(), "123458".into()]);
+        assert_eq!(c.list_check("123457"), Err(Refusal::NotInLinkAllowlist));
+        assert_eq!(c.list_check("123456"), Err(Refusal::Denied));
+        assert_eq!(c.list_check("123458"), Err(Refusal::NotAllowed));
+        // Deny only: everyone else passes.
+        let mut d = AslNodeConfig::new("1997");
+        d.deny = vec!["123456".into()];
+        assert_eq!(d.list_check("123456"), Err(Refusal::Denied));
+        assert_eq!(d.list_check("123457"), Ok(()));
+        // Through the plugin, with the source check on: refused by a list
+        // before any lookup, and every refusal is a REJECT.
+        let mut e = AslNodeConfig::new("1997");
+        e.link_allowlist = Some(vec!["1998".into()]);
+        e.deny = vec!["1996".into()];
+        let a = AslNodeAuth::new(e, table());
+        assert_eq!(
+            a.check(&call("192.0.2.1:4569", "1997", "1996")),
+            Err(Refusal::NotInLinkAllowlist)
+        );
+        assert!(matches!(
+            a.decide(&call("192.0.2.1:4569", "1997", "1996")),
+            AuthDecision::Reject { .. }
+        ));
+        assert!(accepted(a.decide(&call("127.0.0.1:4569", "1997", "1998"))));
     }
 
     #[test]

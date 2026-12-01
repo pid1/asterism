@@ -129,15 +129,15 @@ nodes:
 
 ```
 I (4936) asterism_platform_esp32: links: DNS lookup under nodes.allstarlink.org; no link_allowlist
-I (4937) asterism_platform_esp32: auth: asl-public + asl-node (radio, source IP checked, from any node); no test client
+I (4937) asterism_platform_esp32: auth: asl-public + asl-node (radio, source IP checked, same-NAT rule on); inbound node links: link_allowlist unset, deny none, allow any; client accounts: none
 ```
 
 ## Linking to another node
 
 Links are placed with DTMF commands (`*3<node>` transceive, `*2<node>`
 monitor, `*1<node>` disconnect, `*76` disconnect all, `*70` status) from a
-client allowed to command: today the LAN test client with
-`test_may_command = "true"` (see [Configuration](configuration.md#node-links-and-dns-commands)).
+client allowed to command: a client account with `may_command = "true"`
+(see [Configuration](configuration.md#client-accounts)).
 To try links safely, set `link_allowlist` to your own other node first, so
 nothing can link anywhere else. A successful link looks like this (the
 other node's number shown as 123456):

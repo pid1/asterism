@@ -26,6 +26,8 @@ The reference board for Asterism's first version. Firmware crate:
 | Calls from the internet through a port forward | Verified once (the login above) |
 | AllStarLink DNS node lookup (TXT over UDP, 32-entry TTL cache) | Verified on hardware |
 | DTMF commands `*1`, `*2`, `*3`, `*70` from the test client (`test_may_command`) | Verified on hardware (`*76` in host tests only) |
+| Client accounts (`[[client]]`, NVS `cl0_*` to `cl7_*`), per-client `may_command`, revocation | **Not yet run on hardware.** Firmware builds; decoding and checks unit-tested on the host (`asterism-device-config`), CLI-03 against `asterism-host` |
+| Inbound node lists (`inbound_allow`, `inbound_deny`) | **Not yet run on hardware.** Unit-tested on the host; the same `asl-node` plugin as `asterism-host` |
 | Outbound node link to an ASL3 3.10.9 node, transceive and monitor | Verified on hardware |
 | `link_allowlist` | Verified on hardware (a command to another node is refused without a DNS query) |
 | Inbound node links from an ASL3 node (`asl-node`, source IP checked) | Verified on hardware against the ASL3 3.10.9 reference VM (transceive and monitor, audio both ways, disconnect from either side); not yet from the owner's own ASL3 node |
@@ -430,7 +432,7 @@ never registered.
    from your `firmware/secrets.toml`: `node_number = "1997"`, **no
    `node_password`**, `link_allowlist = "1998"`, and
    `nodes = "1998=<the Mac's LAN address>:4569"`. Keep Wi-Fi, `iax_port` and
-   the test client.
+   a client account with `may_command = "true"`.
 2. `flash e290 --no-provision`, then
    `provision --secrets firmware/secrets.<name>.local.toml`.
 3. `reference/asl3/down`, then

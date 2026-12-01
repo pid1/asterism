@@ -16,6 +16,7 @@ esp-idf-svc = { workspace = true, features = ["std"] }
 log.workspace = true
 anyhow.workspace = true
 asterism-core.workspace = true
+asterism-device-config.workspace = true
 asterism-plugin-auth-asl-node.workspace = true
 asterism-plugin-auth-asl-public.workspace = true
 asterism-plugin-auth-iaxclient.workspace = true

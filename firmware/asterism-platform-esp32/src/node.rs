@@ -27,6 +27,7 @@ use asterism_plugin_auth_asl_node::{
     self as asl_node, AslNodeAuth, OwnPublicIp, SourceMatch, Verdict,
 };
 use asterism_plugin_auth_asl_public as asl_public;
+use asterism_plugin_auth_iaxclient::CommandPolicy;
 use esp_idf_svc::hal::cpu::Core;
 
 use crate::events::describe;
@@ -96,10 +97,12 @@ pub struct NodeSetup {
     /// A second `asl-node` instance to finish links whose lookup was
     /// pending; `None` if inbound node links are off.
     pub node_auth: Option<AslNodeAuth<Arc<DeviceLookup>>>,
-    /// The LAN test client's username, if configured.
-    pub test_user: Option<String>,
-    /// That client may run DTMF commands.
-    pub test_may_command: bool,
+    /// Which client accounts may run DTMF commands (from the `iaxclient`
+    /// plugin); every other client leg may not.
+    pub command_policy: CommandPolicy,
+    /// Unusable access settings found at start (logged already), for the
+    /// status snapshot.
+    pub config_problems: u32,
     /// This node's public address as the registration server saw it (for
     /// noting same-NAT links in the log).
     pub own_public: Arc<OwnPublicIp>,
@@ -320,8 +323,7 @@ struct Runner {
     lookup: Arc<DeviceLookup>,
     node_auth: Option<AslNodeAuth<Arc<DeviceLookup>>>,
     pending_node_auth: Vec<PendingNodeAuth>,
-    test_user: Option<String>,
-    test_may_command: bool,
+    command_policy: CommandPolicy,
     own_public: Arc<OwnPublicIp>,
 }
 
@@ -438,9 +440,7 @@ impl Runner {
                     kind: LegKind::Client,
                     username,
                     ..
-                } if !self.test_may_command
-                    && self.test_user.as_deref() == Some(username.as_str()) =>
-                {
+                } if !self.command_policy.allows(&username) => {
                     self.node.set_may_command(leg, false);
                 }
                 _ => {}
@@ -602,6 +602,7 @@ fn run(setup: NodeSetup, socket: UdpSocket) -> io::Result<()> {
         None
     };
     node.set_lookup(Box::new(setup.lookup.clone()));
+    node.set_config_problems(setup.config_problems);
     let shared = setup.stats;
     let mut r = Runner {
         socket,
@@ -615,8 +616,7 @@ fn run(setup: NodeSetup, socket: UdpSocket) -> io::Result<()> {
         lookup: setup.lookup,
         node_auth: setup.node_auth,
         pending_node_auth: Vec::new(),
-        test_user: setup.test_user,
-        test_may_command: setup.test_may_command,
+        command_policy: setup.command_policy,
         own_public: setup.own_public,
     };
     let wdt = sys::watchdog_subscribe();

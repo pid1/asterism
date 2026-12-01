@@ -1,0 +1,16 @@
+[package]
+name = "asterism-device-config"
+version.workspace = true
+description = "Asterism device access settings: inbound node lists and client accounts as stored in NVS, decoded, validated and turned into auth plugin settings"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.80"
+categories = ["network-programming", "no-std", "embedded"]
+keywords = ["iax2", "allstarlink", "ham-radio", "no-std"]
+
+[dependencies]
+asterism-core = { path = "../asterism-core" }
+asterism-plugin-auth-asl-node = { path = "../asterism-plugin-auth-asl-node" }
+asterism-plugin-auth-asl-public = { path = "../asterism-plugin-auth-asl-public" }
+asterism-plugin-auth-iaxclient = { path = "../asterism-plugin-auth-iaxclient" }

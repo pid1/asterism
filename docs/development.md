@@ -47,7 +47,7 @@ toolchain from scratch, delete `firmware/.embuild` and `firmware/target`.
 | `check-firmware` | `cargo clippy -D warnings` on the firmware workspace, then on `asterism-e290` with `--features display` |
 | `tests` | `cargo test --workspace` (host); extra arguments are passed on. Not `test`, which is a shell builtin. `devenv test` runs `check` then `tests` |
 | `conformance` | `python -m pytest` in `conformance/`; extra arguments are passed on |
-| `conformance-suite [links\|registration\|md5\|none] [-- pytest args]` | Builds `asterism-host` and runs every DUT scenario against it, the running ASL3 reference VM and the local registration mock, failing on unexpected skips (`conformance/run-dut-suite`); what CI's `links (ASL3 reference peer)` job runs. See [Conformance](conformance.md#ways-to-run-it) |
+| `conformance-suite [links\|registration\|md5\|none\|clients] [-- pytest args]` | Builds `asterism-host` and runs every DUT scenario against it, the running ASL3 reference VM and the local registration mock (only `links` needs the VM), failing on unexpected skips (`conformance/run-dut-suite`); what CI's `links (ASL3 reference peer)` job runs. See [Conformance](conformance.md#ways-to-run-it) |
 | `fuzz [target\|all] [seconds] [libFuzzer options]` | Runs a cargo-fuzz target for `seconds` (default 60): `parse_frame` (default), `parse_ies`, `dns_wire`, or `all` of them in turn. Extra options go to libFuzzer. See [Fuzzing](#fuzzing); what CI's `fuzz` jobs run |
 | `deny [checks]` | `cargo deny check` on the host, `firmware/` and `fuzz/` workspaces with the one `deny.toml`: `advisories`, `licenses` and `sources` by default, or the checks you name. Uses the host toolchain for all three, so firmware needs no `esp-setup`. What CI's `deny` job runs |
 | `esp-setup` | Installs the Xtensa Rust toolchain with espup |
@@ -211,7 +211,7 @@ protects the panel and cannot delay packets or audio.
 ### Settings and secrets
 
 The firmware image holds no credentials. Wi-Fi, node number, node password
-and the optional test client live in the board's NVS partition, written by
+and the client accounts live in the board's NVS partition, written by
 `provision` (also the last step of `flash`) from the gitignored
 `firmware/secrets.toml`; see [Configuration](configuration.md). `build.rs`
 reads no secrets, and `build-firmware` checks every image for the values in

@@ -14,6 +14,7 @@ Details of the peer and every RFC ambiguity are in
 | Scenarios against a running DUT | `ASTERISM_DUT=127.0.0.1:4571 ASTERISM_DUT_USER=... ASTERISM_DUT_SECRET=... ASTERISM_DUT_NODE=1997 conformance scenarios` | Any IAX2 node you started (TOK-02, CLI-01, AUTH-00, HAR-CALL-01) |
 | Link scenarios with a managed DUT | `ASTERISM_HOST_BIN=$PWD/target/debug/asterism-host ASTERISM_ASL3=127.0.0.1:4569 conformance scenarios/test_links.py` | A built `asterism-host`; the ASL3 VM for the scenarios marked VM below |
 | Registration scenarios | `ASTERISM_HOST_BIN=$PWD/target/debug/asterism-host conformance scenarios/test_registration.py` | A built `asterism-host` (the registration mock starts itself; no VM) |
+| Client-account scenarios with a managed DUT | `conformance-suite clients` (or `ASTERISM_HOST_BIN=... conformance scenarios/test_clients.py`) | A built `asterism-host`; no VM (CLI-03, AUTH-01) |
 | Every DUT scenario, as CI runs it | `conformance-suite` | The ASL3 VM running (`reference/asl3/up`) |
 
 Managed-DUT scenarios start their own `asterism-host` as node 1997 on UDP
@@ -26,14 +27,18 @@ unset or the VM does not answer over SSH. They only ever use the VM's
 private nodes 1998 and 1999.
 
 `conformance-suite` (`conformance/run-dut-suite`) builds `asterism-host` and
-runs all four: `test_links.py` against the VM and scripted peers,
+runs them all: `test_links.py` against the VM and scripted peers,
 `test_registration.py` against the registration mock (REG-01, REG-02, on
 `ASL3_DUT_PORT` + 3), then `test_scenarios.py` against an `asterism-host`
 with an MD5 client (TOK-02, CLI-01, HAR-CALL-01) and against one with
-`auth = "none"` (TOK-02, AUTH-00). Unlike a plain
+`auth = "none"` (TOK-02, AUTH-00), then `test_clients.py` with its own
+`asterism-host`s holding several client accounts (CLI-03, AUTH-01, on
+`ASL3_DUT_PORT` + 4). Give mode names (`links`, `registration`, `md5`,
+`none`, `clients`) to run only those; all but `links` run without the VM.
+Unlike a plain
 `conformance` run, a scenario that skips fails it, except AUTH-00 in the MD5
 run and CLI-01 and HAR-CALL-01 in the `auth = "none"` run. Reports, traces and
-pcaps go to `conformance/reports/suite/<links|registration|md5|none>/` (or
+pcaps go to `conformance/reports/suite/<links|registration|md5|none|clients>/` (or
 `$SUITE_REPORTS`). It reads the VM's ports from `ASL3_IAX_PORT` and
 `ASL3_DUT_PORT`, so it works with a second VM on other ports.
 
@@ -76,7 +81,9 @@ here. "VM" marks scenarios that need the ASL3 reference peer. Status is
 | TOK-02 | Inbound NEW without a token | An empty CALLTOKEN IE gets one CALLTOKEN and nothing else, so no call state is allocated; tokenless and bad-token NEWs never progress | | Implemented |
 | TOK-03 | Duplicate CALLTOKEN after a stall | The DUT's CALLTOKEN reaches the client after its retransmission timer, so the empty NEW is re-sent and both CALLTOKENs arrive back to back; the DUT answers both and the call still completes (the client ignores a CALLTOKEN's source call number) | | Implemented |
 | AUTH-00 | A build with no auth plugin receives NEWs from a node and a client | Both are rejected after the token check | | Implemented |
+| AUTH-01 | Repeated wrong secrets from one address | Five wrong secrets are REJECTed; the next attempt, even with the right secret, gets no reply at all (blocked for 60 s) | | Implemented |
 | CLI-01 | IAX client connects with MD5 | Accepted with the right secret, REJECTed with a wrong one | | Implemented |
+| CLI-03 | Several client accounts; one revoked | CLI-01 passes for each of three accounts and each leg gets its own account's `may_command`; an unknown username is challenged and REJECTed; after a restart without one account, that client is REJECTed with its old secret and the other two still connect | | Implemented |
 | CLI-02 | Client sends `*3<node>` as DTMF | The DUT links to ASL3; a client without `may_command` cannot; DTMF is not forwarded | yes | Implemented |
 | LNK-01 | DUT connects to ASL3 transceive (`*3`) | Link up within 3 s; `rpt nodes 1998` lists T1997 | yes | Implemented |
 | LNK-02 | ASL3 connects to the DUT | Accepted; `asl-node` accepts it with the source-IP check on | yes | Implemented |
@@ -106,8 +113,12 @@ procedure and results are in
 
 TOK-02, CLI-01, AUTH-00 and HAR-CALL-01 run against any DUT you started
 (`ASTERISM_DUT`). The other implemented scenarios are in
-`scenarios/test_links.py` and `scenarios/test_registration.py` and start
-their own `asterism-host`.
+`scenarios/test_links.py`, `scenarios/test_registration.py` and
+`scenarios/test_clients.py` and start their own `asterism-host`. CLI-03 and
+AUTH-01 exercise the `iaxclient` plugin and the core on the host; the board
+builds its client accounts into the same plugin from NVS
+(`crates/asterism-device-config`, unit-tested), but neither scenario has been
+run against a board yet.
 
 ## Registration mock
 
