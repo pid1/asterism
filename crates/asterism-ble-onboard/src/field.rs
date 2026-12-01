@@ -68,15 +68,19 @@ pub const KEYS: &[Key] = &[
     key("ble_boot_window", "ble_boot_window", Kind::Bool, false),
 ];
 
-/// SEAM (web UI admin password): the stored form (a salted
-/// PBKDF2-HMAC-SHA256 record, never plaintext), its NVS key and its policy
-/// belong to the web UI crate (`asterism-plugin-webui`, not yet merged). Until
-/// this firmware links its `set_admin_password`, the field has no NVS key,
-/// is not offered in Info, and every write to it is refused
-/// ([`Field::supported`]). Filling the seam: give it the web UI's key, and
-/// have the commit store `set_admin_password(value)`'s record instead of the
-/// value.
-pub const ADMIN_PASSWORD_SEAM: Key = key("web_admin_password", "", Kind::Str, true);
+/// The web UI's admin password (`web_admin_password`, write-only). Its
+/// stored form, NVS key and policy belong to the web UI
+/// (`asterism_plugin_webui::password`): the board stores only the salted
+/// PBKDF2-HMAC-SHA256 record that `set_admin_password` makes, under
+/// [`asterism_plugin_webui::password::NVS_KEY`], never the text. It is not
+/// in [`KEYS`], so the stored record is never read back as a setting; a
+/// commit writes it with [`crate::staging::Write::AdminPassword`].
+pub const ADMIN_PASSWORD: Key = key(
+    "web_admin_password",
+    asterism_plugin_webui::password::NVS_KEY,
+    Kind::Str,
+    true,
+);
 
 /// The key named `name` in `secrets.toml`.
 pub fn key_named(name: &str) -> Option<&'static Key> {
@@ -102,7 +106,7 @@ pub enum Field {
     /// `callsign`.
     Callsign = 0x06,
     /// `web_admin_password`: the LAN web page's admin password. Secret.
-    /// Reserved: refused by this firmware ([`ADMIN_PASSWORD_SEAM`]).
+    /// Stored only as the web UI's salted record ([`ADMIN_PASSWORD`]).
     WebAdminPassword = 0x07,
     /// `link_allowlist`.
     LinkAllowlist = 0x10,
@@ -161,7 +165,7 @@ impl Field {
     /// Its provisioning key.
     pub fn key(self) -> &'static Key {
         if self == Field::WebAdminPassword {
-            return &ADMIN_PASSWORD_SEAM;
+            return &ADMIN_PASSWORD;
         }
         let name = match self {
             Field::WifiSsid => "wifi_ssid",
@@ -202,9 +206,6 @@ impl Field {
     pub fn supported(self, caps: BoardCaps) -> bool {
         match self {
             Field::StatusLedGpio | Field::ButtonGpio => caps.gpio_settings,
-            // Fails closed until the web UI's password store is linked
-            // (ADMIN_PASSWORD_SEAM).
-            Field::WebAdminPassword => false,
             _ => true,
         }
     }
@@ -297,15 +298,17 @@ mod tests {
     }
 
     #[test]
-    fn the_admin_password_fails_closed_until_the_web_ui_store_is_linked() {
+    fn the_admin_password_uses_the_web_ui_store() {
         let all = BoardCaps {
             gpio_settings: true,
         };
-        assert!(!Field::WebAdminPassword.supported(all));
-        assert!(!Field::WebAdminPassword.supported(BoardCaps::default()));
-        // No NVS key: nothing can store it, plaintext or otherwise.
-        assert_eq!(Field::WebAdminPassword.key().nvs, "");
+        assert!(Field::WebAdminPassword.supported(all));
+        assert!(Field::WebAdminPassword.supported(BoardCaps::default()));
+        assert_eq!(Field::WebAdminPassword.key().nvs, "webui_admin");
+        // Not a readable setting: the record is never read back as text,
+        // and a merged configuration never holds the password.
         assert!(key_named("web_admin_password").is_none());
+        assert!(KEYS.iter().all(|k| k.nvs != "webui_admin"));
         let mut s = Settings::new();
         s.set("web_admin_password", "example-admin-password");
         assert!(!s.contains("web_admin_password"));

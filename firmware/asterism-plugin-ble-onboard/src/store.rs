@@ -59,6 +59,19 @@ pub fn commit(nvs: &EspDefaultNvsPartition, plan: &Plan) -> Result<(), EspError>
             Write::Remove(k) => {
                 n.remove(k)?;
             }
+            Write::AdminPassword(pw) => {
+                // The web UI's salted record, never the text. The plan
+                // already checked the policy, so this cannot fail; if it
+                // did, nothing would be stored for it.
+                let mut salt = [0u8; 16];
+                // SAFETY: fills `salt`, a valid buffer of its length, from
+                // the hardware RNG (true random while a radio is on, as
+                // during onboarding).
+                unsafe { esp_idf_svc::sys::esp_fill_random(salt.as_mut_ptr().cast(), salt.len()) };
+                if let Ok(record) = asterism_ble_onboard::staging::admin_record(pw, salt) {
+                    n.set_str(w.key(), &record)?;
+                }
+            }
         }
     }
     n.set_u8(AFTER_APPLY, 1)?;

@@ -557,12 +557,15 @@ profile, the pairing rules and their limits are in
   Bluetooth; not Safari, so not iPhone or iPad) and
   `firmware/tools/ble_onboard.py`.
 - **What can be set**: `wifi_ssid`, `wifi_pass`, `node_number`,
-  `node_password`, `iax_port`, `callsign`, `link_allowlist`, `nodes`,
-  `dns_domain`, `allow_same_nat`, `ble_boot_window`, and on the generic
-  build `status_led_gpio` and `button_gpio`. The test client and
-  `echo_test` stay USB-only. The web page's admin password has a reserved
-  field that this firmware refuses until it stores the password the web
-  UI's way (a salted hash, never plaintext).
+  `node_password`, `iax_port`, `callsign`, `web_admin_password`,
+  `link_allowlist`, `nodes`, `dns_domain`, `allow_same_nat`,
+  `ble_boot_window`, and on the generic build `status_led_gpio` and
+  `button_gpio`. The test client, client accounts, inbound lists,
+  announcement, web UI and update settings and `echo_test` stay USB-only
+  (or the web UI, for the settings it shows). `web_admin_password` follows
+  the web UI's policy and is stored as [its salted
+  record](#the-admin-password-record), never as text; it cannot be cleared
+  back to the default over Bluetooth.
 - The board checks the whole resulting configuration with the same rules as
   `provision` (both are run against one set of test cases) and stores
   nothing unless it passes; then it restarts and opens a 5-minute window so

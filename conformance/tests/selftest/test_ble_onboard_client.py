@@ -9,6 +9,7 @@ Made-up values only."""
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import importlib.util
 import shutil
 import subprocess
@@ -95,19 +96,27 @@ def test_setup_end_to_end(client, fake, tmp_path, capsys, button):
         assert "wifi_pass" in result["configured"] and "callsign" in result["configured"]
         stored = t._cmd("stored").split(",")
         assert {"wifi_ssid", "wifi_pass", "node_number", "node_password", "callsign", "iax_port"} <= set(stored)
-        # Written directly, it is refused with "not on this board".
+        # The admin password is stored only as the web UI's salted record
+        # (the fake's salt is fixed at 07 07 ...; the board's is random).
+        assert "webui_admin" in stored
+        record = t._cmd("admin_record").removeprefix("ok ")
+        salt = bytes([7] * 16)
+        want = hashlib.pbkdf2_hmac("sha256", ADMIN.encode(), salt, 20_000).hex()
+        assert record == f"pbkdf2-sha256$20000${salt.hex()}${want}"
+        assert ADMIN not in record
+        # Too short for the web UI's policy: refused on apply, nothing stored.
+        asyncio.run(t.write(client.SETTING, client.setting_writes("web_admin_password", "short")[0]))
         with pytest.raises(client.AttError) as e:
-            asyncio.run(t.write(client.SETTING, client.setting_writes("web_admin_password", ADMIN)[0]))
-        assert e.value.code == 0x80 + 9
+            asyncio.run(t.write(client.CONTROL, bytes([client.CMD_APPLY])))
+        assert e.value.code == 0x80 + 3
+        assert t._cmd("admin_record").removeprefix("ok ") == record
     finally:
         t.close()
     out = capsys.readouterr()
     for secret in (PASS, "example-node-password", ADMIN):
         assert secret not in out.out + out.err
-    # The board does not offer the admin password yet (it waits for the web
-    # UI's hashed store), so the client skips it and the board never sees it.
-    assert "skipping web_admin_password" in out.out
-    assert "web_admin_password" not in stored
+    # The board takes the admin password now (the web UI's hashed store).
+    assert "skipping web_admin_password" not in out.out
     if button:
         assert "Press the button" in out.out
 
