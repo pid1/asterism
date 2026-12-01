@@ -128,6 +128,15 @@ impl Staging {
     pub fn write(&mut self, w: SettingWrite<'_>, caps: BoardCaps) -> Result<(), Problem> {
         let field = w.field;
         let name = field.name();
+        if field == Field::WebAdminPassword {
+            // ADMIN_PASSWORD_SEAM: refused until the web UI's password store
+            // (a salted hash record) is in this firmware.
+            return Err(Problem::new(
+                name,
+                Code::NotOnThisBoard,
+                "web_admin_password cannot be set over Bluetooth by this firmware yet; set it on the web page",
+            ));
+        }
         if !field.supported(caps) {
             return Err(Problem::new(
                 name,
@@ -466,6 +475,32 @@ mod tests {
         st.write(set(Field::Nodes, &big), FIXED).unwrap();
         let p = st.write(set(Field::WifiSsid, &big), FIXED).unwrap_err();
         assert_eq!(p.code, Code::TooLong);
+    }
+
+    #[test]
+    fn the_admin_password_is_refused_and_never_staged() {
+        let mut st = Staging::new();
+        let p = st
+            .write(
+                set(Field::WebAdminPassword, "example-admin-password"),
+                GENERIC,
+            )
+            .unwrap_err();
+        assert_eq!(
+            (p.key, p.code),
+            (Some("web_admin_password"), Code::NotOnThisBoard)
+        );
+        assert!(!p.message.contains("example-admin-password"));
+        assert!(st.is_empty());
+        let clear = SettingWrite {
+            field: Field::WebAdminPassword,
+            op: Op::Clear,
+            value: b"",
+        };
+        assert_eq!(
+            st.write(clear, GENERIC).unwrap_err().code,
+            Code::NotOnThisBoard
+        );
     }
 
     #[test]

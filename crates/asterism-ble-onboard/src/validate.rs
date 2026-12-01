@@ -18,8 +18,6 @@ use crate::field::{key_named, Kind, Settings, KEYS};
 pub const MAX_NODE_TABLE: usize = 16;
 /// Longest string value, bytes (as `provision.py`).
 pub const MAX_VALUE: usize = 1000;
-/// Shortest and longest `web_admin_password`, bytes.
-pub const ADMIN_PASSWORD_LEN: (usize, usize) = (12, 128);
 
 /// Why a value or configuration was refused. On the wire it is the low
 /// five bits of an ATT application error (`0x80 + code`) and the first
@@ -309,16 +307,6 @@ pub fn validate(values: &Settings) -> Vec<Problem> {
             "button_gpio and status_led_gpio must be different GPIOs",
         ));
     }
-    if let Some(p) = get("web_admin_password") {
-        let (min, max) = ADMIN_PASSWORD_LEN;
-        if !(min..=max).contains(&p.len()) {
-            errs.push(Problem::new(
-                "web_admin_password",
-                Code::BadLength,
-                format!("web_admin_password must be {min} to {max} bytes"),
-            ));
-        }
-    }
     for k in KEYS.iter().filter(|k| k.kind == Kind::Bool) {
         if get(k.name).is_some_and(|v| parse_bool(v).is_none()) {
             errs.push(Problem::new(
@@ -536,12 +524,7 @@ mod tests {
     }
 
     #[test]
-    fn admin_password_length_and_single_lines() {
-        assert_eq!(
-            with("web_admin_password", "short"),
-            [("web_admin_password", Code::BadLength)]
-        );
-        assert!(with("web_admin_password", "a long enough password").is_empty());
+    fn single_lines_and_length() {
         assert_eq!(
             with("callsign", "N0CALL\nX"),
             [("callsign", Code::MultiLine)]

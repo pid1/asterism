@@ -19,6 +19,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[3]
 CLIENT = ROOT / "firmware" / "tools" / "ble_onboard.py"
 PASS = "example-passphrase-not-real"
+ADMIN = "example-admin-password-not-real"
 
 
 @pytest.fixture(scope="module")
@@ -79,7 +80,8 @@ def run_setup(client, fake_cmd: str, secrets: Path, button: bool = False):
 
 @pytest.mark.parametrize("button", [False, True], ids=["passkey board", "button board"])
 def test_setup_end_to_end(client, fake, tmp_path, capsys, button):
-    secrets = write_secrets(tmp_path / "settings.toml", callsign="N0CALL", iax_port="4570")
+    secrets = write_secrets(tmp_path / "settings.toml", callsign="N0CALL", iax_port="4570",
+                            web_admin_password=ADMIN)
     result, t = run_setup(client, fake, secrets, button)
     try:
         assert result["wifi"] == "connected"
@@ -87,14 +89,25 @@ def test_setup_end_to_end(client, fake, tmp_path, capsys, button):
         assert result["registration"] == "registered"
         assert result["public_address"] == "198.51.100.7"
         assert result["public_port"] == 4569
+        raw = asyncio.run(t.read(client.STATUS)) + asyncio.run(t.read(client.INFO))
+        for secret in (PASS, "example-node-password", ADMIN):
+            assert secret.encode() not in raw
         assert "wifi_pass" in result["configured"] and "callsign" in result["configured"]
         stored = t._cmd("stored").split(",")
         assert {"wifi_ssid", "wifi_pass", "node_number", "node_password", "callsign", "iax_port"} <= set(stored)
+        # Written directly, it is refused with "not on this board".
+        with pytest.raises(client.AttError) as e:
+            asyncio.run(t.write(client.SETTING, client.setting_writes("web_admin_password", ADMIN)[0]))
+        assert e.value.code == 0x80 + 9
     finally:
         t.close()
     out = capsys.readouterr()
-    assert PASS not in out.out + out.err
-    assert "example-node-password" not in out.out + out.err
+    for secret in (PASS, "example-node-password", ADMIN):
+        assert secret not in out.out + out.err
+    # The board does not offer the admin password yet (it waits for the web
+    # UI's hashed store), so the client skips it and the board never sees it.
+    assert "skipping web_admin_password" in out.out
+    assert "web_admin_password" not in stored
     if button:
         assert "Press the button" in out.out
 
