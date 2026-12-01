@@ -26,7 +26,9 @@ import os
 import queue
 import re
 import shlex
+import shutil
 import subprocess
+import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
@@ -59,6 +61,9 @@ class DutConfig:
     allow_same_nat: bool = True
     public_ip: str | None = None  # [asl_node] public_ip: the DUT's own "public" address
     bind: str = "127.0.0.1"
+    #: [registration_mock]: {"url": ..., "password": ..., "timeout_ms": ..., ...}. The host then
+    #: registers with a local mock (regmock.py); ``insecure_plain_http = true`` is added here.
+    registration_mock: dict | None = None
 
     def toml(self) -> str:
         auth = ", ".join(json.dumps(a) for a in self.auth)
@@ -78,6 +83,9 @@ class DutConfig:
         for user, secret, may in self.clients:
             lines += ["[[client]]", f"username = {json.dumps(user)}", f"secret = {json.dumps(secret)}",
                       f"may_command = {'true' if may else 'false'}"]
+        if self.registration_mock:
+            lines += ["[registration_mock]", "insecure_plain_http = true",
+                      *(f"{k} = {json.dumps(v)}" for k, v in self.registration_mock.items())]
         return "\n".join(lines) + "\n"
 
 
@@ -92,7 +100,11 @@ class DutHost:
         self.binary = binary
         self.cfg = cfg
         workdir.mkdir(parents=True, exist_ok=True)
-        self.config_path = workdir / f"{name}.toml"
+        # A config with a node password (even a fake one) stays out of the
+        # report directory, which CI uploads: it goes in a private temporary
+        # directory that stop() removes.
+        self._private_dir = Path(tempfile.mkdtemp(prefix="asterism-dut-")) if cfg.registration_mock else None
+        self.config_path = (self._private_dir or workdir) / f"{name}.toml"
         self.pcap_path = workdir / f"{name}.pcap"
         self.log_path = workdir / f"{name}.log"
         self.config_path.write_text(cfg.toml())
@@ -172,6 +184,14 @@ class DutHost:
             await asyncio.sleep(0.05)
 
     def stop(self) -> None:
+        try:
+            self._stop()
+        finally:
+            if self._private_dir is not None:
+                shutil.rmtree(self._private_dir, ignore_errors=True)
+                self._private_dir = None
+
+    def _stop(self) -> None:
         if not self.proc:
             return
         if self.proc.poll() is None:

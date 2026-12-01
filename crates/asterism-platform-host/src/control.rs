@@ -63,7 +63,8 @@ pub fn parse(line: &str) -> Result<Option<ControlCommand>, String> {
     Ok(Some(c))
 }
 
-fn json_str(s: &str) -> String {
+/// `s` as a JSON string literal.
+pub(crate) fn json_str(s: &str) -> String {
     let mut o = String::with_capacity(s.len() + 2);
     o.push('"');
     for c in s.chars() {

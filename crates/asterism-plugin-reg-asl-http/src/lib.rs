@@ -28,7 +28,12 @@
 //! [`DEFAULT_REFRESH_SECS`], clamped to [`MIN_REFRESH_SECS`] ..=
 //! [`MAX_REFRESH_SECS`]). After a failure it retries after
 //! [`BACKOFF_INITIAL_MS`], doubling to [`BACKOFF_MAX_MS`]; a success resets
-//! the backoff.
+//! the backoff. [`Scheduler::with_backoff`] shortens those two for tests
+//! (the host's conformance mock); firmware uses [`Scheduler::new`].
+//!
+//! There is deliberately no way to pass another URL to this crate: the
+//! endpoint is [`REGISTER_URL`], and firmware posts only there (checked by
+//! `tests/firmware_endpoint.rs`).
 //!
 //! The node password is a [`NodePassword`], whose `Debug` never shows it and
 //! which has no `Display`. The body built from it is a secret too: never log
@@ -336,6 +341,8 @@ pub struct Scheduler {
     state: RegState,
     next_ms: u64,
     backoff_ms: u64,
+    backoff_initial_ms: u64,
+    backoff_max_ms: u64,
     attempts: u32,
     consecutive_failures: u32,
 }
@@ -349,13 +356,28 @@ impl Default for Scheduler {
 impl Scheduler {
     /// A scheduler whose first attempt is due at once.
     pub fn new() -> Self {
+        Self::with_backoff(BACKOFF_INITIAL_MS, BACKOFF_MAX_MS)
+    }
+
+    /// Like [`Scheduler::new`] with other retry delays: the first retry
+    /// after `initial_ms` (at least 1), doubling to `max_ms` (at least
+    /// `initial_ms`). For tests; firmware uses the defaults.
+    pub fn with_backoff(initial_ms: u64, max_ms: u64) -> Self {
+        let initial = initial_ms.max(1);
         Scheduler {
             state: RegState::Unregistered,
             next_ms: 0,
-            backoff_ms: BACKOFF_INITIAL_MS,
+            backoff_ms: initial,
+            backoff_initial_ms: initial,
+            backoff_max_ms: max_ms.max(initial),
             attempts: 0,
             consecutive_failures: 0,
         }
+    }
+
+    /// The delay the next failure will schedule.
+    pub fn backoff_ms(&self) -> u64 {
+        self.backoff_ms
     }
 
     /// The current state.
@@ -390,14 +412,14 @@ impl Scheduler {
         let new = match outcome {
             Ok(p) => {
                 self.consecutive_failures = 0;
-                self.backoff_ms = BACKOFF_INITIAL_MS;
+                self.backoff_ms = self.backoff_initial_ms;
                 self.next_ms = now_ms.saturating_add(u64::from(p.interval_secs()) * 1000);
                 RegState::Registered(p)
             }
             Err(r) => {
                 self.consecutive_failures = self.consecutive_failures.saturating_add(1);
                 self.next_ms = now_ms.saturating_add(self.backoff_ms);
-                self.backoff_ms = (self.backoff_ms * 2).min(BACKOFF_MAX_MS);
+                self.backoff_ms = self.backoff_ms.saturating_mul(2).min(self.backoff_max_ms);
                 RegState::Failed(r)
             }
         };
@@ -578,5 +600,22 @@ mod tests {
         s.record(now, fail());
         assert_eq!(s.next_attempt_ms(), now + 5_000);
         assert_eq!(s.attempts(), 13);
+    }
+
+    #[test]
+    fn scheduler_custom_backoff() {
+        let mut s = Scheduler::with_backoff(300, 1_000);
+        let mut now = 0;
+        let mut delays = alloc::vec::Vec::new();
+        for _ in 0..5 {
+            s.record(now, Err(FailReason::Response(ResponseError::NotJson)));
+            delays.push(s.next_attempt_ms() - now);
+            now = s.next_attempt_ms();
+        }
+        assert_eq!(delays, [300, 600, 1_000, 1_000, 1_000]);
+        // Degenerate values are made sane.
+        let s = Scheduler::with_backoff(0, 0);
+        assert_eq!(s.backoff_ms(), 1);
+        assert_eq!(Scheduler::new().backoff_ms(), BACKOFF_INITIAL_MS);
     }
 }

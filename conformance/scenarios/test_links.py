@@ -19,14 +19,16 @@ import pytest
 
 from asterism_conformance.dut import DUT_NODE, LINK_CLIENT, LINK_CLIENT_NOCMD, read_pcap
 from asterism_conformance.iax2 import (
+    IE,
     FrameType,
     FullFrame,
     IaxSubclass,
+    InfoElements,
     MiniFrame,
     decode_frame,
     ulaw_decode,
 )
-from asterism_conformance.peer import CallOptions, ScriptedPeer
+from asterism_conformance.peer import CallOptions, ScriptedPeer, ServerConfig
 
 pytestmark = pytest.mark.asyncio
 
@@ -199,6 +201,163 @@ async def test_TOK_03_duplicate_calltoken_after_stall(make_dut, make_peer, detai
     assert call.remote_callno not in (0, rx_tokens[0].get("src"))
     assert await call.wait_answered(5)
     assert await call.hangup()
+
+
+# -- TOK-01 -------------------------------------------------------------------
+
+
+def token_exchange(dut, peer_addr: tuple[str, int]) -> dict:
+    """The DUT's outbound call-token exchange with ``peer_addr``, from the
+    DUT's own pcap: its NEWs (first transmissions), the CALLTOKENs it
+    received, and the frames it sent afterwards."""
+    pkts = dut_packets(dut)
+    news, tokens, later = [], [], []
+    for t, src, dst, f in pkts:
+        if not isinstance(f, FullFrame):
+            continue
+        if src == dut.addr and dst == peer_addr:
+            if f.is_iax(IaxSubclass.NEW):
+                if not f.retransmit:
+                    news.append((t, f))
+            elif tokens:
+                later.append((t, f))
+        elif src == peer_addr and dst == dut.addr and f.is_iax(IaxSubclass.CALLTOKEN):
+            tokens.append((t, f))
+    return {"news": news, "tokens": tokens, "later": later}
+
+
+def check_token_exchange(x: dict, details: dict) -> tuple[FullFrame, FullFrame, bytes]:
+    """TOK-01's checks. Returns (first NEW, re-sent NEW, token)."""
+    news, tokens = x["news"], x["tokens"]
+    assert news, "the DUT sent no NEW"
+    assert tokens, "no CALLTOKEN reached the DUT"
+    first = news[0][1]
+    first_ies = first.ies
+    details["first_new"] = {"src_call": first.src_call, "dst_call": first.dst_call, "oseqno": first.oseqno,
+                            "calltoken_ie": (first_ies.get(IE.CALLTOKEN) or b"").hex() if IE.CALLTOKEN in first_ies else None}
+    assert first.dst_call == 0
+    assert first_ies.get(IE.CALLTOKEN) == b"", "the first NEW must carry an empty CALLTOKEN IE"
+    t_tok, tok_frame = tokens[0]
+    token = tok_frame.ies.get(IE.CALLTOKEN)
+    details["calltoken"] = {"src_call": tok_frame.src_call, "dst_call": tok_frame.dst_call, "length": len(token or b"")}
+    assert token, "CALLTOKEN without a token"
+    resent = [f for t, f in news if t >= t_tok]
+    assert resent, "the DUT did not re-send NEW after CALLTOKEN"
+    second = resent[0]
+    second_ies = second.ies
+    details["resent_new"] = {"src_call": second.src_call, "dst_call": second.dst_call, "oseqno": second.oseqno,
+                             "iseqno": second.iseqno, "timestamp": second.timestamp,
+                             "token_matches": second_ies.get(IE.CALLTOKEN) == token}
+    assert second_ies.get(IE.CALLTOKEN) == token, "re-sent NEW does not carry the CALLTOKEN's token exactly"
+    assert second.src_call == first.src_call, "re-sent NEW changed the source call number"
+    assert second.dst_call == 0 and second.oseqno == 0
+    rest = lambda ies: [(i, v) for i, v in ies.items if i != IE.CALLTOKEN]  # noqa: E731
+    assert rest(second_ies) == rest(first_ies), "re-sent NEW differs from the first beyond the token"
+    return first, second, token
+
+
+@pytest.mark.scenario("TOK-01")
+@pytest.mark.parametrize("duplicate", ["none", "before_accept", "after_up"])
+@pytest.mark.parametrize("stateless_src", [0, 1])
+async def test_TOK_01_outbound_calltoken_scripted(stateless_src, duplicate, make_dut, make_peer, details):
+    """The DUT links to a scripted node (1996) that requires call tokens and
+    answers from source call ``stateless_src`` (0 per the call-token
+    document, 1 like ASL3). The first NEW carries an empty CALLTOKEN IE; the
+    re-sent NEW carries exactly the token received, from the same source call
+    number, otherwise unchanged; the link comes up and the DUT addresses the
+    server's real call number, never the stateless one.
+
+    ``duplicate``: a second (late) CALLTOKEN reaches the DUT right after it
+    re-sent NEW, before the server's ACCEPT ("before_accept", what a
+    retransmitted empty NEW produces; compare TOK-03), or once the link is up
+    ("after_up"). Either way the link must come up and stay up with one call
+    on the server."""
+    peer: ScriptedPeer | None = None
+    injected: list[str] = []
+    dut_box: list = []
+
+    def inject(dst_call: int, why: str) -> None:
+        assert peer is not None and peer.server_logic is not None
+        tok = peer.server_logic.make_token(dut_box[0].addr)
+        f = FullFrame(stateless_src, dst_call, 0, 0, 1, FrameType.IAX, IaxSubclass.CALLTOKEN,
+                      InfoElements().add(IE.CALLTOKEN, tok).encode())
+        peer.send_raw(f.encode(), dut_box[0].addr)
+        injected.append(why)
+
+    def hook(direction, _data, fr) -> bool:
+        if (duplicate == "before_accept" and not injected and direction == "rx" and isinstance(fr, FullFrame)
+                and fr.is_iax(IaxSubclass.NEW) and fr.ies.get(IE.CALLTOKEN)):
+            # Before the server sees the tokened NEW, so before its ACCEPT.
+            inject(fr.src_call, "before_accept")
+        return False
+
+    peer = await make_peer(server=ServerConfig(auth="open", stateless_src_call=stateless_src, media="none"),
+                           drop_hook=hook, seed=7)
+    dut = make_dut(nodes={"1996": f"127.0.0.1:{peer.address[1]}"})
+    dut_box.append(dut)
+    dut.cmd("connect 1996")
+    leg = await wait_leg(dut, "1996", 3.0, outbound=True)
+    assert leg is not None, f"link to the scripted node not up within 3 s: {await dut.status()}"
+    if duplicate == "after_up":
+        await flushed(dut)
+        inject(token_exchange(dut, peer.address)["news"][0][1].src_call, "after_up")
+    await asyncio.sleep(1.5)
+    await flushed(dut)
+    st = await dut.status()
+    x = token_exchange(dut, peer.address)
+    first, second, _ = check_token_exchange(x, details)
+    calls = peer.server_logic.calls
+    tokened = [f for _, f in x["news"] if f.ies.get(IE.CALLTOKEN)]
+    details.update(duplicate=duplicate, injected=injected, server_calls=len(calls),
+                   news_with_token=len(tokened), calltokens_received=len(x["tokens"]),
+                   dut_frames_after=sorted({f.name for _, f in x["later"]}))
+    assert injected == ([] if duplicate == "none" else [duplicate])
+    assert len(calls) == 1, f"the server allocated {len(calls)} calls"
+    server_call = calls[0].local_callno
+    assert calls[0].remote_callno == first.src_call
+    to_server = [f for _, f in x["later"] if f.dst_call == server_call]
+    stray = [(f.name, f.dst_call) for _, f in x["later"] if f.dst_call != server_call]
+    details.update(frames_to_server_call=len(to_server), dut_stray_frames=stray)
+    assert to_server, "the DUT never addressed the server's call number"
+    assert not [f for _, f in x["later"] if f.is_iax(IaxSubclass.HANGUP, IaxSubclass.REJECT)], "DUT hung up"
+    if duplicate == "after_up":
+        # Observed: the late CALLTOKEN matches no call (its source call
+        # number is the stateless one), so the DUT answers it with one
+        # stateless INVAL to that number, and otherwise ignores it.
+        assert len(tokened) == 1, "a CALLTOKEN on an established link made the DUT re-send NEW"
+        assert all(s == ("INVAL", stateless_src) for s in stray), f"unexpected frames: {stray}"
+        assert len(stray) <= 1
+    else:
+        assert stray == [], f"DUT sent frames to call numbers other than the server's: {stray}"
+    if duplicate == "none":
+        assert len(tokened) == 1 and len(x["tokens"]) == 1
+    if duplicate == "before_accept":
+        # Observed: the DUT is still waiting for ACCEPT, takes the second
+        # token and re-sends NEW once more (same source call number); the
+        # server treats it as a retransmission of the call it already has.
+        assert len(tokened) <= 2 and len({f.src_call for f in tokened}) == 1
+    leg = leg_of(st, "1996")
+    assert leg is not None and leg["outbound"], f"link dropped: {st}"
+
+
+@pytest.mark.scenario("TOK-01")
+async def test_TOK_01_outbound_calltoken_asl3(make_dut, asl3, details):
+    """The same exchange with the ASL3 reference peer (which answers with a
+    CALLTOKEN from source call 1): the DUT links to 1998."""
+    dut = make_dut(nodes=asl3_table())
+    dut.cmd("connect 1998 transceive")
+    leg = await wait_leg(dut, "1998", 5.0, outbound=True)
+    assert leg is not None, f"link not up within 5 s: {await dut.status()}"
+    await flushed(dut)
+    x = token_exchange(dut, _asl3_addr())
+    first, _, _ = check_token_exchange(x, details)
+    to_call = {f.dst_call for _, f in x["later"]}
+    details["dut_dst_calls"] = sorted(to_call)
+    assert len(to_call) == 1 and 0 not in to_call, f"DUT addressed {to_call}"
+    assert to_call != {x["tokens"][0][1].src_call}, "DUT took the CALLTOKEN's source call number"
+    nodes = await asl3.wait_nodes("1998", lambda v: "T1997" in v, 5)
+    details["asl3_rpt_nodes_1998"] = nodes
+    assert "T1997" in nodes
 
 
 @pytest.mark.scenario("LNK-03")
