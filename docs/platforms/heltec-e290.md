@@ -316,8 +316,8 @@ the web UI's status page polled every 2 s:
 
 **Both are under the 280 KiB budget, the display build only just: 1.3 KiB
 of margin.** Any feature that adds internal RAM with the display on needs
-its own room first; issue #76 stays open for that (the next step is the
-FreeRTOS and heap functions in flash, #83, not yet soaked). Web UI saves
+its own room first. (With the FreeRTOS and heap functions in flash, below,
+the display build has about 24 KiB of margin.) Web UI saves
 landing during panel refreshes (54 of 54 accepted, no reset) exercised the
 internal copy buffer with the flash cache off.
 
@@ -349,13 +349,38 @@ no tick was late. The worst lateness of each run came in the minute the link
 and clients were set up or torn down; in the steady state each minute's
 worst was 1.2 to 2.1 ms.
 
-**The two settings not shipped.** `CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH`
-and `CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH` move another 16.6 KiB out of
-IRAM. They were left out after the "Tried" runs saw two first-call failures
-and a USB console hang. Both were later traced elsewhere: the call failures
-to the harness client (#58), the USB hang to the old `monitor`'s DTR/RTS
-restart (#62). So the reason no longer holds, but the settings have not been
-soaked again (PR #83 turns them back on for that soak).
+**The two settings first left out, now on (soaked 2026-12-02).**
+`CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH` and
+`CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH` move another 16.6 KiB out of IRAM
+(23.6 KiB with the display). They were left out after the "Tried" runs saw
+two first-call failures (in two of five soaks) and a USB console hang.
+Both were later traced elsewhere: the call failures to the harness client
+(#58, fixed), the USB hang to the old `monitor`'s DTR/RTS restart (#62).
+What they cost: the FreeRTOS and heap functions a task calls run from flash
+(cached), so a cache miss makes them slower; ESP-IDF keeps everything an
+interrupt handler may call in IRAM.
+
+Measured on the E290 with UDP sends off the node thread (#85), node
+123456, display on, under a link and two clients:
+
+| | UDP sends off the node thread | Plus these two settings |
+|---|---|---|
+| Static IRAM + DRAM | 120.7 KiB | 96.8 KiB |
+| Internal heap used at peak | 159 KiB | 159 KiB |
+| **Internal RAM in use at peak** | **279.7 KiB** | **255.8 KiB: about 24 KiB under the 280 KiB budget** |
+| 20 ms ticks later than 5 ms | 0 | 0 (worst 4.7 ms) |
+| Worst tick in a steady minute | about 1.8 ms | 2.4 to 4.0 ms |
+| 8 legs (7 clients and a link) | 0 late ticks, 0 dropped | 0 late ticks, 0 dropped, send-ring high-water 3000 B |
+| Call setup, median | 27 ms | 37 ms |
+
+The cost shows: steady-state ticks run later and call setup is slower,
+both still well inside their limits. On their own, without sends off the
+node thread, these settings made the spike when a leg comes up worse
+(13.3 ms against 9.6 ms), so they ship only together with that change.
+Far-end spacing of the board's voice frames: mean 20.03 ms; standard
+deviation 4.4 ms and worst gap 77 ms, against 4.6 ms and 84 ms without
+these settings. That is **not shown to be different; a longer like-for-like
+capture is still owed.**
 
 The earlier figure of "about 330 KB" added the status line's old "used at
 peak", which counted ESP-IDF's internal DMA reserve twice: with PSRAM in the

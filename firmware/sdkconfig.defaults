@@ -95,10 +95,15 @@ CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_160=y
 # lateness.
 CONFIG_ESP_WIFI_IRAM_OPT=n
 CONFIG_ESP_WIFI_RX_IRAM_OPT=n
-# Not done: CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH and
-# CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH would move another 16.6 KiB out of
-# IRAM; not soaked since the failures first blamed on them were traced
-# elsewhere (#58, #62). See docs/platforms/heltec-e290.md.
+# FreeRTOS and heap functions from flash: another 16.6 KiB out of IRAM.
+# ESP-IDF keeps what interrupt handlers call (the FromISR API) in IRAM; the
+# rest cannot run while the flash cache is off, which only flash writes do,
+# and no task runs then. First tried for #5 and dropped after two of five
+# soaks failed at the first client call; that failure was later traced to
+# the test client (#58, fixed), not the firmware. Back on for a soak
+# (docs/platforms/heltec-e290.md).
+CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH=y
+CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH=y
 # Wi-Fi features the node does not use: access-point mode and
 # WPA2-Enterprise.
 CONFIG_ESP_WIFI_SOFTAP_SUPPORT=n
