@@ -47,8 +47,10 @@ network or the USB cable, so it is kept narrow:
   button, the power-on that opened the window counts as that press. Use
   windows only where you trust everyone within range, and check the result.
 - **Secrets are write-only.** No characteristic returns the Wi-Fi
-  passphrase, node password or web admin password; they are never notified
-  or logged, and the passkey is never logged (not even as a frame checksum).
+  passphrase or node password; they are never notified or logged, and the
+  passkey is never logged (not even as a frame checksum). The web page's
+  admin password cannot be set over Bluetooth yet: the field is refused
+  until the board stores it as the web UI's salted hash, never as text.
 - **All or nothing.** Settings are staged in RAM and stored only after the
   whole configuration passes the same checks as `provision`; a dropped
   connection stores nothing.

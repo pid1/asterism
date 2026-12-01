@@ -1068,7 +1068,8 @@ mod tests {
         let fixed = Onboarding::new(PASSKEY_BOARD).info("0.1.0", "E290");
         let fields = records(&fixed).last().unwrap().1;
         assert!(!fields.contains(&Field::ButtonGpio.id()));
-        assert!(fields.contains(&Field::WebAdminPassword.id()));
+        // Not offered until the web UI's password store is linked.
+        assert!(!fields.contains(&Field::WebAdminPassword.id()));
 
         pair(&mut m, 1, false);
         let node = NodeFacts {
@@ -1112,5 +1113,39 @@ mod tests {
         assert!(d.contains("wifi_pass"), "{d}");
         let dbg = format!("{m:?}");
         assert!(!dbg.contains("example-passphrase"), "{dbg}");
+    }
+
+    #[test]
+    fn secrets_are_never_read_back_or_described() {
+        let secrets = [
+            (Field::WifiPass, "example-passphrase-secret"),
+            (Field::NodePassword, "example-node-password-secret"),
+            (Field::WebAdminPassword, "example-admin-password-secret"),
+        ];
+        let mut m = Onboarding::new(PASSKEY_BOARD);
+        m.boot(0, BootFacts::default());
+        pair(&mut m, 1, true);
+        for (f, v) in secrets {
+            let r = m.write_setting(1, &setting(f, v));
+            if f == Field::WebAdminPassword {
+                // Fails closed (ADMIN_PASSWORD_SEAM): refused, nothing staged.
+                assert_eq!(r, Err(0x80 + Code::NotOnThisBoard as u8));
+                assert!(!m.staged().contains(&f));
+            } else {
+                r.unwrap();
+            }
+            let status = m.status(1, 0, &NODE);
+            let info = m.info("0.1.0", "E290");
+            let text = format!("{} {m:?} {:?}", m.describe(), m.take_actions());
+            for (_, secret) in secrets {
+                let bytes = secret.as_bytes();
+                for blob in [&status[..], &info[..], text.as_bytes()] {
+                    assert!(
+                        !blob.windows(bytes.len()).any(|w| w == bytes),
+                        "{secret} leaked after writing {f:?}"
+                    );
+                }
+            }
+        }
     }
 }

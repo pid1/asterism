@@ -134,8 +134,10 @@
 
       <details>
         <summary>More settings</summary>
-        <label for="web_admin_password">Web page admin password <span class="hint">Optional; 12 to 128 characters</span></label>
-        <div class="secret"><input id="web_admin_password" name="web_admin_password" type="password" autocapitalize="off" spellcheck="false"><button type="button" class="plain show" aria-controls="web_admin_password" aria-pressed="false">Show</button></div>
+        <div id="admin-field" hidden>
+          <label for="web_admin_password">Web page admin password <span class="hint">Optional; 8 to 128 characters</span></label>
+          <div class="secret"><input id="web_admin_password" name="web_admin_password" type="password" autocapitalize="off" spellcheck="false"><button type="button" class="plain show" aria-controls="web_admin_password" aria-pressed="false">Show</button></div>
+        </div>
 
         <label for="link_allowlist">Link allowlist <span class="hint">Comma-separated node numbers allowed to link; empty: no change</span></label>
         <input id="link_allowlist" name="link_allowlist" spellcheck="false">
@@ -315,6 +317,8 @@
       $("disconnect").hidden = false;
       $("settings-step").hidden = false;
       $("gpio-fields").hidden = !(info.fields || []).includes("button_gpio");
+      // Only firmware that stores it as the web UI's hashed record offers it.
+      $("admin-field").hidden = !(info.fields || []).includes("web_admin_password");
       $("settings-note").textContent = info.provisioned
         ? "This board is set up. Fill in only what you want to change; empty fields keep their current value."
         : "This board is new: Wi-Fi network, passphrase and node number are required.";
@@ -386,7 +390,7 @@
     const values = {};
     for (const key of Object.keys(FIELDS)) {
       const el = $(key);
-      if (!el || (el.closest("#gpio-fields") && $("gpio-fields").hidden)) continue;
+      if (!el || el.closest("[hidden]")) continue;
       const v = el.value;
       if (v !== "" || (key === "wifi_pass" && !info.provisioned)) values[key] = key === "callsign" ? v.trim().toUpperCase() : v;
     }

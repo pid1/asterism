@@ -47,8 +47,7 @@ const fn key(name: &'static str, nvs: &'static str, kind: Kind, secret: bool) ->
 }
 
 /// Every provisioning key, in `provision.py`'s order, then the keys this
-/// profile added (`web_admin_password`, `button_gpio`,
-/// `ble_boot_window`).
+/// profile added (`button_gpio`, `ble_boot_window`).
 pub const KEYS: &[Key] = &[
     key("wifi_ssid", "wifi_ssid", Kind::Str, false),
     key("wifi_pass", "wifi_pass", Kind::Str, true),
@@ -65,10 +64,19 @@ pub const KEYS: &[Key] = &[
     key("nodes", "nodes", Kind::Str, false),
     key("dns_domain", "dns_domain", Kind::Str, false),
     key("allow_same_nat", "same_nat", Kind::Bool, false),
-    key("web_admin_password", "web_admin_pass", Kind::Str, true),
     key("button_gpio", "button_gpio", Kind::U8, false),
     key("ble_boot_window", "ble_boot_window", Kind::Bool, false),
 ];
+
+/// SEAM (web UI admin password): the stored form (a salted
+/// PBKDF2-HMAC-SHA256 record, never plaintext), its NVS key and its policy
+/// belong to the web UI crate (`asterism-plugin-webui`, not yet merged). Until
+/// this firmware links its `set_admin_password`, the field has no NVS key,
+/// is not offered in Info, and every write to it is refused
+/// ([`Field::supported`]). Filling the seam: give it the web UI's key, and
+/// have the commit store `set_admin_password(value)`'s record instead of the
+/// value.
+pub const ADMIN_PASSWORD_SEAM: Key = key("web_admin_password", "", Kind::Str, true);
 
 /// The key named `name` in `secrets.toml`.
 pub fn key_named(name: &str) -> Option<&'static Key> {
@@ -94,6 +102,7 @@ pub enum Field {
     /// `callsign`.
     Callsign = 0x06,
     /// `web_admin_password`: the LAN web page's admin password. Secret.
+    /// Reserved: refused by this firmware ([`ADMIN_PASSWORD_SEAM`]).
     WebAdminPassword = 0x07,
     /// `link_allowlist`.
     LinkAllowlist = 0x10,
@@ -151,6 +160,9 @@ impl Field {
 
     /// Its provisioning key.
     pub fn key(self) -> &'static Key {
+        if self == Field::WebAdminPassword {
+            return &ADMIN_PASSWORD_SEAM;
+        }
         let name = match self {
             Field::WifiSsid => "wifi_ssid",
             Field::WifiPass => "wifi_pass",
@@ -167,7 +179,7 @@ impl Field {
             Field::ButtonGpio => "button_gpio",
             Field::BleBootWindow => "ble_boot_window",
         };
-        // Every field's key is in KEYS (tested).
+        // Every other field's key is in KEYS (tested).
         key_named(name).unwrap_or(&KEYS[0])
     }
 
@@ -190,6 +202,9 @@ impl Field {
     pub fn supported(self, caps: BoardCaps) -> bool {
         match self {
             Field::StatusLedGpio | Field::ButtonGpio => caps.gpio_settings,
+            // Fails closed until the web UI's password store is linked
+            // (ADMIN_PASSWORD_SEAM).
+            Field::WebAdminPassword => false,
             _ => true,
         }
     }
@@ -255,7 +270,9 @@ mod tests {
     fn every_field_has_a_key_and_ids_round_trip() {
         for f in FIELDS {
             assert_eq!(f.key().name, f.name());
-            assert!(key_named(f.name()).is_some(), "{f:?}");
+            if f != Field::WebAdminPassword {
+                assert!(key_named(f.name()).is_some(), "{f:?}");
+            }
             assert_eq!(Field::from_id(f.id()), Some(f));
         }
         assert_eq!(Field::from_id(0x00), None);
@@ -275,15 +292,23 @@ mod tests {
     #[test]
     fn secrets_are_the_password_keys() {
         let secret: alloc::vec::Vec<_> = KEYS.iter().filter(|k| k.secret).map(|k| k.name).collect();
-        assert_eq!(
-            secret,
-            [
-                "wifi_pass",
-                "node_password",
-                "test_client_secret",
-                "web_admin_password"
-            ]
-        );
+        assert_eq!(secret, ["wifi_pass", "node_password", "test_client_secret"]);
+        assert!(Field::WebAdminPassword.secret());
+    }
+
+    #[test]
+    fn the_admin_password_fails_closed_until_the_web_ui_store_is_linked() {
+        let all = BoardCaps {
+            gpio_settings: true,
+        };
+        assert!(!Field::WebAdminPassword.supported(all));
+        assert!(!Field::WebAdminPassword.supported(BoardCaps::default()));
+        // No NVS key: nothing can store it, plaintext or otherwise.
+        assert_eq!(Field::WebAdminPassword.key().nvs, "");
+        assert!(key_named("web_admin_password").is_none());
+        let mut s = Settings::new();
+        s.set("web_admin_password", "example-admin-password");
+        assert!(!s.contains("web_admin_password"));
     }
 
     #[test]

@@ -118,14 +118,6 @@ case boot window bad
 set ble_boot_window sometimes
 expect ble_boot_window
 
-case admin password
-set web_admin_password example-admin-password
-expect ok
-
-case short admin password
-set web_admin_password short
-expect web_admin_password
-
 case test client alone
 set test_client_user example-client
 expect test_client_user
