@@ -85,16 +85,73 @@ def test_record_round_trips_through_an_nvs_image(provision):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         (tmp / "a").mkdir()
-        img = provision.build_image({**BASE, "web_admin_password": pw}, tmp / "a", 0x10000).read_bytes()
+        img = provision.build_image({**BASE, "web_admin_password": pw}, [], tmp / "a", 0x10000).read_bytes()
         assert pw.encode() not in img
         found = provision.nvs_find_string(img, "asterism", "webui_admin")
         assert found and verify(found, pw)
         assert provision.nvs_find_string(img, "asterism", "wifi_ssid") == "example-network"
         # Carried over when the secrets file does not set it.
         (tmp / "b").mkdir()
-        img2 = provision.build_image(dict(BASE), tmp / "b", 0x10000, found).read_bytes()
+        img2 = provision.build_image(dict(BASE), [], tmp / "b", 0x10000, found).read_bytes()
         assert provision.nvs_find_string(img2, "asterism", "webui_admin") == found
         # Not set and not carried over: no record, so the default applies.
         (tmp / "c").mkdir()
-        img3 = provision.build_image(dict(BASE), tmp / "c", 0x10000).read_bytes()
+        img3 = provision.build_image(dict(BASE), [], tmp / "c", 0x10000).read_bytes()
         assert provision.nvs_find_string(img3, "asterism", "webui_admin") is None
+
+
+# Every optional key the merged features add, in one secrets file: the
+# admin password (web UI), client accounts and inbound lists (access
+# control), announcements and the web UI switch. All fake values.
+COMBINED = """\
+wifi_ssid = "example-network"
+wifi_pass = "example-passphrase"
+node_number = "123456"
+link_allowlist = "654321"
+inbound_allow = "654321"
+inbound_deny = "111111"
+announce = "false"
+announce_mode = "all"
+webui = "true"
+web_admin_password = "example-admin-pass-42"
+
+[[client]]
+username = "example-phone"
+secret = "example-secret-not-real-0123456789"
+may_command = "true"
+
+[[client]]
+username = "example-hotspot"
+secret = "example-secret-not-real-9876543210"
+"""
+
+
+def test_every_feature_key_in_one_image(provision, tmp_path):
+    """The merged key table, validation and image building accept every
+    feature's keys together, and the admin password is stored only as its
+    record beside the client accounts."""
+    _generator(provision)
+    secrets = tmp_path / "secrets.toml"
+    secrets.write_text(COMBINED)
+    secrets.chmod(0o600)
+    values, clients = provision.collect(secrets, allow_prompt=False)
+    assert provision.validate(values) == []
+    assert [c.username for c in clients] == ["example-phone", "example-hotspot"]
+    for k in ("inbound_allow", "inbound_deny", "announce", "announce_mode", "webui", "web_admin_password"):
+        assert k in values, k
+    (tmp_path / "img").mkdir()
+    img = provision.build_image(values, clients, tmp_path / "img", 0x10000).read_bytes()
+    assert b"example-admin-pass-42" not in img
+    record = provision.nvs_find_string(img, "asterism", "webui_admin")
+    assert record and verify(record, "example-admin-pass-42")
+    assert provision.nvs_find_string(img, "asterism", "announce_mode") == "all"
+    assert provision.nvs_find_string(img, "asterism", "in_allow") == "654321"
+    assert provision.nvs_find_string(img, "asterism", "cl0_user") == "example-phone"
+    assert provision.nvs_find_string(img, "asterism", "cl1_user") == "example-hotspot"
+    # Bad values from different features are all reported together, and no
+    # message repeats the value.
+    bad = dict(values, announce_mode="loud", webui="maybe", web_admin_password="short")
+    errs = "; ".join(provision.validate(bad))
+    for why in ("announce_mode", "webui", "web_admin_password"):
+        assert why in errs, errs
+    assert "short" not in errs
