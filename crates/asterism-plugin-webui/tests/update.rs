@@ -608,3 +608,39 @@ fn the_buffered_route_never_installs() {
     assert!(log.borrow().began.is_empty());
     let _ = SESSION_COOKIE;
 }
+
+#[test]
+fn the_settings_page_sets_automatic_updates_through_the_gate() {
+    let (mut ui, mut b, log) = setup();
+    let mut br = Browser::new();
+    br.login(&mut ui, &mut b, "asterism");
+    let csrf = br.csrf(&mut ui, &mut b);
+    let page = text(&br.send(&mut ui, &mut b, Method::Get, "/settings", ""));
+    assert!(
+        page.contains("can be turned on once"),
+        "locked while the password is the default"
+    );
+    let rest = "&wifi_ssid=example-network&node_number=123456&allow_same_nat=on&webui=on&announce=on&ota_auto_update=on";
+    let r = br.send(
+        &mut ui,
+        &mut b,
+        Method::Post,
+        "/settings",
+        &format!("csrf={csrf}{rest}"),
+    );
+    assert_eq!(r.status, 409);
+    assert!(!log.borrow().auto);
+    br.change_password(&mut ui, &mut b);
+    let csrf = br.csrf(&mut ui, &mut b);
+    let r = br.send(
+        &mut ui,
+        &mut b,
+        Method::Post,
+        "/settings",
+        &format!("csrf={csrf}{rest}"),
+    );
+    assert_eq!(r.status, 200, "{}", text(&r));
+    assert!(log.borrow().auto);
+    let export = text(&br.send(&mut ui, &mut b, Method::Get, "/config.json", ""));
+    assert!(export.contains("\"ota_auto_update\": true"));
+}

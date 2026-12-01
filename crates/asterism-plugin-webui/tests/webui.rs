@@ -496,7 +496,7 @@ fn every_admin_post_needs_the_session_csrf_token() {
     let (mut ui, mut b, mut br) = (ui(None), Fake::new(), Browser::new());
     br.login(&mut ui, &mut b, "asterism");
     let good = csrf_of(&br.get(&mut ui, &mut b, "/settings"));
-    let form = "wifi_ssid=example-network&node_number=654321&allow_same_nat=on&webui=on&test_client_user=example-client";
+    let form = "wifi_ssid=example-network&node_number=654321&allow_same_nat=on&webui=on&announce=on&test_client_user=example-client";
     for path in [
         "/settings",
         "/password",
@@ -699,7 +699,7 @@ fn settings_pages_never_show_secrets() {
     // A save with new secrets: stored, not echoed.
     let csrf = csrf_of(&page);
     let body = format!(
-        "csrf={csrf}&wifi_ssid=example-network&node_number=123456&allow_same_nat=on&webui=on\
+        "csrf={csrf}&wifi_ssid=example-network&node_number=123456&allow_same_nat=on&webui=on&announce=on\
 &test_client_user=example-client&node_password=new-fake-node-password-1"
     );
     let r = br.post(&mut ui, &mut b, "/settings", &body);
@@ -720,7 +720,7 @@ fn saving_needs_a_restart_and_offers_one() {
     let (mut ui, mut b, mut br) = (ui(None), Fake::new(), Browser::new());
     br.login(&mut ui, &mut b, "asterism");
     let csrf = csrf_of(&br.get(&mut ui, &mut b, "/settings"));
-    let base = "wifi_ssid=example-network&node_number=123456&allow_same_nat=on&webui=on&test_client_user=example-client";
+    let base = "wifi_ssid=example-network&node_number=123456&allow_same_nat=on&webui=on&announce=on&test_client_user=example-client";
     // Unchanged: nothing written, no restart needed.
     let r = br.post(&mut ui, &mut b, "/settings", &format!("csrf={csrf}&{base}"));
     assert!(text(&r).contains("Saved"));

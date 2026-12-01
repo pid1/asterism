@@ -595,6 +595,9 @@ impl WebUi {
             _ => None,
         };
         let csrf = token_hex(&s.csrf);
+        if matches!(path, "/settings" | "/config.json" | "/config/import") {
+            self.sync_auto_update(backend);
+        }
         match (req.method, path, form) {
             (Method::Get, "/settings", _) => {
                 self.settings_response(200, &csrf, SettingsNotice::None, None)
@@ -837,8 +840,20 @@ impl WebUi {
             notice,
             self.restart_needed,
             self.cfg.can_restart,
+            self.updates_unlocked(),
         );
         html_response(status, out)
+    }
+
+    /// Reads the update service's automatic-update setting into the
+    /// settings (absent when the platform has no update service).
+    fn sync_auto_update(&mut self, backend: &mut dyn Backend) {
+        match backend.updater().map(|u| u.status().auto_update) {
+            Some(on) => self
+                .settings
+                .set(settings::AUTO_UPDATE, settings::Value::Flag(on)),
+            None => self.settings.unset(settings::AUTO_UPDATE),
+        }
     }
 
     fn store_settings(
@@ -847,7 +862,25 @@ impl WebUi {
         u: settings::Update,
         backend: &mut dyn Backend,
     ) -> Response {
+        // The automatic update goes through the update service and its gate,
+        // first: if it is refused, nothing is stored.
+        if let Some(on) = u.auto_update {
+            let r = match backend.updater() {
+                Some(up) => up.set_auto_update(self.gate(true), on),
+                None => Err(update::UpdateError::new("this build cannot update itself")),
+            };
+            if let Err(e) = r {
+                let p = [settings::Problem {
+                    field: settings::AUTO_UPDATE,
+                    message: e.message,
+                }];
+                return self.settings_response(409, csrf, SettingsNotice::Problems(&p), None);
+            }
+            self.settings
+                .set(settings::AUTO_UPDATE, settings::Value::Flag(on));
+        }
         if u.writes.is_empty() {
+            self.settings = u.next;
             return self.settings_response(200, csrf, SettingsNotice::Saved, None);
         }
         match backend.store(&u.writes) {
