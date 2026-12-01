@@ -1,0 +1,10 @@
+# Hardened builds, release mode (`harden build --mode release`).
+#
+# First boot sets SPI_BOOT_CRYPT_CNT to its maximum and write-protects it
+# (encryption can never be turned off), and burns DIS_DOWNLOAD_MANUAL_ENCRYPT,
+# DIS_DOWNLOAD_ICACHE/DCACHE, HARD_DIS_JTAG, DIS_USB_JTAG, DIS_DIRECT_BOOT and
+# WR_DIS_DIS_ICACHE. The app then switches ROM download mode to Secure
+# Download Mode (ENABLE_SECURITY_DOWNLOAD): flash can still be written over
+# USB (provisioning, recovery with pre-encrypted images) but not read back.
+CONFIG_SECURE_FLASH_ENCRYPTION_MODE_RELEASE=y
+CONFIG_SECURE_ENABLE_SECURE_ROM_DL_MODE=y

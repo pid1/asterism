@@ -135,3 +135,13 @@ jobs:
           if OTA_SIGNING_KEY= .github/scripts/sign-manifest.sh "$RUNNER_TEMP/body" "$dev.pub.pem" "$RUNNER_TEMP/m2" 2>/dev/null; then
             echo "::error::signing without a key did not fail"; exit 1
           fi
+
+      # Hardening without a board: every eFuse step against a virtual eFuse
+      # file in both modes (the names and values must be valid for this
+      # esptool), and the dry-run plan. No serial port is opened.
+      - name: hardening dry run (virtual eFuses)
+        if: matrix.board == 'generic'
+        run: |
+          devenv shell -- harden simulate --mode release
+          devenv shell -- harden simulate --mode development
+          devenv shell -- harden plan > /dev/null

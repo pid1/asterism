@@ -30,12 +30,15 @@ The CSV and image (which contain the secrets) live in a private temporary
 directory that is removed on exit, including on errors and Ctrl+C. Secret
 values are never printed.
 
-NVS is NOT encrypted yet: anyone with the board can read these values back.
+On a board that is not hardened, NVS is NOT encrypted: anyone with the
+board can read these values back. On a hardened board (`harden`, see
+docs/security.md) the image is encrypted with the board's NVS keys from
+firmware/hardening.local/nvs-keys.bin, found automatically.
 
 Usage:
   provision.py [--secrets PATH] [--port PORT] [--flasher auto|espflash|esptool]
                [--check] [--no-flash --out FILE] [--reset-admin-password]
-               [--yes] [--export FILE]
+               [--yes] [--export FILE] [--nvs-key FILE | --plain-nvs]
 
   --check     only check that the values are available (or that a terminal
               is there to ask for them); used by `flash` before building
@@ -52,6 +55,9 @@ Usage:
   --export FILE
               write the board's non-secret settings to FILE (new, mode 600)
               in secrets.toml form, to merge into your file; no secrets
+  --nvs-key   encrypt the image with these NVS keys (a hardened board's);
+              default: firmware/hardening.local/nvs-keys.bin if it exists
+  --plain-nvs write a plain image even if that key file exists
 """
 
 from __future__ import annotations
@@ -80,6 +86,9 @@ DEFAULT_SECRETS = FIRMWARE / "secrets.toml"
 PARTITIONS = FIRMWARE / "partitions.csv"
 NAMESPACE = "asterism"
 DEFAULT_IAX_PORT = 4569
+# Written by `harden keys`; its presence means "this computer provisions a
+# hardened board", so settings are encrypted unless --plain-nvs says not.
+DEFAULT_NVS_KEY = FIRMWARE / "hardening.local" / "nvs-keys.bin"
 
 # secrets.toml key -> (NVS key, NVS type, secret?). NVS keys are at most 15
 # characters, hence the shorter names for the test client.
@@ -973,10 +982,16 @@ def write_rows(rows: list[list[str]], path: Path) -> None:
 
 
 def build_image(
-    values: dict[str, str], clients: list[ClientTable], workdir: Path, size: int, admin: str | None = None
+    values: dict[str, str],
+    clients: list[ClientTable],
+    workdir: Path,
+    size: int,
+    admin: str | None = None,
+    encrypt_with: Path | None = None,
 ) -> Path:
     """`admin`: an existing admin password record to carry over (used when
-    `web_admin_password` is not set)."""
+    `web_admin_password` is not set). `encrypt_with`: the board's NVS keys
+    (a hardened board)."""
     csv_path = workdir / "nvs.csv"
     bin_path = workdir / "nvs.bin"
     rows = nvs_rows(values, clients)
@@ -987,10 +1002,17 @@ def build_image(
     elif admin is not None:
         rows.append([ADMIN_NVS_KEY, "data", "string", admin])
     write_rows(rows, csv_path)
+    if encrypt_with is None:
+        cmd = ["generate", str(csv_path), str(bin_path), hex(size)]
+    else:
+        # XTS-encrypted with the board's NVS keys (encrypted NVS, as a
+        # hardened build's nvs_flash_init expects).
+        cmd = ["encrypt", str(csv_path), str(bin_path), hex(size), "--inputkey", str(encrypt_with)]
     r = subprocess.run(
-        [nvs_python(), "-m", "esp_idf_nvs_partition_gen", "generate", str(csv_path), str(bin_path), hex(size)],
+        [nvs_python(), "-m", "esp_idf_nvs_partition_gen", *cmd],
         capture_output=True,
         text=True,
+        cwd=workdir,
     )
     if r.returncode != 0 or not bin_path.exists():
         # The generator's messages name keys, not values; show only its last
@@ -1031,16 +1053,22 @@ def pick_flasher(choice: str) -> str:
     )
 
 
-def flash_image(image: Path, offset: int, port: str | None, flasher: str) -> None:
+def flash_image(image: Path, offset: int, port: str | None, flasher: str, no_stub: bool = False) -> None:
+    # A hardened board in release mode is in Secure Download Mode, which
+    # takes flash writes from the ROM loader only (no stub).
     if flasher == "esptool":
         cmd = esptool_cmd() + ["--chip", "auto"]
         if port:
             cmd += ["--port", port]
+        if no_stub:
+            cmd += ["--no-stub"]
         cmd += ["write-flash", hex(offset), str(image)]
     else:
         cmd = ["espflash", "write-bin", "--non-interactive"]
         if port:
             cmd += ["--port", port]
+        if no_stub:
+            cmd += ["--no-stub"]
         cmd += [hex(offset), str(image)]
     # One user of the port at a time: a monitor reading the port would stall
     # the flasher (portlock.py).
@@ -1073,6 +1101,8 @@ def main() -> int:
         action="store_true",
         help="do not keep the board's web UI admin password: it returns to the default",
     )
+    ap.add_argument("--nvs-key", type=Path, default=None, help="encrypt with these NVS keys (hardened board)")
+    ap.add_argument("--plain-nvs", action="store_true", help="never encrypt, even if the key file exists")
     args = ap.parse_args()
     # Keep our lines in order with espflash's output.
     sys.stdout.reconfigure(line_buffering=True)
@@ -1106,6 +1136,11 @@ def main() -> int:
             return 0
 
         if args.export:
+            if not args.plain_nvs and (args.nvs_key or DEFAULT_NVS_KEY.exists()):
+                raise ProvisionError(
+                    "--export cannot read a hardened board's settings: they are encrypted "
+                    "(--plain-nvs if this board is not hardened)"
+                )
             offset, size = nvs_offset_and_size()
             flasher = pick_flasher(args.flasher)
             with tempfile.TemporaryDirectory(prefix="asterism-nvs-") as tmp:
@@ -1119,6 +1154,11 @@ def main() -> int:
 
         values, clients = collect(secrets, allow_prompt=True)
         offset, size = nvs_offset_and_size()
+        nvs_key = None if args.plain_nvs else (args.nvs_key or (DEFAULT_NVS_KEY if DEFAULT_NVS_KEY.exists() else None))
+        if nvs_key is not None:
+            if not nvs_key.exists():
+                raise ProvisionError(f"--nvs-key {nvs_key} does not exist")
+            print(f"provision: encrypting the settings with the NVS keys in {nvs_key} (hardened board)")
         node = values["node_number"]
         set_keys = ", ".join(k for k in KEYS if k in values and k not in LEGACY_CLIENT_KEYS)
         print(f"provision: node {node}, IAX2 port {values['iax_port']}; writing {set_keys}")
@@ -1144,7 +1184,25 @@ def main() -> int:
             # It also compares the board's settings with the file's, so
             # nothing made on the device is discarded without a word.
             admin = None
-            if not args.no_flash:
+            if not args.no_flash and nvs_key is not None:
+                # A hardened board's settings are encrypted: they cannot be
+                # read back here, to compare or to carry the admin password.
+                print(
+                    "provision: hardened board: its settings are encrypted, so they are not read, "
+                    "compared or carried over"
+                )
+                if ADMIN_KEY not in values:
+                    print("provision: web UI admin password: not kept; it is the default until changed")
+                if not args.yes:
+                    if not interactive():
+                        raise ProvisionError(
+                            "a hardened board's settings cannot be compared with your file; "
+                            "run with --yes to write your file's settings over them"
+                        )
+                    a = ask("Write your file's settings over the board's? [y/N]", False, "n")
+                    if not a.lower().startswith("y"):
+                        raise ProvisionError("not written; the board is unchanged")
+            elif not args.no_flash:
                 assert flasher is not None
                 try:
                     board = nvs_read(read_nvs(offset, size, args.port, flasher, Path(tmp) / "current.bin"))
@@ -1169,7 +1227,7 @@ def main() -> int:
                 confirm_discard(missing, changed, args.yes)
             elif ADMIN_KEY not in values:
                 print("provision: web UI admin password: not kept; it is the default until changed")
-            image = build_image(values, clients, Path(tmp), size, admin)
+            image = build_image(values, clients, Path(tmp), size, admin, nvs_key)
             if args.no_flash:
                 if args.out:
                     shutil.copyfile(image, args.out)
@@ -1178,8 +1236,11 @@ def main() -> int:
                 return 0
             assert flasher is not None
             print(f"provision: writing NVS image ({size // 1024} KiB) at {offset:#x} with {flasher}")
-            flash_image(image, offset, args.port, flasher)
-        print("provision: done. NVS is not encrypted: anyone with the board can read these values.")
+            flash_image(image, offset, args.port, flasher, no_stub=nvs_key is not None)
+        if nvs_key is None:
+            print("provision: done. NVS is not encrypted: anyone with the board can read these values.")
+        else:
+            print("provision: done. The settings are encrypted (readable only with the board's NVS keys).")
         return 0
     except ProvisionError as e:
         print(f"provision: error: {e}", file=sys.stderr)

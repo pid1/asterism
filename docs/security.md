@@ -159,7 +159,8 @@ network or the USB cable, so it is kept narrow:
   [Updates](updates.md).
 - **Not Secure Boot.** The signature is checked by the application before
   it switches slots. No eFuses are burned, and anyone with the board and a
-  USB cable can still flash any firmware.
+  USB cable can still flash any firmware on a board that is not
+  [hardened](#hardening).
 - **The development key is public.** A board you build yourself without
   setting `ASTERISM_OTA_PUBKEY_FILE` accepts updates signed with
   `firmware/keys/ota-dev-DO-NOT-USE.pem`, which anyone can use; it warns at
@@ -183,11 +184,67 @@ network or the USB cable, so it is kept narrow:
   who can start updates can therefore keep the node unreachable for that
   long, once per update; the web UI needs the admin password for that.
 
+## Hardening
+
+**Off unless you turn it on, and irreversible when you do.** Published
+images burn no eFuses, and a normal build cannot: `build-firmware` fails if
+its configuration enables flash encryption, Secure Boot, anti-rollback, ROM
+download-mode changes or NVS encryption. Hardening is a separate,
+deliberate step with `harden` (`firmware/tools/harden.py`), which only
+reports what it would do until you run `harden apply --execute` and type
+the board's MAC to confirm.
+
+```sh
+harden                                   # the plan, both modes; touches nothing
+harden keys                              # flash encryption key + NVS keys, in firmware/hardening.local/
+ASTERISM_OTA_PUBKEY_FILE=~/asterism-ota.pub.pem harden build --mode release
+harden simulate --mode release           # the eFuse steps on a virtual eFuse file
+harden apply --mode release --port P     # prints the exact commands (dry run)
+harden apply --mode release --port P --execute   # does it, after a typed confirmation
+```
+
+What it does: burns a flash encryption key generated on your computer into
+`BLOCK_KEY0` (read- and write-protected by the burn), then flashes a
+hardened build (flash encryption, encrypted NVS, board id
+`<board>-hardened`), the NVS keys and your settings encrypted with them.
+On that build's first boot the bootloader encrypts the flash with the key
+and burns the rest (`harden plan` lists every eFuse, per mode). Updates to a
+hardened board must be hardened builds signed with your own key: it refuses
+release images (another board id) and the public development key.
+
+**What is protected, by mode:**
+
+| | Not hardened (default) | Hardened, development mode | Hardened, release mode |
+|---|---|---|---|
+| Settings (Wi-Fi passphrase, node password, test client secret) read from a powered-off board's flash chip | Readable in plain text | Encrypted (NVS keys in the `nvs_keys` partition, flash-encrypted) | Encrypted |
+| Settings read with USB and esptool | Readable (`read-flash`) | **Readable**: anyone can flash their own firmware, have the chip encrypt it, and read the settings with it | Not readable: flash cannot be read in Secure Download Mode, and only images encrypted with your key run |
+| Firmware replaced over USB | Yes, anything | Yes, anything (the chip encrypts it) | Only images encrypted with your key (`espsecure encrypt_flash_data` with `flash-encryption-key.bin`); anything else does not boot |
+| Firmware replaced over the network | Signed updates only ([Updates](updates.md)); the override for a logged-in admin | Same, hardened builds signed with your key | Same |
+| JTAG | On | Off for good | Off for good |
+| `provision` over USB | Works | Works (encrypts with `hardening.local/nvs-keys.bin`) | Works (plaintext writes are allowed in Secure Download Mode; encrypts the same way) |
+| Undo | Nothing to undo | **No** (encryption can be switched off once, by burning more) | **No** |
+
+Not protected in any mode: someone holding the board **and** your
+`hardening.local/` key files (keep them offline); audio and IAX2 (not
+encrypted, as on every AllStarLink node); attacks on a running board
+(fault injection, side channels); and firmware authenticity at boot: there
+is no Secure Boot, so flash encryption keeps code from being *replaced*
+usefully (in release mode) but does not cryptographically verify it.
+Secure Boot v2 is not part of hardening yet.
+
+**Unverified**: `harden apply --execute` has never been run on a board, and
+nobody has yet confirmed on hardware that a hardened board boots, reads
+encrypted settings, takes `provision`, or takes an OTA update. What *was*
+checked: the hardened build compiles and its bootloader fits; every eFuse
+step runs against a virtual eFuse file (`harden simulate`); `provision`
+writes an encrypted image with no plaintext secrets in it. Try it first on
+a board you are prepared to lose.
+
 ## What is not protected yet
 
-- **Stored settings are not encrypted.** Anyone holding the board can read
-  its Wi-Fi passphrase and node password out of flash. Erase a board before
-  you give it away. See [#15](https://github.com/pid1/asterism/issues/15).
+- **Stored settings are not encrypted** unless you [harden](#hardening) the
+  board. Anyone holding an unhardened board can read its Wi-Fi passphrase
+  and node password out of flash. Erase a board before you give it away.
 - **No security review.** Nobody independent has audited this code.
 
 Passwords are never printed by the firmware or the tools, and release images

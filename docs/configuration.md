@@ -12,13 +12,20 @@ or from the [web UI](#the-web-ui) on your local network.
 
 ## Security today: read this
 
-**NVS is not encrypted yet.** Anyone with physical access to the board can
-read the Wi-Fi passphrase and the node password back out of its flash with
-standard ESP32 tools. Flash encryption, NVS encryption and Secure Boot are
-planned for release builds; development builds have none of them. Do not
-give away, sell or leave unattended a board that holds credentials you care
-about without erasing it first (`espflash erase-flash`; on the MagTag,
-`esptool --chip esp32s2 erase-flash` in download mode).
+**NVS is not encrypted unless you harden the board.** On a normal board
+(every board, unless its owner ran `harden apply --execute`) anyone with
+physical access can read the Wi-Fi passphrase and the node password back
+out of its flash with standard ESP32 tools. Do not give away, sell or leave
+unattended a board that holds credentials you care about without erasing it
+first (`espflash erase-flash`; on the MagTag, `esptool --chip esp32s2
+erase-flash` in download mode).
+
+Hardening (flash encryption and encrypted NVS) is opt-in, irreversible,
+and not yet verified on hardware: see [Security](security.md#hardening) for
+exactly what each mode protects. On a hardened board, `provision` finds
+`firmware/hardening.local/nvs-keys.bin` and writes the settings encrypted
+with it (`--plain-nvs` would write a plain image, which a hardened board
+cannot read). Development builds and published images have none of it.
 
 The node password, the Wi-Fi passphrase and client secrets are never
 printed by the firmware, by `provision` or by `build-firmware`.
@@ -711,5 +718,6 @@ checked against ESP-IDF's CA bundle.
 
 - **Onboarding from Pocket Shack** (a native app, for iPhone users) over the
   Bluetooth profile above.
-- **Encrypted NVS, flash encryption and Secure Boot** for release builds.
+- **Secure Boot** (hardening covers flash encryption and encrypted NVS,
+  opt-in; published images stay unhardened by design).
 - **HTTPS** for the web UI on boards with the resources for it.
