@@ -68,7 +68,12 @@ pub fn commit(nvs: &EspDefaultNvsPartition, plan: &Plan) -> Result<(), EspError>
                 // the hardware RNG (true random while a radio is on, as
                 // during onboarding).
                 unsafe { esp_idf_svc::sys::esp_fill_random(salt.as_mut_ptr().cast(), salt.len()) };
-                if let Ok(record) = asterism_ble_onboard::staging::admin_record(pw, salt) {
+                // The web UI's accelerated, sliced PBKDF2: it self-checks
+                // against the shared vector first (a fraction of a second,
+                // once per apply) and never holds the CPU long enough to
+                // trip the task watchdog.
+                let kdf = asterism_plugin_webui_esp32::kdf::BoardKdf::start();
+                if let Ok(record) = asterism_ble_onboard::staging::admin_record(pw, salt, &kdf) {
                     n.set_str(w.key(), &record)?;
                 }
             }

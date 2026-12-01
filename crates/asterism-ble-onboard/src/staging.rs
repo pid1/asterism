@@ -24,7 +24,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
 
-use asterism_plugin_webui::password::{self, NewPasswordProblem, SALT_LEN};
+use asterism_plugin_webui::password::{self, Kdf, NewPasswordProblem, SALT_LEN};
 
 use crate::field::{BoardCaps, Field, Kind, Settings};
 use crate::validate::{parse_bool, split_list, validate, Code, Problem, MAX_VALUE};
@@ -275,10 +275,15 @@ impl Staging {
 }
 
 /// The record stored for admin password `plaintext` with `salt` (16 random
-/// bytes): the web UI's `set_admin_password(plaintext, salt).encode()`,
-/// policy included.
-pub fn admin_record(plaintext: &str, salt: [u8; SALT_LEN]) -> Result<String, Problem> {
-    password::set_admin_password(plaintext, salt)
+/// bytes): the web UI's `set_admin_password(plaintext, salt, kdf).encode()`,
+/// policy included. On the board `kdf` is the web UI's accelerated, sliced
+/// PBKDF2 (a pure-software hash would hold the CPU for seconds).
+pub fn admin_record(
+    plaintext: &str,
+    salt: [u8; SALT_LEN],
+    kdf: &dyn Kdf,
+) -> Result<String, Problem> {
+    password::set_admin_password(plaintext, salt, kdf)
         .map(|r| r.encode())
         .map_err(admin_problem)
 }
@@ -551,7 +556,7 @@ mod tests {
         // The shared test vector of the web UI and provision.py.
         let salt: [u8; 16] = core::array::from_fn(|i| i as u8);
         assert_eq!(
-            admin_record("example-admin-pass-42", salt).unwrap(),
+            admin_record("example-admin-pass-42", salt, &password::SoftKdf).unwrap(),
             "pbkdf2-sha256$20000$000102030405060708090a0b0c0d0e0f$1e98c01d6ccba00f41a37f8d7bd969feb2c8961f0bf43be174b9f51d3462886a"
         );
     }
@@ -568,7 +573,7 @@ mod tests {
             let p = st.plan(&stored()).unwrap_err();
             assert_eq!((p.key, p.code), (Some("web_admin_password"), code), "{pw}");
             assert!(!p.message.contains(pw), "{}", p.message);
-            assert!(admin_record(pw, [0; 16]).is_err());
+            assert!(admin_record(pw, [0; 16], &password::SoftKdf).is_err());
         }
         // Clearing it (back to the well-known default) is refused.
         let mut st = Staging::new();

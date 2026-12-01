@@ -168,6 +168,7 @@ dependencies = [
  "asterism-ble-onboard",
  "asterism-platform-esp32",
  "asterism-plugin-reg-asl-http",
+ "asterism-plugin-webui-esp32",
  "esp-idf-svc",
  "log",
 ]

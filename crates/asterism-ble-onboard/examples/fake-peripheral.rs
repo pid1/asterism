@@ -77,8 +77,12 @@ impl Fake {
                             // As the board does: only the web UI's salted
                             // record is kept (a fixed salt here).
                             Write::AdminPassword(v) => {
-                                self.admin_record =
-                                    asterism_ble_onboard::staging::admin_record(v, [7; 16]).ok()
+                                self.admin_record = asterism_ble_onboard::staging::admin_record(
+                                    v,
+                                    [7; 16],
+                                    &asterism_plugin_webui::password::SoftKdf,
+                                )
+                                .ok()
                             }
                         }
                     }

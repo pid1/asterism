@@ -28,7 +28,8 @@
 //!   `webui_admin` in the same namespace; `provision` sets it from
 //!   `web_admin_password` or reads it back and keeps it.
 
-mod kdf;
+/// The admin password hash on the board (also used by Bluetooth onboarding).
+pub mod kdf;
 mod update;
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
