@@ -195,7 +195,15 @@ fn server() -> SocketAddr {
         ota_public_key: Some(hex(&public_key_for(&SEED))),
         ..WebUiSettings::default()
     };
-    spawn(&w, 123456, 4570, Arc::new(Mutex::new(None)), false).unwrap()
+    spawn(
+        &w,
+        123456,
+        4570,
+        Arc::new(Mutex::new(None)),
+        false,
+        Default::default(),
+    )
+    .unwrap()
 }
 
 #[test]

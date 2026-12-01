@@ -11,6 +11,7 @@ keywords = ["allstarlink", "ham-radio", "no-std", "web-ui"]
 
 [dependencies]
 asterism-core = { path = "../asterism-core" }
+asterism-device-config = { path = "../asterism-device-config" }
 asterism-plugin-auth-asl-node = { path = "../asterism-plugin-auth-asl-node" }
 asterism-plugin-lookup-asl-dns = { path = "../asterism-plugin-lookup-asl-dns" }
 asterism-plugin-ota = { path = "../asterism-plugin-ota" }

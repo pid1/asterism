@@ -28,6 +28,7 @@ asterism-plugin-reg-asl-http = { path = "../asterism-plugin-reg-asl-http" }
 asterism-plugin-announce = { path = "../asterism-plugin-announce", optional = true }
 asterism-plugin-webui = { path = "../asterism-plugin-webui" }
 asterism-plugin-ota = { path = "../asterism-plugin-ota" }
+asterism-device-config = { path = "../asterism-device-config" }
 getrandom = "0.4"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"

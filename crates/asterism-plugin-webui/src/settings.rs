@@ -7,7 +7,7 @@
 //! reads both the same way at boot. Values are checked with the same rules
 //! as `provision` and the firmware's `DeviceConfig::check`.
 //!
-//! Secrets (`wifi_pass`, `node_password`, `test_client_secret`) are
+//! Secrets (`wifi_pass`, `node_password`) are
 //! write-only: this module holds only whether each is set, never its value,
 //! and neither the pages nor an export ever contain one.
 
@@ -76,19 +76,16 @@ pub enum Section {
     Node,
     /// Links and lookups.
     Links,
-    /// The LAN test client.
-    TestClient,
     /// Board and web UI.
     Device,
 }
 
 impl Section {
     /// Every section, in page order.
-    pub const ALL: [Section; 5] = [
+    pub const ALL: [Section; 4] = [
         Section::WiFi,
         Section::Node,
         Section::Links,
-        Section::TestClient,
         Section::Device,
     ];
 
@@ -98,7 +95,6 @@ impl Section {
             Section::WiFi => "Wi-Fi",
             Section::Node => "Node",
             Section::Links => "Links",
-            Section::TestClient => "Test client",
             Section::Device => "Device",
         }
     }
@@ -160,13 +156,7 @@ pub const FIELDS: &[Field] = &[
         "Empty: nodes.allstarlink.org."),
     field!("allow_same_nat", "same_nat", Kind::Flag { default: true }, false, Links, "Same-NAT rule",
         "Accept a link from this network for a node registered at this node's own public address. Any device here could then claim to be such a node."),
-    field!("test_client_user", "test_user", Kind::Text, false, TestClient, "Username",
-        "One MD5 IAX client for testing on this network. Not radio or allstar-public."),
-    field!("test_client_secret", "test_secret", Kind::Secret, false, TestClient, "Secret",
-        "At least 24 random characters. Username and secret go together."),
-    field!("test_may_command", "test_may_cmd", Kind::Flag { default: false }, false, TestClient, "May run DTMF commands",
-        "Lets the test client link and unlink nodes (*1, *2, *3, *70, *76)."),
-    field!("echo_test", "echo_test", Kind::Flag { default: false }, false, TestClient, "Echo test leg",
+    field!("echo_test", "echo_test", Kind::Flag { default: false }, false, Device, "Echo test leg",
         "Testing only: a single caller hears itself 1 s after it stops talking."),
     field!("status_led_gpio", "status_led_gpio", Kind::Gpio, false, Device, "Status LED GPIO",
         "Generic build only: the GPIO of a plain status LED. Empty: no LED and no pin touched."),
@@ -385,17 +375,6 @@ pub fn validate(s: &Settings) -> Vec<Problem> {
     }
     if let Some(Value::Port(0)) = s.get("iax_port") {
         out.push(problem("iax_port", "The port must be 1 to 65535."));
-    }
-    let user = s.text("test_client_user");
-    let secret = s.secret("test_client_secret") == SecretState::Set;
-    if user.is_some() != secret {
-        out.push(problem(
-            "test_client_user",
-            "The test client's username and secret go together: set both or neither.",
-        ));
-    }
-    if matches!(user, Some("radio" | "allstar-public")) {
-        out.push(problem("test_client_user", "The username must not be radio or allstar-public: those belong to node links and web logins."));
     }
     if let Some(v) = s.text("link_allowlist") {
         if !split_list(v).iter().all(|n| is_node_number(n)) {
@@ -797,7 +776,6 @@ mod tests {
             ("dns_domain", "not a domain", "dns_domain"),
             ("status_led_gpio", "3", "status_led_gpio"),
             ("status_led_gpio", "x", "status_led_gpio"),
-            ("test_client_user", "radio", "test_client_user"),
             ("wifi_pass", "short", "wifi_pass"),
         ];
         for (k, v, field) in cases {
@@ -812,23 +790,11 @@ mod tests {
             );
             for p in &r.problems {
                 // Messages name fields, never echo what was typed.
-                if *k != "test_client_user" && v.len() >= 3 {
+                if v.len() >= 3 {
                     assert!(!p.message.contains(v), "{k}: {}", p.message);
                 }
             }
         }
-    }
-
-    #[test]
-    fn test_client_user_and_secret_go_together() {
-        let mut f = base_form();
-        f.push(("test_client_user", "example-client"));
-        assert!(from_form(&example(), &form(&f)).is_err());
-        f.push(("test_client_secret", "example-secret-not-real-0123456789"));
-        let u = from_form(&example(), &form(&f)).unwrap();
-        assert!(u
-            .writes
-            .contains(&Write::Str("test_user", "example-client".into())));
     }
 
     #[test]
