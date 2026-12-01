@@ -185,6 +185,29 @@ fn ota_key(w: &WebUiSettings) -> io::Result<[u8; 32]> {
     }
 }
 
+/// The host's `[[client]]` entries as web UI accounts (in memory; the
+/// web UI's changes are not applied to the running host).
+pub fn accounts_from(clients: &[crate::ClientConfig]) -> asterism_plugin_webui::accounts::Accounts {
+    use asterism_plugin_webui::accounts::{Account, Accounts, SecretStatus, Slot};
+    let mut a = Accounts::new();
+    for (n, c) in clients
+        .iter()
+        .take(asterism_plugin_webui::accounts::MAX_ACCOUNTS)
+        .enumerate()
+    {
+        a.push(Account {
+            slot: Slot::Numbered(n),
+            username: Some(c.username.clone()),
+            secret: match asterism_device_config::secret_problem(c.secret.as_bytes()) {
+                None => SecretStatus::Set,
+                Some(p) => SecretStatus::Unusable(p),
+            },
+            may_command: c.may_command,
+        });
+    }
+    a
+}
+
 /// Starts the web UI thread. Returns the address it listens on.
 pub fn spawn(
     w: &WebUiSettings,
@@ -192,6 +215,7 @@ pub fn spawn(
     iax_port: u16,
     snapshot: SharedSnapshot,
     log: bool,
+    accounts: asterism_plugin_webui::accounts::Accounts,
 ) -> io::Result<SocketAddr> {
     let listener = TcpListener::bind((w.bind.as_str(), w.port))?;
     let addr = listener.local_addr()?;
@@ -205,7 +229,8 @@ pub fn spawn(
         },
         initial_settings(node, iax_port, w)?,
         None,
-    );
+    )
+    .with_accounts(accounts);
     let mut backend = HostBackend {
         start: Instant::now(),
         snapshot,
@@ -382,7 +407,15 @@ mod tests {
             port: 0,
             ..WebUiSettings::default()
         };
-        let addr = spawn(&w, 123456, 4570, Arc::new(Mutex::new(None)), false).unwrap();
+        let addr = spawn(
+            &w,
+            123456,
+            4570,
+            Arc::new(Mutex::new(None)),
+            false,
+            Default::default(),
+        )
+        .unwrap();
         let r = get(addr, "/");
         assert!(r.starts_with("HTTP/1.1 200 OK\r\n"), "{r}");
         assert!(r.contains("node 123456"));
@@ -401,7 +434,15 @@ mod tests {
             allow_loopback: false,
             ..WebUiSettings::default()
         };
-        let addr = spawn(&w, 123456, 4570, Arc::new(Mutex::new(None)), false).unwrap();
+        let addr = spawn(
+            &w,
+            123456,
+            4570,
+            Arc::new(Mutex::new(None)),
+            false,
+            Default::default(),
+        )
+        .unwrap();
         assert!(get(addr, "/").starts_with("HTTP/1.1 403"));
     }
 }

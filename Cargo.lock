@@ -47,6 +47,7 @@ name = "asterism-platform-host"
 version = "0.1.0"
 dependencies = [
  "asterism-core",
+ "asterism-device-config",
  "asterism-plugin-announce",
  "asterism-plugin-auth-asl-node",
  "asterism-plugin-auth-asl-public",
@@ -125,6 +126,7 @@ name = "asterism-plugin-webui"
 version = "0.1.0"
 dependencies = [
  "asterism-core",
+ "asterism-device-config",
  "asterism-plugin-auth-asl-node",
  "asterism-plugin-lookup-asl-dns",
  "asterism-plugin-ota",

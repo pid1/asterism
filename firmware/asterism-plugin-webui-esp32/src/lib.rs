@@ -40,6 +40,7 @@ use asterism_platform_esp32::maintenance::{self, Activity, Busy};
 use asterism_platform_esp32::sys::{self, StackIn, ThreadSpec};
 use asterism_platform_esp32::StatusFeed;
 use asterism_plugin_ota_esp32::Ota;
+use asterism_plugin_webui::accounts::{Account, Accounts, SecretStatus, Slot};
 use asterism_plugin_webui::settings::{
     Kind, SecretState, Settings, Value, Write, ADMIN_NVS_KEY, FIELDS,
 };
@@ -234,6 +235,7 @@ pub(crate) fn on_internal_stack<T: Send + 'static>(
 /// What the web UI needs from NVS at start.
 struct Stored {
     settings: Settings,
+    accounts: Accounts,
     admin: Option<String>,
     enabled: bool,
 }
@@ -247,6 +249,7 @@ fn load(nvs: &EspDefaultNvsPartition) -> anyhow::Result<Stored> {
         Err(e) if e.code() == esp_idf_svc::sys::ESP_ERR_NVS_NOT_FOUND => {
             return Ok(Stored {
                 settings,
+                accounts: Accounts::new(),
                 admin: None,
                 enabled: true,
             })
@@ -284,8 +287,35 @@ fn load(nvs: &EspDefaultNvsPartition) -> anyhow::Result<Stored> {
     }
     let admin = store.get_str(ADMIN_NVS_KEY, &mut buf)?.map(str::to_owned);
     let enabled = settings.flag("webui");
+    // Client accounts: the secret is read only to check it with the
+    // device's rule, then the buffer is wiped; only "set" or "unusable"
+    // is kept.
+    let mut accounts = Accounts::new();
+    for slot in Slot::all() {
+        let (uk, sk, ck) = slot.keys();
+        let username = store
+            .get_str(uk, &mut buf)?
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let secret = match store.get_str(sk, &mut buf)? {
+            None | Some("") => SecretStatus::NotSet,
+            Some(v) => match asterism_device_config::secret_problem(v.as_bytes()) {
+                None => SecretStatus::Set,
+                Some(p) => SecretStatus::Unusable(p),
+            },
+        };
+        buf.fill(0);
+        let may_command = store.get_u8(ck)?.unwrap_or(0) != 0;
+        accounts.push(Account {
+            slot,
+            username,
+            secret,
+            may_command,
+        });
+    }
     Ok(Stored {
         settings,
+        accounts,
         admin,
         enabled,
     })
@@ -500,7 +530,8 @@ pub fn start(
         },
         stored.settings,
         stored.admin.as_deref(),
-    );
+    )
+    .with_accounts(stored.accounts);
     let state = Arc::new(Mutex::new(State {
         ui,
         backend: FirmwareBackend {
