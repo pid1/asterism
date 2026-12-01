@@ -28,11 +28,11 @@ const GATES: usize = WIDTH as usize; // 296
 /// Bytes per gate line in the controller's RAM.
 const LINE_BYTES: usize = SOURCES / 8; // 16
 
-/// The panel's first source line is wired to the controller's source 8,
-/// so its RAM window starts at byte 1 (one byte = eight sources). From
-/// the DEPG0290BNS800 description in Meshtastic's open-source E290
-/// support (a fact about the panel, not code); see the bring-up checklist.
-const RAM_X_START: u8 = 1;
+/// First byte of the controller RAM window (one byte = eight sources).
+/// Zero on the E290 as built: with 1, a real panel showed an eight-pixel
+/// band of noise along one long edge (the unwritten byte 0) and lost the
+/// last eight pixels of the image at the other.
+const RAM_X_START: u8 = 0;
 /// Turn the image upside down if the panel turns out to be mounted the
 /// other way round from the assumption in [`to_panel`].
 const ROTATE_180: bool = false;

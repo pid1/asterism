@@ -389,7 +389,7 @@ move the status row above to *Verified on hardware*.
      panel BUSY still high` line means the controller never finished;
    - upside down: set `ROTATE_180` in `ssd1680.rs`;
    - mirrored, or a band of noise or an 8-pixel shift at one long edge: the
-     RAM window offset (`RAM_X_START`, try 0) or the scan direction is wrong;
+     RAM window offset (`RAM_X_START`) or the scan direction is wrong;
      note which;
    - black and white swapped: note it (the driver writes 1 = white).
 3. **Partial refresh.** From the LAN test client, link the owner's own node
