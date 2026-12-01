@@ -162,6 +162,7 @@ The full catalog (every ID, its pass criteria and status) is in
 | ID | Status |
 |---|---|
 | TOK-02 | Implemented: empty-IE NEW gets one CALLTOKEN and nothing else for 3 s; tokenless NEW and invalid-token NEW never reach AUTHREQ/ACCEPT |
+| TOK-03 | Implemented (`test_links.py`, managed `asterism-host`): both CALLTOKENs of a retransmitted empty NEW held until they arrive together; the call must still be accepted |
 | CLI-01 | Implemented: MD5 challenge offered, right secret accepted, wrong secret REJECTed |
 | AUTH-00 | Implemented: with `ASTERISM_DUT_AUTH=none`, a client NEW and a node-style NEW (`radio`) both complete the token exchange and are then REJECTed |
 | HAR-CALL-01 | Implemented. Harness-local smoke test: connect, 2 s 1 kHz tone, up 5 s without remote hangup, PING and LAGRQ answered, HANGUP ACKed, received audio saved as WAV |
@@ -249,6 +250,12 @@ Call tokens (not in the RFC):
     cannot be enumerated. **ASL3**, given a made-up username and secret, sent AUTHREQ (MD5) and
     then REJECT ("No authority found", CAUSECODE 50) about 1 s after AUTHREP. That delay is the brute-force delay RFC 6.9.1
     allows; CLI-01 waits up to 10 s.
+22. **CALLTOKEN's source call number.** The call-token document says 0 and that the client must
+    ignore it; **ASL3** and Asterism send 1. The client learns the remote call number from the
+    call's first real frame and never from a CALLTOKEN: a duplicate CALLTOKEN (the answer to a
+    retransmitted empty NEW) can arrive just after the NEW with the token has gone out, and taking
+    its number sent the AUTHREP to call 1 (issue #58; scenario TOK-03). The scripted server sends
+    0 by default; `ServerConfig.stateless_src_call = 1` imitates ASL3.
 22. A server without token support may answer the empty-IE NEW directly with AUTHREQ/ACCEPT
     (document example 3.3.3); the client accepts that.
 

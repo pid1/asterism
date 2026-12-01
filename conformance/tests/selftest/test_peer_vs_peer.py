@@ -71,6 +71,39 @@ async def test_happy_path(make_server, make_client, trace):
     assert server.server_logic.counters["auth_ok"] == 1
 
 
+async def test_late_duplicate_calltoken_is_ignored(make_server, make_client, trace):
+    """Issue #58. The first CALLTOKEN arrives after the client's
+    retransmission timer, so the client re-sends its empty NEW and gets a
+    second CALLTOKEN; the late one lands after the client has sent its NEW
+    with the token. Its source call number (1 here, as ASL3 and Asterism
+    send) must not become the call's remote call number, or the AUTHREP goes
+    to call 1 and the server answers INVAL."""
+    server = await make_server(ServerConfig(users={DEMO_USER: DEMO_SECRET}, stateless_src_call=1))
+    loop = asyncio.get_running_loop()
+    arrive_at: list[float] = []
+
+    def stalled_server(direction, _data, fr):
+        # Like a server that stalled past the client's retransmission timer
+        # (FAST.initial_rto is 0.1 s) and then answered both queued empty
+        # NEWs at once: every CALLTOKEN arrives at the same moment.
+        if direction == "rx" and isinstance(fr, FullFrame) and fr.is_iax(IaxSubclass.CALLTOKEN):
+            if not arrive_at:
+                arrive_at.append(loop.time() + 0.25)
+            return max(0.0, arrive_at[0] - loop.time())
+        return 0.0
+
+    client = await make_client(delay_hook=stalled_server)
+    call, res = await client.call(server.address, client_opts())
+    await asyncio.sleep(0.4)  # the delayed CALLTOKEN is processed by now
+    assert len(_frames(trace, "tx", "client", "NEW")) >= 3, "expected the empty NEW to be re-sent"
+    assert len(_frames(trace, "rx", "client", "CALLTOKEN")) == 2, "expected the duplicate CALLTOKEN"
+    assert res.outcome == "accepted", res
+    assert call.answered or await call.wait_answered(2)
+    assert not call.is_down, "call torn down after the late CALLTOKEN"
+    assert call.remote_callno not in (0, 1)
+    assert await call.hangup()
+
+
 async def test_md5_wrong_secret_rejected(make_server, make_client):
     server = await make_server()
     client = await make_client()

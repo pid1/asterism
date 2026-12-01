@@ -12,6 +12,8 @@ use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use asterism_core::frame::IaxSubclass;
+use asterism_core::ie;
 use asterism_core::jitter::Pcm;
 use asterism_core::lookup::{LookupResult, NodeLookup};
 use asterism_core::node::{CAUSE_NO_AUTHORITY, Q850_NOT_SUBSCRIBED};
@@ -20,6 +22,7 @@ use asterism_core::{
     Auth, AuthChain, AuthDecision, AuthTicket, Event, InboundCall, LegId, LegKind, LegRole, Node,
     NodeConfig, StatusSnapshot, Transmit,
 };
+use asterism_core::{Frame, FrameKind};
 use asterism_plugin_auth_asl_node::{
     self as asl_node, AslNodeAuth, OwnPublicIp, SourceMatch, Verdict,
 };
@@ -147,13 +150,86 @@ fn is_retransmit(d: &[u8]) -> bool {
     d.len() >= 12 && d[0] & 0x80 != 0 && d[2] & 0x80 != 0
 }
 
+/// Call-setup frames traced per minute at most; the rest are counted.
+const SETUP_TRACE_PER_MIN: u32 = 60;
+
+/// Call-setup trace (issue #58): one log line for every call-setup frame the
+/// node thread receives or sends (NEW, CALLTOKEN, AUTHREQ, AUTHREP, ACCEPT,
+/// REJECT, INVAL), with the node thread's millisecond clock, so the board's
+/// side of a failing call can be lined up with a client capture. Logs call
+/// numbers, sequence numbers and the CALLTOKEN's length; never token, challenge
+/// or MD5 values. Rate-limited.
+#[derive(Default)]
+struct SetupTrace {
+    lines: Vec<String>,
+    window_start_ms: u64,
+    in_window: u32,
+    suppressed: u32,
+}
+
+impl SetupTrace {
+    fn note(&mut self, now_ms: u64, dir: &str, peer: SocketAddr, datagram: &[u8]) {
+        let Ok(Frame::Full(f)) = Frame::parse(datagram) else {
+            return;
+        };
+        let FrameKind::Iax(sub) = f.kind else { return };
+        if !matches!(
+            sub,
+            IaxSubclass::New
+                | IaxSubclass::CallToken
+                | IaxSubclass::AuthReq
+                | IaxSubclass::AuthRep
+                | IaxSubclass::Accept
+                | IaxSubclass::Reject
+                | IaxSubclass::Inval
+        ) {
+            return;
+        }
+        if now_ms.saturating_sub(self.window_start_ms) >= 60_000 {
+            if self.suppressed > 0 {
+                self.lines.push(format!(
+                    "setup: {} setup frames not traced in the last minute (rate limit)",
+                    self.suppressed
+                ));
+            }
+            self.window_start_ms = now_ms;
+            self.in_window = 0;
+            self.suppressed = 0;
+        }
+        if self.in_window >= SETUP_TRACE_PER_MIN {
+            self.suppressed += 1;
+            return;
+        }
+        self.in_window += 1;
+        let token = match sub {
+            IaxSubclass::New | IaxSubclass::CallToken => {
+                match ie::find(f.payload, ie::id::CALLTOKEN) {
+                    Some(t) => format!(" token {} bytes", t.data.len()),
+                    None => " no token".to_string(),
+                }
+            }
+            _ => String::new(),
+        };
+        self.lines.push(format!(
+            "setup: {dir} {sub:?} {} {peer} src call {} dst call {} oseq {} iseq {}{token} at {now_ms} ms",
+            if dir == "rx" { "from" } else { "to" },
+            f.src_call,
+            f.dst_call,
+            f.oseqno,
+            f.iseqno,
+        ) + if f.retransmit { " (retransmit)" } else { "" });
+    }
+}
+
 struct Udp<'a> {
     socket: &'a UdpSocket,
     stats: &'a mut NodeStats,
+    setup: &'a mut SetupTrace,
 }
 
 impl Transmit for Udp<'_> {
     fn send(&mut self, to: SocketAddr, datagram: &[u8]) {
+        self.setup.note(sys::now_ms(), "tx", to, datagram);
         if is_retransmit(datagram) {
             self.stats.tx_retransmits += 1;
         }
@@ -235,6 +311,7 @@ struct Runner {
     pending: Vec<(AuthTicket, u64)>,
     log: SyncSender<String>,
     stats: NodeStats,
+    setup: SetupTrace,
     lookup: Arc<DeviceLookup>,
     node_auth: Option<AslNodeAuth<Arc<DeviceLookup>>>,
     pending_node_auth: Vec<PendingNodeAuth>,
@@ -258,11 +335,15 @@ impl Runner {
         let mut out = Udp {
             socket: &self.socket,
             stats: &mut self.stats,
+            setup: &mut self.setup,
         };
         self.node.resolve_auth(now, ticket, decision, &mut out);
     }
 
     fn drain_events(&mut self) {
+        for line in std::mem::take(&mut self.setup.lines) {
+            self.say(line);
+        }
         while let Some(e) = self.node.poll_event() {
             let mut line = describe(&e);
             if let Event::LegDown { leg, .. } = &e {
@@ -525,6 +606,7 @@ fn run(setup: NodeSetup, socket: UdpSocket) -> io::Result<()> {
         pending: Vec::new(),
         log: setup.log,
         stats: NodeStats::default(),
+        setup: SetupTrace::default(),
         lookup: setup.lookup,
         node_auth: setup.node_auth,
         pending_node_auth: Vec::new(),
@@ -556,6 +638,7 @@ fn run(setup: NodeSetup, socket: UdpSocket) -> io::Result<()> {
                 let mut out = Udp {
                     socket: &r.socket,
                     stats: &mut r.stats,
+                    setup: &mut r.setup,
                 };
                 r.node.tick(now_ms, &mut out);
             }
@@ -599,9 +682,11 @@ fn run(setup: NodeSetup, socket: UdpSocket) -> io::Result<()> {
                     r.stats.rx_retransmits += 1;
                 }
                 let now_ms = sys::now_ms();
+                r.setup.note(now_ms, "rx", from, &buf[..n]);
                 let mut out = Udp {
                     socket: &r.socket,
                     stats: &mut r.stats,
+                    setup: &mut r.setup,
                 };
                 r.node.handle_datagram(now_ms, from, &buf[..n], &mut out);
                 r.drain_events();
