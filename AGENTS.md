@@ -48,11 +48,12 @@ All commands run inside `devenv shell` (or as `devenv shell -- <command>`).
 
 | Command | Description |
 |---------|-------------|
-| `check` | `cargo fmt --check` + `cargo clippy -D warnings` (host), `cargo fmt --check` (firmware), one version for both workspaces (`firmware/tools/version.py`) |
+| `check` | `cargo fmt --check` + `cargo clippy -D warnings` (host), `cargo fmt --check` (firmware, fuzz), one version for both workspaces (`firmware/tools/version.py`) |
 | `check-firmware` | `cargo clippy -D warnings` for `firmware/`, with and without the E290's `display` feature |
 | `tests` | `cargo test --workspace` (host). `devenv test` runs `check` and `tests` |
 | `conformance` | pytest in `conformance/` |
 | `conformance-suite` | Every DUT scenario against a fresh `asterism-host` and the running ASL3 VM (`reference/asl3/up`); unexpected skips fail. CI's `links` job |
+| `fuzz [target\|all] [seconds] [libFuzzer options]` | A cargo-fuzz target (`parse_frame` by default, `parse_ies`, `dns_wire`, or `all`) for 60 s by default, on the nightly pinned in `fuzz/rust-toolchain.toml`, from the committed seeds plus the local corpus; a crash fails and leaves the input in `fuzz/artifacts/`. CI's `fuzz` jobs |
 | `esp-setup` | Install the Xtensa Rust toolchain (once) |
 | `build-firmware [board] [cargo options]` | Build a board's firmware, `e290` (default) or `generic` (cargo options such as `--features display` are passed on), plus a merged image; fails if an image contains a value from `firmware/secrets.toml`, or if the check's self-test (planted dummy values) is not caught |
 | `flash [board] [--no-provision] [cargo options]` | Build, flash and provision NVS from `firmware/secrets.toml` (default `e290`; e.g. `flash e290 --features display`); set `ESPFLASH_PORT` to pick the port |
@@ -138,7 +139,9 @@ build-firmware generic  # likewise
 check-firmware          # likewise
 ```
 
-CI (`.github/workflows/tests.yml`) runs the same devenv scripts. Releases
+CI (`.github/workflows/tests.yml`) runs the same devenv scripts, and
+`.github/workflows/fuzz.yml` runs `fuzz` for each target (run `fuzz all 60`
+when you touched a parser). Releases
 (`.github/workflows/release.yml`, on a `v*` tag) ship only the generic
 build, as a draft for the maintainer to publish; never push a tag or
 publish a release yourself. A firmware

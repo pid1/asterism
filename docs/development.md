@@ -29,6 +29,7 @@ The first `devenv shell` installs the pinned stable Rust through rustup.
 | What | Where | Installed by |
 |---|---|---|
 | Host Rust (stable, clippy, rustfmt) | `~/.rustup/toolchains/1.100.1-*` | rustup, on first use |
+| Nightly Rust for fuzzing | `~/.rustup/toolchains/nightly-2026-11-15-*` | rustup, on the first `fuzz` |
 | Xtensa Rust (`esp` toolchain) and its clang | `~/.rustup/toolchains/esp`, symlink `~/.espup/esp-clang` | `esp-setup` (espup) |
 | espup's environment file (`LIBCLANG_PATH`) | `.devenv/export-esp.sh`, loaded by the shell | `esp-setup` |
 | ESP-IDF, its GCC, CMake, Ninja and Python env | `firmware/.embuild/` (gitignored, about 4.5 GB) | embuild, on the first firmware build |
@@ -42,11 +43,12 @@ toolchain from scratch, delete `firmware/.embuild` and `firmware/target`.
 
 | Command | What it does |
 |---|---|
-| `check` | `cargo fmt --check` and `cargo clippy --all-targets -D warnings` on the host workspace, `cargo fmt --check` on firmware, and `firmware/tools/version.py` (one version for both workspaces; see [Versions and releases](#versions-and-releases)) |
+| `check` | `cargo fmt --check` and `cargo clippy --all-targets -D warnings` on the host workspace, `cargo fmt --check` on firmware and fuzz, and `firmware/tools/version.py` (one version for both workspaces; see [Versions and releases](#versions-and-releases)) |
 | `check-firmware` | `cargo clippy -D warnings` on the firmware workspace, then on `asterism-e290` with `--features display` |
 | `tests` | `cargo test --workspace` (host); extra arguments are passed on. Not `test`, which is a shell builtin. `devenv test` runs `check` then `tests` |
 | `conformance` | `python -m pytest` in `conformance/`; extra arguments are passed on |
 | `conformance-suite [links\|md5\|none] [-- pytest args]` | Builds `asterism-host` and runs every DUT scenario against it and the running ASL3 reference VM, failing on unexpected skips (`conformance/run-dut-suite`); what CI's `links (ASL3 reference peer)` job runs. See [Conformance](conformance.md#ways-to-run-it) |
+| `fuzz [target\|all] [seconds] [libFuzzer options]` | Runs a cargo-fuzz target for `seconds` (default 60): `parse_frame` (default), `parse_ies`, `dns_wire`, or `all` of them in turn. Extra options go to libFuzzer. See [Fuzzing](#fuzzing); what CI's `fuzz` jobs run |
 | `esp-setup` | Installs the Xtensa Rust toolchain with espup |
 | `build-firmware [board] [cargo options]` | Release build of a board's crate: `e290` (default, `firmware/asterism-e290`) or `generic` (`firmware/asterism-esp32s3-generic`); cargo options such as `--features display` are passed on. Writes the app image `<crate>.bin`, `partitions.bin` and `<crate>-merged.bin` (bootloader, partition table and app, flashed at 0x0). Then `firmware/tools/check_image_secrets.py` fails if the ELF, app image, merged image or bootloader contains a credential from `firmware/secrets.toml`, and `check_image_secrets_selftest.py` plants dummy credentials in copies of the images and fails unless the check catches every one |
 | `flash [board] [--no-provision] [cargo options]` | Builds, flashes bootloader, `partitions.csv` and the app with espflash, then runs `provision`. `--no-provision` flashes the app only. `board` as for `build-firmware`; other options (such as `--features display`) go to cargo |
@@ -193,6 +195,7 @@ buffers in PSRAM).
 | Component | Version | Pinned in |
 |---|---|---|
 | Host Rust | 1.100.1 | `rust-toolchain.toml` |
+| Nightly Rust (fuzzing only) | nightly-2026-11-15 | `fuzz/rust-toolchain.toml` |
 | Xtensa Rust (`esp`) | 1.97.0.0 | `esp-setup` in `devenv.nix` |
 | ESP-IDF | v5.5.5 | `firmware/.cargo/config.toml` |
 | esp-idf-svc | 0.54.2 | `firmware/Cargo.toml` |
@@ -211,7 +214,7 @@ buffers in PSRAM).
 | QEMU | 11.1.2 | nixpkgs |
 | cdrtools (mkisofs, for the reference VM's cloud-init seed) | 3.02a09 | nixpkgs |
 | Debian cloud image for the ASL3 reference VM | `debian-13-generic-{arm64,amd64}.qcow2` from `trixie/latest`, checked against Debian's `SHA512SUMS` (not pinned to a dated build) | `reference/asl3/lib.sh` |
-| GitHub Actions | checkout v7.0.1, install-nix-action v32.1.0, cache v6.1.0, upload-artifact v7.0.2, each by commit SHA | `.github/workflows/tests.yml` |
+| GitHub Actions | checkout v7.0.1, install-nix-action v32.1.0, cache v6.1.0, upload-artifact v7.0.2, each by commit SHA | `.github/workflows/tests.yml`, `fuzz.yml` |
 | tcpdump / tshark | 4.99.7 / 4.6.10 | nixpkgs |
 
 ESP-IDF v5.5.5 is esp-idf-sys 0.39's default. ESP-IDF v6 is supported by those
@@ -254,11 +257,44 @@ app, bootloader and partition table images, the ELF and `SHA256SUMS`.
 
 ## Fuzzing
 
-`cargo-fuzz` needs nightly Rust, which rustup installs on first use:
+The parsers that take untrusted bytes have cargo-fuzz targets in `fuzz/`
+(its own workspace, on the nightly pinned in `fuzz/rust-toolchain.toml`,
+which rustup installs on first use):
+
+| Target | What it feeds | What it checks |
+|---|---|---|
+| `parse_frame` | Any bytes to `Frame::parse` (one UDP datagram) | No panic; every decoded IE re-encodes; a parsed frame re-encodes and parses back to itself |
+| `parse_ies` | Any bytes as an IE payload (`IeIter`, `Ie::decode`) | No panic; every decoded IE re-encodes and decodes back to itself; the iterator consumes the payload or reports an error, and `ie::validate` agrees |
+| `dns_wire` | Any bytes as the DNS reply for node 123456 (`asterism-plugin-lookup-asl-dns::wire`) | No panic |
 
 ```sh
-cd fuzz && cargo +nightly fuzz run <target>
+fuzz                    # parse_frame for 60 s
+fuzz all 300            # each target for 5 minutes
+fuzz dns_wire 60 -jobs=4
 ```
+
+Each run starts from the committed seeds in `fuzz/seeds/<target>/` and the
+local corpus in `fuzz/corpus/<target>/` (gitignored), and adds what it finds
+to the corpus. The seeds are the frames of the conformance captures: the UDP
+payloads of the committed pcap and the ASL3 link and client sessions rebuilt
+from their decoded IEs, plus DNS replies shaped like the unit tests'.
+`fuzz/make-seeds` regenerates them.
+
+A crash stops the run, fails the command and writes the input to
+`fuzz/artifacts/<target>/crash-<sha1>`. Reproduce it with
+`cd fuzz && cargo fuzz run <target> artifacts/<target>/crash-<sha1>`,
+shrink it with `cargo fuzz tmin`, fix the parser, and add the input as a
+unit test next to the parser.
+
+CI (`.github/workflows/fuzz.yml`) runs every target for 3 minutes on each
+pull request and push to `main`, and for 30 minutes on a weekly schedule
+(Mondays; by hand from the Actions tab with any duration). The corpus is
+minimised and cached between runs. A crash fails the job and uploads the
+reproducer as the `fuzz-crash-<target>-<attempt>` artifact; the job log also
+shows it as a hex dump.
+
+Not fuzzed yet (*planned*): the registration reply parser in
+`asterism-plugin-reg-asl-http` and the host `--control` line parser.
 
 ## Rules
 

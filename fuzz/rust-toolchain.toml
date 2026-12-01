@@ -1,0 +1,6 @@
+# Nightly for cargo-fuzz (-Zsanitizer, libFuzzer). Pinned to a dated build so
+# CI and local runs use the same compiler; move it deliberately and record it
+# in the versions table in docs/development.md.
+[toolchain]
+channel = "nightly-2026-11-15"
+profile = "minimal"
