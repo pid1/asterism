@@ -117,7 +117,7 @@ jobs:
             exit "$rc"
           fi
 
-      - name: DUT scenarios (links, md5 client, auth none)
+      - name: DUT scenarios (links, registration mock, md5 client, auth none)
         run: devenv shell -- conformance-suite
 
       - name: VM state and Asterisk log

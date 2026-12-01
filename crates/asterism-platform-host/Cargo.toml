@@ -18,6 +18,7 @@ asterism-plugin-auth-asl-node = { path = "../asterism-plugin-auth-asl-node" }
 asterism-plugin-auth-asl-public = { path = "../asterism-plugin-auth-asl-public" }
 asterism-plugin-auth-iaxclient = { path = "../asterism-plugin-auth-iaxclient" }
 asterism-plugin-lookup-asl-dns = { path = "../asterism-plugin-lookup-asl-dns" }
+asterism-plugin-reg-asl-http = { path = "../asterism-plugin-reg-asl-http" }
 getrandom = "0.4"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"

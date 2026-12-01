@@ -234,12 +234,38 @@ keys:
 | `[nodes]` | empty | `<node> = "host:port"` (port defaults to 4569), consulted first |
 | `[asl_node] enforce_source_ip` | `true` | Reject inbound links whose source IP is not the node's |
 | `[asl_node] allow_same_nat` | `true` | The [same-NAT rule](#same-nat), with `public_ip` as this node's public address |
-| `[asl_node] public_ip` | unset | This node's public address (the host does not register, so it is a setting); without it the same-NAT rule never applies |
+| `[asl_node] public_ip` | unset | This node's public address (the host does not register with the real service, so it is a setting); without it the same-NAT rule never applies |
 | `[asl_node] allow` | unset | Only these node numbers may link in |
 | `[asl_node] deny` | `[]` | These may never link in |
 | `[[client]] may_command` | `true` | That client may run DTMF commands |
 
 See `crates/asterism-platform-host/example.toml` and [Plugins](plugins.md).
+
+### Registration mock (host only, tests)
+
+The host never registers with the AllStarLink registration service. For
+the conformance scenarios REG-01 and REG-02 it can register with a local
+mock of it (`conformance/asterism_conformance/regmock.py`):
+
+```toml
+[registration_mock]
+url = "http://127.0.0.1:8080/"            # http:// to a loopback IP and port only
+password = "fake-node-password-for-tests"  # obviously fake; never logged
+insecure_plain_http = true                 # required: plain HTTP, tests only
+# timeout_ms = 15000         # deadline per attempt (the board's)
+# backoff_initial_ms = 5000  # first retry delay (the board's)
+# backoff_max_ms = 300000    # longest retry delay (the board's)
+```
+
+Without `insecure_plain_http = true`, with `https://`, a host name or a
+non-loopback address the host refuses to start. When it is set the host
+logs a warning at start, then one line per attempt (start time, duration,
+outcome, next attempt; never the password or the request body), and the
+`--control` `status` reply gains a `registration` object. The request body,
+reply parsing and retry timing are the board's
+(`asterism-plugin-reg-asl-http`). Firmware has no such section: it
+registers only with `https://register.allstarlink.org/`, certificates
+checked against ESP-IDF's CA bundle.
 
 ## Planned
 

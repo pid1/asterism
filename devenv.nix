@@ -85,9 +85,10 @@ in
       cd "${root}/conformance" && python -m pytest "$@"
     '';
 
-    # conformance-suite [links|md5|none ...] [-- pytest args]: every DUT
-    # scenario against a fresh asterism-host and the running ASL3 reference
-    # VM (reference/asl3/up); unexpected skips fail. What CI's links job runs.
+    # conformance-suite [links|registration|md5|none ...] [-- pytest args]:
+    # every DUT scenario against a fresh asterism-host, the running ASL3
+    # reference VM (reference/asl3/up) and the local registration mock;
+    # unexpected skips fail. What CI's links job runs.
     conformance-suite.exec = ''
       "${root}/conformance/run-dut-suite" "$@"
     '';

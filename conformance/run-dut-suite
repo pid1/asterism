@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # Runs every DUT scenario against a freshly built asterism-host and the ASL3
-# reference peer, the three ways docs/conformance.md describes:
+# reference peer, the four ways docs/conformance.md describes:
 #
 #   links  scenarios/test_links.py: managed asterism-host as node 1997 on
 #          $ASTERISM_DUT_PORT, linked with the VM's private nodes 1998/1999
+#          and scripted peers
+#   registration  scenarios/test_registration.py (REG-01, REG-02): managed
+#          asterism-host as node 123456 registering with a local mock of the
+#          registration service (no VM needed; never the real service)
 #   md5    scenarios/test_scenarios.py against asterism-host with an MD5 client
 #          (TOK-02, CLI-01, HAR-CALL-01)
 #   none   scenarios/test_scenarios.py against asterism-host with auth = "none"
@@ -20,7 +24,7 @@
 #   ASL3_SSH_PORT, ASL3_CACHE   passed through to reference/asl3/ssh
 #   SUITE_REPORTS      report directory
 #
-# Usage: conformance/run-dut-suite [links|md5|none ...] [-- pytest args]
+# Usage: conformance/run-dut-suite [links|registration|md5|none ...] [-- pytest args]
 set -uo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -29,12 +33,12 @@ cd "$REPO" || exit 1
 modes=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    links | md5 | none) modes+=("$1"); shift ;;
+    links | registration | md5 | none) modes+=("$1"); shift ;;
     --) shift; break ;;
-    *) echo "unknown argument: $1 (modes: links md5 none; pytest args after --)" >&2; exit 2 ;;
+    *) echo "unknown argument: $1 (modes: links registration md5 none; pytest args after --)" >&2; exit 2 ;;
   esac
 done
-[ ${#modes[@]} -gt 0 ] || modes=(links md5 none)
+[ ${#modes[@]} -gt 0 ] || modes=(links registration md5 none)
 
 IAX_PORT="${ASL3_IAX_PORT:-4569}"
 DUT_PORT="${ASL3_DUT_PORT:-4570}"
@@ -102,6 +106,11 @@ run_mode() {
       (cd conformance && ASTERISM_HOST_BIN="$HOST_BIN" ASTERISM_ASL3="127.0.0.1:$IAX_PORT" \
         ASTERISM_DUT_PORT="$DUT_PORT" python -m pytest scenarios/test_links.py \
         --conformance-report "$report" "$@")
+      rc=$?
+      check_report "$report" || rc=1 ;;
+    registration)
+      (cd conformance && ASTERISM_HOST_BIN="$HOST_BIN" ASTERISM_DUT_PORT="$((DUT_PORT + 3))" \
+        python -m pytest scenarios/test_registration.py --conformance-report "$report" "$@")
       rc=$?
       check_report "$report" || rc=1 ;;
     md5)

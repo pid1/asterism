@@ -52,7 +52,7 @@ All commands run inside `devenv shell` (or as `devenv shell -- <command>`).
 | `check-firmware` | `cargo clippy -D warnings` for `firmware/`, with and without the E290's `display` feature |
 | `tests` | `cargo test --workspace` (host). `devenv test` runs `check` and `tests` |
 | `conformance` | pytest in `conformance/` |
-| `conformance-suite` | Every DUT scenario against a fresh `asterism-host` and the running ASL3 VM (`reference/asl3/up`); unexpected skips fail. CI's `links` job (`.github/workflows/links.yml`, also run weekly against the latest ASL3) |
+| `conformance-suite` | Every DUT scenario against a fresh `asterism-host`, the running ASL3 VM (`reference/asl3/up`) and the local registration mock; unexpected skips fail. CI's `links` job (`.github/workflows/links.yml`, also run weekly against the latest ASL3) |
 | `fuzz [target\|all] [seconds] [libFuzzer options]` | A cargo-fuzz target (`parse_frame` by default, `parse_ies`, `dns_wire`, or `all`) for 60 s by default, on the nightly pinned in `fuzz/rust-toolchain.toml`, from the committed seeds plus the local corpus; a crash fails and leaves the input in `fuzz/artifacts/`. CI's `fuzz` jobs |
 | `deny [checks]` | `cargo deny` (advisories, licenses, sources by default) on all three workspaces with the one `deny.toml`. CI's `deny` job |
 | `esp-setup` | Install the Xtensa Rust toolchain (once) |

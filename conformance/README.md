@@ -9,7 +9,10 @@ Python 3.12, standard library only at runtime; pytest and pytest-asyncio for tes
 **Clean room.** Written from RFC 5456, the IANA IAX parameters registry and Digium's public
 "IAX2 Security" document only. No code from Asterisk (chan_iax2), Ampersand/&-ASL, Wireshark or any
 IAX2 library was read, and nothing in `crates/` was read: the harness is an independent reading of
-the RFC, so it can catch the Rust implementation's misreadings.
+the RFC, so it can catch the Rust implementation's misreadings. One exception: HTTP registration is
+in no RFC, so the registration mock (`regmock.py`) follows the contract recorded in
+[docs/conformance.md](../docs/conformance.md#registration-mock), which comes from the registration
+plugin's documentation and the observed service, not from an independent reading.
 
 ## Layout
 
@@ -20,8 +23,9 @@ the RFC, so it can catch the Rust implementation's misreadings.
 | `asterism_conformance/trace.py` | JSON-lines trace and a pcap writer (synthetic Ethernet/IPv4/UDP headers) |
 | `asterism_conformance/pytest_plugin.py` | `scenario` marker, per-scenario trace fixture, JSON report |
 | `asterism_conformance/dut.py` | Drivers for a managed `asterism-host` DUT (`--control`, `--pcap`) and the ASL3 VM (`reference/asl3/ssh`) |
+| `asterism_conformance/regmock.py` | A local mock of the AllStarLink registration service (REG-01, REG-02): contract check, redacted records, failure modes |
 | `tests/selftest/` | Peer-vs-peer tests on 127.0.0.1 (client role against server role) and codec unit tests |
-| `scenarios/` | Scenarios against a device under test (DUT); `test_links.py` manages its own `asterism-host` |
+| `scenarios/` | Scenarios against a device under test (DUT); `test_links.py` and `test_registration.py` manage their own `asterism-host` |
 | `captures/asl3/`, `captures/asterism-dut/` | ASL3 reference captures, and Asterism linked with ASL3 |
 
 ## Running
@@ -57,7 +61,7 @@ python -m pytest scenarios
 | `ASTERISM_DUT_AUTH` | Set to `none` when the DUT was built without an auth plugin (AUTH-00 skips otherwise) |
 | `ASTERISM_BIND` | Local address to bind (default `0.0.0.0`) |
 | `ASTERISM_REPORT` | Report path (or `--conformance-report`); default `reports/conformance-report.json` |
-| `ASTERISM_HOST_BIN` | `asterism-host` binary for the managed-DUT scenarios in `test_links.py` (they skip when unset) |
+| `ASTERISM_HOST_BIN` | `asterism-host` binary for the managed-DUT scenarios in `test_links.py` and `test_registration.py` (they skip when unset) |
 | `ASTERISM_DUT_PORT` | UDP port of the managed DUT (default 4570, where the ASL3 VM expects node 1997) |
 | `ASTERISM_ASL3` | `host:port` of the ASL3 reference peer, e.g. `127.0.0.1:4569`; scenarios that need it skip when unset or not running |
 | `ASTERISM_ASL3_SSH` | The VM's ssh wrapper (default `reference/asl3/ssh`) |
@@ -74,8 +78,8 @@ ASTERISM_HOST_BIN=$PWD/target/debug/asterism-host ASTERISM_ASL3=127.0.0.1:4569 \
 ```
 
 `conformance-suite` (`run-dut-suite`) does all of this in one go, as CI does: it builds
-`asterism-host`, runs `test_links.py`, then `test_scenarios.py` against an MD5 and an
-`auth = "none"` asterism-host, and fails on any unexpected skip. See
+`asterism-host`, runs `test_links.py` and `test_registration.py`, then `test_scenarios.py` against
+an MD5 and an `auth = "none"` asterism-host, and fails on any unexpected skip. See
 [docs/conformance.md](../docs/conformance.md#ways-to-run-it).
 
 Only point the harness at the ASL3 reference peer, your own node or the scripted server. Never at a
@@ -152,7 +156,8 @@ HANGUP, answers unknown-call frames with INVAL.
 | μ-law voice: full VOICE frame first and at timestamp wrap, mini frames every 20 ms, 16-bit wrap reconstruction, WAV recording, tone detection (Goertzel) | Implemented |
 | DTMF: single RFC DTMF frame, or DTMF_BEGIN (0x0C) / DTMF_END (0x01) | Implemented; the values match an ASL3 capture |
 | JSON-lines trace, pcap | Implemented. The pcap was checked with tshark (IAX2 dissected, 0 malformed) |
-| IPv6, trunking (meta trunk frames), encryption, RSA, registration, transfers, codecs other than μ-law | Planned / not implemented |
+| HTTP registration: a local mock of the service (`regmock.py`), never the real one | Implemented (REG-01, REG-02) |
+| IPv6, trunking (meta trunk frames), encryption, RSA, IAX2 REGREQ registration, transfers, codecs other than μ-law | Planned / not implemented |
 
 ### Scenarios
 
@@ -169,7 +174,9 @@ The full catalog (every ID, its pass criteria and status) is in
 | HAR-CALL-01 skips | With `ASTERISM_DUT_AUTH=none` or without client credentials |
 | LNK-01, LNK-02, LNK-04, LNK-05, TXT-01, CLI-02, BR-01 | Implemented (`test_links.py`): managed `asterism-host` plus the ASL3 VM |
 | LNK-03, LNK-06, BR-02, REL-01, REL-02 | Implemented (`test_links.py`): managed `asterism-host` plus scripted peers (LNK-06 skips on a machine with no private IPv4 address) |
-| TOK-01, REG-01, REG-02, DTM-01, BR-03, TOT-01, ID-01, AUD-01 | Planned |
+| TOK-01 | Implemented (`test_links.py`): the DUT links to a scripted node that answers CALLTOKEN from source call 0 or 1, with no duplicate, a late duplicate CALLTOKEN before ACCEPT, or one on the established link; asserted from the DUT's own pcap. Also against ASL3 1998 (VM) |
+| REG-01, REG-02 | Implemented (`test_registration.py`): managed `asterism-host` as node 123456 with `[registration_mock]` pointed at `regmock.py`; REG-02 holds a client call up and PINGs it throughout |
+| DTM-01, BR-03, TOT-01, ID-01, AUD-01 | Planned |
 
 The self-tests also run every scenario against the scripted server as a stand-in DUT, in both
 `md5` and `none` auth modes. That checks the scenarios themselves, not any real implementation.
