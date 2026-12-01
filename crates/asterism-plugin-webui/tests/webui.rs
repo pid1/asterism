@@ -4,6 +4,7 @@
 
 use std::net::IpAddr;
 
+use asterism_plugin_webui::password::{Kdf, SoftKdf};
 use asterism_plugin_webui::session::{IDLE_MS, MAX_SESSIONS};
 use asterism_plugin_webui::settings::{SecretState, Settings, Value, Write};
 use asterism_plugin_webui::status::{Link, LinkKind, Registration, StatusView};
@@ -29,6 +30,15 @@ struct Fake {
     fail_store: bool,
     busy: Option<&'static str>,
     restarts: u32,
+    /// PBKDF2 runs (counted through the Kdf).
+    hashes: std::cell::Cell<u32>,
+}
+
+impl Kdf for Fake {
+    fn pbkdf2(&self, password: &[u8], salt: &[u8], iterations: u32) -> [u8; 32] {
+        self.hashes.set(self.hashes.get() + 1);
+        SoftKdf.pbkdf2(password, salt, iterations)
+    }
 }
 
 impl Fake {
@@ -40,6 +50,7 @@ impl Fake {
             fail_store: false,
             busy: None,
             restarts: 0,
+            hashes: std::cell::Cell::new(0),
         };
         // What provisioning stored, secrets included.
         for (k, v) in [
@@ -113,6 +124,9 @@ impl Backend for Fake {
     }
     fn restart(&mut self) {
         self.restarts += 1;
+    }
+    fn kdf(&self) -> &dyn Kdf {
+        self
     }
 }
 
@@ -886,4 +900,65 @@ fn oversized_bodies_are_refused() {
         &mut b,
     );
     assert_eq!(r.status, 413);
+}
+
+/// A login hashes at most once (never while the password is the default),
+/// and a password change at most twice: check the current password, hash
+/// the new one. More would starve the board (each hash takes a visible
+/// fraction of a second there).
+#[test]
+fn logins_and_password_changes_are_bounded_in_hashes() {
+    let (mut ui, mut b, mut br) = (ui(None), Fake::new(), Browser::new());
+    br.login(&mut ui, &mut b, "asterism");
+    assert_eq!(
+        b.hashes.get(),
+        0,
+        "the default password is compared, not hashed"
+    );
+    Browser::new().login(&mut ui, &mut b, "not-the-default");
+    assert_eq!(
+        b.hashes.get(),
+        0,
+        "a wrong guess at the default is not hashed either"
+    );
+    let csrf = csrf_of(&br.get(&mut ui, &mut b, "/password"));
+    br.post(
+        &mut ui,
+        &mut b,
+        "/password",
+        &format!("csrf={csrf}&current=asterism&new={NEW_ADMIN}&confirm={NEW_ADMIN}"),
+    );
+    assert_eq!(
+        b.hashes.get(),
+        1,
+        "from the default: only the new password is hashed"
+    );
+    // From a stored password: check it, hash the new one.
+    b.hashes.set(0);
+    let csrf = csrf_of(&br.get(&mut ui, &mut b, "/password"));
+    let r = br.post(
+        &mut ui,
+        &mut b,
+        "/password",
+        &format!(
+            "csrf={csrf}&current={NEW_ADMIN}&new=another-admin-pass-9&confirm=another-admin-pass-9"
+        ),
+    );
+    assert_eq!(r.status, 200);
+    assert_eq!(b.hashes.get(), 2);
+    // Refused for the policy: only the current password was checked.
+    b.hashes.set(0);
+    let csrf = csrf_of(&br.get(&mut ui, &mut b, "/password"));
+    br.post(
+        &mut ui,
+        &mut b,
+        "/password",
+        &format!("csrf={csrf}&current=another-admin-pass-9&new=asterism&confirm=asterism"),
+    );
+    assert_eq!(b.hashes.get(), 1);
+    // A login against a stored record: one hash.
+    b.hashes.set(0);
+    let mut other = Browser::new();
+    other.login(&mut ui, &mut b, "another-admin-pass-9");
+    assert_eq!(b.hashes.get(), 1);
 }

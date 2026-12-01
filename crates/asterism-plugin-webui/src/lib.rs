@@ -199,6 +199,11 @@ pub trait Backend {
     /// Schedules a restart shortly after the response is sent. Only called
     /// when [`UiConfig::can_restart`] is set.
     fn restart(&mut self);
+    /// How this platform computes PBKDF2 (the board: the SHA accelerator,
+    /// in short slices that let other tasks run).
+    fn kdf(&self) -> &dyn password::Kdf {
+        &password::SoftKdf
+    }
 }
 
 /// Fixed facts about the platform.
@@ -454,6 +459,7 @@ impl WebUi {
         source: IpAddr,
         password: &str,
         now: u64,
+        kdf: &dyn password::Kdf,
     ) -> Result<(), &'static str> {
         if !self.limiter.allowed(source, now) {
             self.stats.logins_paused = self.stats.logins_paused.saturating_add(1);
@@ -461,7 +467,8 @@ impl WebUi {
         }
         let ok = match &self.admin {
             Admin::Default => password::is_default(password),
-            Admin::Set(r) => r.verify(password),
+            // No hashing while the password is the default.
+            Admin::Set(r) => r.verify(password, kdf),
             Admin::Unreadable => {
                 return Err("The stored admin password cannot be read. Reset it by provisioning the node over USB.")
             }
@@ -491,7 +498,12 @@ impl WebUi {
                 backend,
             );
         }
-        match self.check_password(req.source, form.get("password").unwrap_or(""), now) {
+        match self.check_password(
+            req.source,
+            form.get("password").unwrap_or(""),
+            now,
+            backend.kdf(),
+        ) {
             Ok(()) => {
                 self.stats.logins = self.stats.logins.saturating_add(1);
                 let s = self.start_session(backend, now);
@@ -699,7 +711,12 @@ impl WebUi {
         now: u64,
     ) -> Response {
         let csrf = token_hex(&s.csrf);
-        if let Err(msg) = self.check_password(source, form.get("current").unwrap_or(""), now) {
+        if let Err(msg) = self.check_password(
+            source,
+            form.get("current").unwrap_or(""),
+            now,
+            backend.kdf(),
+        ) {
             let msg = if msg == "Wrong password." {
                 "the current password is wrong."
             } else {
@@ -713,7 +730,7 @@ impl WebUi {
         }
         let mut salt = [0u8; SALT_LEN];
         backend.fill_random(&mut salt);
-        let rec = match password::set_admin_password(new, salt) {
+        let rec = match password::set_admin_password(new, salt, backend.kdf()) {
             Ok(r) => r,
             Err(p) => {
                 return self.password_response(400, &csrf, PasswordNotice::Error(p.message()))

@@ -41,8 +41,11 @@ restart.
   be an IP address or a local name; a POST's `Origin`, when sent, must be
   this host.
 - `password`: PBKDF2-HMAC-SHA256 records
-  (`pbkdf2-sha256$iterations$salt$hash`), the default password recognised by
-  a stored hash, constant-time comparison.
+  (`pbkdf2-sha256$iterations$salt$hash`) through a `Kdf` the platform
+  provides (pure Rust on the host; the SHA accelerator, sliced, on the
+  board), the default password recognised by a constant-time comparison
+  with no hashing. A login hashes at most once and a password change at
+  most twice (tests count them).
 - `session`: the session table (4 sessions) and the login limit (5 wrong
   passwords per device, 20 in all, per 10 minutes).
 - `settings`: one schema for the page, validation, NVS writes, export and

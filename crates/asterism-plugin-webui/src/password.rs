@@ -10,10 +10,16 @@
 //! the board's own defences against guessing are the per-source login limit
 //! and LAN-only access; the hash keeps the password itself out of flash.
 //!
-//! The default password is recognised by [`default_record`], a record whose
-//! salt and hash are constants: the image holds the hash, not the password
-//! as a credential. (The word itself is also the product's name and NVS
-//! namespace, so it is in every image anyway.)
+//! The hash is computed through a [`Kdf`]: [`SoftKdf`] (pure Rust) on the
+//! host, and on a board the ESP32-S3's SHA accelerator through mbedTLS, in
+//! short slices that let other tasks run. A login hashes once (or not at
+//! all while the password is the default); a password change at most twice
+//! (check the current one, hash the new one).
+//!
+//! The default password is recognised by a constant-time comparison with
+//! [`DEFAULT_PASSWORD`], never by hashing: it is not a secret (it is in the
+//! documentation, and the word is the product's name and NVS namespace, in
+//! every image anyway). With no record stored, the default applies.
 
 use alloc::string::String;
 use core::fmt;
@@ -27,7 +33,7 @@ pub const ITERATIONS: u32 = 20_000;
 pub const MIN_ITERATIONS: u32 = 1_000;
 /// Most iterations a stored record may have (bounds the work one login
 /// can cause).
-pub const MAX_ITERATIONS: u32 = 1_000_000;
+pub const MAX_ITERATIONS: u32 = 100_000;
 /// Salt length in bytes.
 pub const SALT_LEN: usize = 16;
 /// Derived key length in bytes.
@@ -44,14 +50,39 @@ pub const NVS_KEY: &str = "webui_admin";
 /// Prefix of an encoded record.
 const SCHEME: &str = "pbkdf2-sha256";
 
-/// Salt of the default password's record.
-const DEFAULT_SALT: [u8; SALT_LEN] = *b"asterism-default";
-/// PBKDF2-HMAC-SHA256 of the default password with [`DEFAULT_SALT`] and
-/// [`ITERATIONS`] (checked by a test).
-const DEFAULT_HASH: [u8; HASH_LEN] = [
-    0xcb, 0x01, 0x69, 0x23, 0x0a, 0x3f, 0x0d, 0xc4, 0xf1, 0x56, 0xb6, 0xe3, 0x68, 0x47, 0x6c, 0x48,
-    0x12, 0x31, 0xef, 0x1a, 0x94, 0x46, 0x7f, 0x66, 0xec, 0xdf, 0xf9, 0xc2, 0xf1, 0x93, 0x5a, 0xa8,
-];
+/// The default admin password, in force while no record is stored.
+pub const DEFAULT_PASSWORD: &str = "asterism";
+
+/// PBKDF2-HMAC-SHA256 with one 32-byte output block, as a platform
+/// computes it.
+pub trait Kdf {
+    /// PBKDF2-HMAC-SHA256 of `password` and `salt`.
+    fn pbkdf2(&self, password: &[u8], salt: &[u8], iterations: u32) -> [u8; HASH_LEN];
+    /// Iterations for a new record (at most [`ITERATIONS`]; a board may use
+    /// fewer if its hash is slower than the target, see `docs/security.md`).
+    fn iterations(&self) -> u32 {
+        ITERATIONS
+    }
+}
+
+/// The pure-Rust PBKDF2 ([`pbkdf2_sha256`]).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SoftKdf;
+
+impl Kdf for SoftKdf {
+    fn pbkdf2(&self, password: &[u8], salt: &[u8], iterations: u32) -> [u8; HASH_LEN] {
+        pbkdf2_sha256(password, salt, iterations)
+    }
+}
+
+/// The shared test vector: `provision.py` and every [`Kdf`] must give
+/// this record for this password and salt (a board checks its accelerated
+/// hash against it when the web UI starts).
+pub const SHARED_VECTOR: (&str, [u8; SALT_LEN], &str) = (
+    "example-admin-pass-42",
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+    "pbkdf2-sha256$20000$000102030405060708090a0b0c0d0e0f$1e98c01d6ccba00f41a37f8d7bd969feb2c8961f0bf43be174b9f51d3462886a",
+);
 
 /// A stored admin password: scheme, iterations, salt and derived key.
 #[derive(Clone, PartialEq, Eq)]
@@ -71,24 +102,29 @@ impl fmt::Debug for PasswordRecord {
 
 impl PasswordRecord {
     /// Hashes `password` with `salt` (random bytes from the platform's RNG)
-    /// and [`ITERATIONS`].
-    pub fn new(password: &str, salt: [u8; SALT_LEN]) -> Self {
-        Self::with_iterations(password, salt, ITERATIONS)
+    /// and the platform's iteration count ([`Kdf::iterations`]): one hash.
+    pub fn new(password: &str, salt: [u8; SALT_LEN], kdf: &dyn Kdf) -> Self {
+        Self::with_iterations(password, salt, kdf.iterations(), kdf)
     }
 
-    /// Hashes `password` with a chosen iteration count.
-    pub fn with_iterations(password: &str, salt: [u8; SALT_LEN], iterations: u32) -> Self {
+    /// Hashes `password` with a chosen iteration count: one hash.
+    pub fn with_iterations(
+        password: &str,
+        salt: [u8; SALT_LEN],
+        iterations: u32,
+        kdf: &dyn Kdf,
+    ) -> Self {
         PasswordRecord {
             iterations,
             salt,
-            hash: pbkdf2_sha256(password.as_bytes(), &salt, iterations),
+            hash: kdf.pbkdf2(password.as_bytes(), &salt, iterations),
         }
     }
 
-    /// True if `password` matches (constant-time comparison of the derived
-    /// keys).
-    pub fn verify(&self, password: &str) -> bool {
-        let candidate = pbkdf2_sha256(password.as_bytes(), &self.salt, self.iterations);
+    /// True if `password` matches, at this record's own iteration count
+    /// (constant-time comparison of the derived keys): one hash.
+    pub fn verify(&self, password: &str, kdf: &dyn Kdf) -> bool {
+        let candidate = kdf.pbkdf2(password.as_bytes(), &self.salt, self.iterations);
         ct_eq(&candidate, &self.hash)
     }
 
@@ -139,18 +175,10 @@ impl PasswordRecord {
     }
 }
 
-/// The default admin password's record, used while no password is stored.
-pub fn default_record() -> PasswordRecord {
-    PasswordRecord {
-        iterations: ITERATIONS,
-        salt: DEFAULT_SALT,
-        hash: DEFAULT_HASH,
-    }
-}
-
-/// True if `password` is the default password.
+/// True if `password` is the default password: a constant-time
+/// comparison, no hashing.
 pub fn is_default(password: &str) -> bool {
-    default_record().verify(password)
+    ct_eq(password.as_bytes(), DEFAULT_PASSWORD.as_bytes())
 }
 
 /// Why a new admin password is refused.
@@ -201,15 +229,17 @@ pub fn check_policy(new: &str) -> Result<(), NewPasswordProblem> {
     Ok(())
 }
 
-/// Checks `plaintext` against [`check_policy`] and returns the record to
-/// store under [`NVS_KEY`]. `salt` must be 16 fresh random bytes from the
-/// platform's RNG. This is the one place a stored admin password is made.
+/// Checks `plaintext` against [`check_policy`] (no hashing) and returns
+/// the record to store under [`NVS_KEY`] (one hash). `salt` must be 16
+/// fresh random bytes from the platform's RNG. This is the one place a
+/// stored admin password is made.
 pub fn set_admin_password(
     plaintext: &str,
     salt: [u8; SALT_LEN],
+    kdf: &dyn Kdf,
 ) -> Result<PasswordRecord, NewPasswordProblem> {
     check_policy(plaintext)?;
-    Ok(PasswordRecord::new(plaintext, salt))
+    Ok(PasswordRecord::new(plaintext, salt, kdf))
 }
 
 /// Checks a new password and its confirmation (the web UI's form).
@@ -223,6 +253,18 @@ pub fn check_new(new: &str, confirm: &str) -> Result<(), NewPasswordProblem> {
 
 /// PBKDF2 (RFC 8018) with HMAC-SHA256, one output block.
 pub fn pbkdf2_sha256(password: &[u8], salt: &[u8], iterations: u32) -> [u8; HASH_LEN] {
+    pbkdf2_sha256_sliced(password, salt, iterations, u32::MAX, &mut || {})
+}
+
+/// [`pbkdf2_sha256`], calling `pause` after every `slice` iterations (a
+/// platform that must let other tasks run sleeps there).
+pub fn pbkdf2_sha256_sliced(
+    password: &[u8],
+    salt: &[u8],
+    iterations: u32,
+    slice: u32,
+    pause: &mut dyn FnMut(),
+) -> [u8; HASH_LEN] {
     // HMAC accepts keys of any length.
     let Ok(keyed) = Hmac::<Sha256>::new_from_slice(password) else {
         return [0; HASH_LEN];
@@ -232,7 +274,7 @@ pub fn pbkdf2_sha256(password: &[u8], salt: &[u8], iterations: u32) -> [u8; HASH
     mac.update(&1u32.to_be_bytes());
     let mut u: [u8; HASH_LEN] = mac.finalize().into_bytes().into();
     let mut t = u;
-    for _ in 1..iterations.max(1) {
+    for i in 1..iterations.max(1) {
         // The clone carries the keyed inner and outer states, so each
         // iteration costs two compressions.
         let mut mac = keyed.clone();
@@ -240,6 +282,9 @@ pub fn pbkdf2_sha256(password: &[u8], salt: &[u8], iterations: u32) -> [u8; HASH
         u = mac.finalize().into_bytes().into();
         for (a, b) in t.iter_mut().zip(u.iter()) {
             *a ^= b;
+        }
+        if i % slice.max(1) == 0 {
+            pause();
         }
     }
     t
@@ -335,9 +380,7 @@ mod tests {
     }
 
     #[test]
-    fn default_record_matches_the_default_password() {
-        let fresh = PasswordRecord::new("asterism", DEFAULT_SALT);
-        assert_eq!(hex(&fresh.hash), hex(&DEFAULT_HASH), "update DEFAULT_HASH");
+    fn the_default_password_is_recognised_without_hashing() {
         assert!(is_default("asterism"));
         assert!(!is_default("Asterism"));
         assert!(!is_default("asterism "));
@@ -346,24 +389,25 @@ mod tests {
 
     #[test]
     fn records_verify_and_round_trip() {
-        let r = PasswordRecord::with_iterations("correct horse", [7; SALT_LEN], 1_000);
-        assert!(r.verify("correct horse"));
-        assert!(!r.verify("correct horsE"));
-        assert!(!r.verify(""));
+        let r = PasswordRecord::with_iterations("correct horse", [7; SALT_LEN], 1_000, &SoftKdf);
+        assert!(r.verify("correct horse", &SoftKdf));
+        assert!(!r.verify("correct horsE", &SoftKdf));
+        assert!(!r.verify("", &SoftKdf));
         let enc = r.encode();
         assert!(enc.starts_with("pbkdf2-sha256$1000$07070707"));
         assert!(!enc.contains("correct"));
         let back = PasswordRecord::decode(&enc).unwrap();
         assert_eq!(back, r);
-        assert!(back.verify("correct horse"));
+        assert!(back.verify("correct horse", &SoftKdf));
         // Different salt, different hash.
-        let other = PasswordRecord::with_iterations("correct horse", [8; SALT_LEN], 1_000);
+        let other =
+            PasswordRecord::with_iterations("correct horse", [8; SALT_LEN], 1_000, &SoftKdf);
         assert_ne!(other.encode()[30..], enc[30..]);
     }
 
     #[test]
     fn decode_refuses_malformed_records() {
-        let good = PasswordRecord::with_iterations("x", [1; SALT_LEN], 1_000).encode();
+        let good = PasswordRecord::with_iterations("x", [1; SALT_LEN], 1_000, &SoftKdf).encode();
         assert!(PasswordRecord::decode(&good).is_some());
         for bad in [
             "",
@@ -403,7 +447,7 @@ mod tests {
             Err(NewPasswordProblem::NotOneLine)
         );
         assert_eq!(
-            set_admin_password("asterism", [0; SALT_LEN]),
+            set_admin_password("asterism", [0; SALT_LEN], &SoftKdf),
             Err(NewPasswordProblem::IsDefault)
         );
         assert_eq!(check_new("example-pass-1", "example-pass-1"), Ok(()));
@@ -411,21 +455,43 @@ mod tests {
         assert_eq!(check_new("ääääääää", "ääääääää"), Ok(()));
     }
 
-    /// The shared test vector: `provision.py` computes the same record
-    /// (conformance/tests/selftest/test_provision_admin.py), so the two
-    /// stay in step.
-    pub(crate) const SHARED_VECTOR: (&str, [u8; SALT_LEN], &str) = (
-        "example-admin-pass-42",
-        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
-        "pbkdf2-sha256$20000$000102030405060708090a0b0c0d0e0f$1e98c01d6ccba00f41a37f8d7bd969feb2c8961f0bf43be174b9f51d3462886a",
-    );
-
     #[test]
     fn shared_test_vector_with_provision() {
         let (pw, salt, record) = SHARED_VECTOR;
-        let r = set_admin_password(pw, salt).unwrap();
+        let r = set_admin_password(pw, salt, &SoftKdf).unwrap();
         assert_eq!(r.encode(), record);
-        assert!(PasswordRecord::decode(record).unwrap().verify(pw));
+        assert!(PasswordRecord::decode(record).unwrap().verify(pw, &SoftKdf));
+    }
+
+    /// Counts hashes.
+    pub(crate) struct Counting(pub core::cell::Cell<u32>);
+
+    impl Kdf for Counting {
+        fn pbkdf2(&self, password: &[u8], salt: &[u8], iterations: u32) -> [u8; HASH_LEN] {
+            self.0.set(self.0.get() + 1);
+            SoftKdf.pbkdf2(password, salt, iterations.min(1_000))
+        }
+    }
+
+    #[test]
+    fn policy_and_default_checks_do_no_hashing() {
+        // They take no Kdf at all; set_admin_password hashes exactly once.
+        assert!(is_default("asterism"));
+        assert_eq!(check_policy("example-pass-1"), Ok(()));
+        assert_eq!(check_new("example-pass-1", "example-pass-1"), Ok(()));
+        let k = Counting(core::cell::Cell::new(0));
+        set_admin_password("example-pass-1", [3; SALT_LEN], &k).unwrap();
+        assert_eq!(k.0.get(), 1);
+        assert!(set_admin_password("asterism", [3; SALT_LEN], &k).is_err());
+        assert_eq!(k.0.get(), 1, "a refused password is never hashed");
+    }
+
+    #[test]
+    fn slicing_does_not_change_the_result() {
+        let mut pauses = 0;
+        let a = pbkdf2_sha256_sliced(b"password", b"salt", 4096, 256, &mut || pauses += 1);
+        assert_eq!(a, pbkdf2_sha256(b"password", b"salt", 4096));
+        assert_eq!(pauses, 15);
     }
 
     #[test]
@@ -446,7 +512,7 @@ mod tests {
 
     #[test]
     fn debug_hides_salt_and_hash() {
-        let r = PasswordRecord::with_iterations("secret-value", [0xab; SALT_LEN], 1_000);
+        let r = PasswordRecord::with_iterations("secret-value", [0xab; SALT_LEN], 1_000, &SoftKdf);
         let d = alloc::format!("{r:?}");
         assert!(!d.contains("ab"), "{d}");
     }

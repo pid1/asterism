@@ -422,11 +422,12 @@ web UI, `provision` and any other way of setting it:
   (`asterism`).
 - **Stored**: NVS namespace `asterism`, key `webui_admin`, type string, the
   record `pbkdf2-sha256$<iterations>$<salt>$<hash>`: PBKDF2-HMAC-SHA256 of
-  the UTF-8 password, iterations in decimal (20000 today), a random 16-byte
+  the UTF-8 password, iterations in decimal (20000, or fewer on a board whose
+  hash is slow, see [Security](security.md)), a random 16-byte
   salt and the 32-byte result, both in lowercase hex. No record means the
   default password.
 - **Made by** `asterism_plugin_webui::password::set_admin_password(plaintext,
-  salt)` (which applies the policy) in Rust, and `admin_record` /
+  salt, kdf)` (which applies the policy, then hashes once) in Rust, and `admin_record` /
   `admin_policy_problem` in `provision.py`. A shared test vector
   (`example-admin-pass-42`, salt `00 01 … 0f`) checks both give the same
   record.
