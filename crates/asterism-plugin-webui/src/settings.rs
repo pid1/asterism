@@ -35,8 +35,8 @@ pub const EXPORT_FORMAT: &str = "asterism-config";
 /// Export schema version. Raise it when a key changes meaning; import
 /// refuses any other version.
 pub const EXPORT_VERSION: u64 = 1;
-/// NVS key of the admin password record (not a provisioning key).
-pub const ADMIN_NVS_KEY: &str = "webui_admin";
+/// NVS key of the admin password record ([`crate::password::NVS_KEY`]).
+pub const ADMIN_NVS_KEY: &str = crate::password::NVS_KEY;
 
 /// What kind of value a setting holds, and how it is stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

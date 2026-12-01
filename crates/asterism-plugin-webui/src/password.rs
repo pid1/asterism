@@ -32,10 +32,15 @@ pub const MAX_ITERATIONS: u32 = 1_000_000;
 pub const SALT_LEN: usize = 16;
 /// Derived key length in bytes.
 pub const HASH_LEN: usize = 32;
-/// Shortest new admin password.
+/// Shortest new admin password, in characters.
 pub const MIN_LEN: usize = 8;
-/// Longest admin password.
+/// Longest new admin password, in characters.
 pub const MAX_LEN: usize = 128;
+/// NVS key (namespace `asterism`) of the admin password record. The only
+/// stored form of the admin password is the record [`PasswordRecord::encode`]
+/// writes; `provision` (`web_admin_password`) and the web UI both store it
+/// here.
+pub const NVS_KEY: &str = "webui_admin";
 /// Prefix of an encoded record.
 const SCHEME: &str = "pbkdf2-sha256";
 
@@ -159,6 +164,8 @@ pub enum NewPasswordProblem {
     Mismatch,
     /// It is the default password.
     IsDefault,
+    /// It contains a line break or NUL.
+    NotOneLine,
 }
 
 impl NewPasswordProblem {
@@ -169,23 +176,47 @@ impl NewPasswordProblem {
             NewPasswordProblem::TooLong => "The new password must be at most 128 characters.",
             NewPasswordProblem::Mismatch => "The two new passwords are not the same.",
             NewPasswordProblem::IsDefault => "The new password must not be the default password.",
+            NewPasswordProblem::NotOneLine => "The new password must be a single line.",
         }
     }
 }
 
-/// Checks a new password and its confirmation.
-pub fn check_new(new: &str, confirm: &str) -> Result<(), NewPasswordProblem> {
-    if new.chars().count() < MIN_LEN {
+/// The policy for a new admin password, wherever it is set (web UI,
+/// `provision`, Bluetooth onboarding): 8 to 128 characters, one line, and
+/// not the default password.
+pub fn check_policy(new: &str) -> Result<(), NewPasswordProblem> {
+    let chars = new.chars().count();
+    if chars < MIN_LEN {
         return Err(NewPasswordProblem::TooShort);
     }
-    if new.len() > MAX_LEN {
+    if chars > MAX_LEN {
         return Err(NewPasswordProblem::TooLong);
     }
-    if !ct_eq(new.as_bytes(), confirm.as_bytes()) {
-        return Err(NewPasswordProblem::Mismatch);
+    if new.contains(['\n', '\r', '\0']) {
+        return Err(NewPasswordProblem::NotOneLine);
     }
     if is_default(new) {
         return Err(NewPasswordProblem::IsDefault);
+    }
+    Ok(())
+}
+
+/// Checks `plaintext` against [`check_policy`] and returns the record to
+/// store under [`NVS_KEY`]. `salt` must be 16 fresh random bytes from the
+/// platform's RNG. This is the one place a stored admin password is made.
+pub fn set_admin_password(
+    plaintext: &str,
+    salt: [u8; SALT_LEN],
+) -> Result<PasswordRecord, NewPasswordProblem> {
+    check_policy(plaintext)?;
+    Ok(PasswordRecord::new(plaintext, salt))
+}
+
+/// Checks a new password and its confirmation (the web UI's form).
+pub fn check_new(new: &str, confirm: &str) -> Result<(), NewPasswordProblem> {
+    check_policy(new)?;
+    if !ct_eq(new.as_bytes(), confirm.as_bytes()) {
+        return Err(NewPasswordProblem::Mismatch);
     }
     Ok(())
 }
@@ -365,9 +396,36 @@ mod tests {
         );
         let long = "x".repeat(129);
         assert_eq!(check_new(&long, &long), Err(NewPasswordProblem::TooLong));
+        let max = "\u{e4}".repeat(128);
+        assert_eq!(check_policy(&max), Ok(()));
+        assert_eq!(
+            check_policy("line one\nline two"),
+            Err(NewPasswordProblem::NotOneLine)
+        );
+        assert_eq!(
+            set_admin_password("asterism", [0; SALT_LEN]),
+            Err(NewPasswordProblem::IsDefault)
+        );
         assert_eq!(check_new("example-pass-1", "example-pass-1"), Ok(()));
         // Eight characters, counted as characters, not bytes.
         assert_eq!(check_new("ääääääää", "ääääääää"), Ok(()));
+    }
+
+    /// The shared test vector: `provision.py` computes the same record
+    /// (conformance/tests/selftest/test_provision_admin.py), so the two
+    /// stay in step.
+    pub(crate) const SHARED_VECTOR: (&str, [u8; SALT_LEN], &str) = (
+        "example-admin-pass-42",
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+        "pbkdf2-sha256$20000$000102030405060708090a0b0c0d0e0f$1e98c01d6ccba00f41a37f8d7bd969feb2c8961f0bf43be174b9f51d3462886a",
+    );
+
+    #[test]
+    fn shared_test_vector_with_provision() {
+        let (pw, salt, record) = SHARED_VECTOR;
+        let r = set_admin_password(pw, salt).unwrap();
+        assert_eq!(r.encode(), record);
+        assert!(PasswordRecord::decode(record).unwrap().verify(pw));
     }
 
     #[test]

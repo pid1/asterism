@@ -23,8 +23,8 @@
 //! - **Same storage as provisioning**: settings go to NVS namespace
 //!   `asterism` under the keys and types `provision` uses, and the firmware
 //!   reads them at the next boot. The admin password record is stored under
-//!   `webui_admin` in the same namespace, so `provision` (which rewrites the
-//!   whole partition) also resets it to the default.
+//!   `webui_admin` in the same namespace; `provision` sets it from
+//!   `web_admin_password` or reads it back and keeps it.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::{Arc, Mutex};
