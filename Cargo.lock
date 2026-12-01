@@ -28,6 +28,7 @@ dependencies = [
  "asterism-plugin-auth-asl-public",
  "asterism-plugin-auth-iaxclient",
  "asterism-plugin-lookup-asl-dns",
+ "asterism-plugin-reg-asl-http",
  "getrandom",
  "serde",
  "toml",

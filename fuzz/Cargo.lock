@@ -23,7 +23,15 @@ name = "asterism-fuzz"
 version = "0.0.0"
 dependencies = [
  "asterism-core",
+ "asterism-plugin-lookup-asl-dns",
  "libfuzzer-sys",
+]
+
+[[package]]
+name = "asterism-plugin-lookup-asl-dns"
+version = "0.1.0"
+dependencies = [
+ "asterism-core",
 ]
 
 [[package]]

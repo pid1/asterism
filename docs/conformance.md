@@ -13,6 +13,7 @@ Details of the peer and every RFC ambiguity are in
 | Self-tests | `conformance` | Nothing. Every DUT scenario skips |
 | Scenarios against a running DUT | `ASTERISM_DUT=127.0.0.1:4571 ASTERISM_DUT_USER=... ASTERISM_DUT_SECRET=... ASTERISM_DUT_NODE=1997 conformance scenarios` | Any IAX2 node you started (TOK-02, CLI-01, AUTH-00, HAR-CALL-01) |
 | Link scenarios with a managed DUT | `ASTERISM_HOST_BIN=$PWD/target/debug/asterism-host ASTERISM_ASL3=127.0.0.1:4569 conformance scenarios/test_links.py` | A built `asterism-host`; the ASL3 VM for the scenarios marked VM below |
+| Registration scenarios | `ASTERISM_HOST_BIN=$PWD/target/debug/asterism-host conformance scenarios/test_registration.py` | A built `asterism-host` (the registration mock starts itself; no VM) |
 | Every DUT scenario, as CI runs it | `conformance-suite` | The ASL3 VM running (`reference/asl3/up`) |
 
 Managed-DUT scenarios start their own `asterism-host` as node 1997 on UDP
@@ -25,12 +26,14 @@ unset or the VM does not answer over SSH. They only ever use the VM's
 private nodes 1998 and 1999.
 
 `conformance-suite` (`conformance/run-dut-suite`) builds `asterism-host` and
-runs all three: `test_links.py` against the VM, then `test_scenarios.py`
-against an `asterism-host` with an MD5 client (TOK-02, CLI-01, HAR-CALL-01)
-and against one with `auth = "none"` (TOK-02, AUTH-00). Unlike a plain
+runs all four: `test_links.py` against the VM and scripted peers,
+`test_registration.py` against the registration mock (REG-01, REG-02, on
+`ASL3_DUT_PORT` + 3), then `test_scenarios.py` against an `asterism-host`
+with an MD5 client (TOK-02, CLI-01, HAR-CALL-01) and against one with
+`auth = "none"` (TOK-02, AUTH-00). Unlike a plain
 `conformance` run, a scenario that skips fails it, except AUTH-00 in the MD5
 run and CLI-01 and HAR-CALL-01 in the `auth = "none"` run. Reports, traces and
-pcaps go to `conformance/reports/suite/<links|md5|none>/` (or
+pcaps go to `conformance/reports/suite/<links|registration|md5|none>/` (or
 `$SUITE_REPORTS`). It reads the VM's ports from `ASL3_IAX_PORT` and
 `ASL3_DUT_PORT`, so it works with a second VM on other ports.
 
@@ -43,7 +46,9 @@ under KVM, see [reference/asl3/README.md](../reference/asl3/README.md#hosts-and-
 builds `asterism-host` and fails on any failing or unexpectedly skipped
 scenario. Each run uploads `conformance/reports/suite/` (the three JSON
 reports, every trace and pcap, and the DUTs' own pcaps) as the artifact
-`conformance-links-<attempt>`; they hold only private test identities. When
+`conformance-links-<attempt>`; they hold only private test identities (and
+example node 123456 for the registration scenarios, whose fake password
+never reaches the reports: see below). When
 the job fails it also uploads `reference/asl3/status` and the tail of the
 VM's Asterisk log. Only the verified Debian base image is cached between runs,
 keyed by its published SHA-512; ASL3 is installed from its apt repository on
@@ -67,7 +72,7 @@ here. "VM" marks scenarios that need the ASL3 reference peer. Status is
 
 | ID | Scenario | Pass criteria | VM | Status |
 |---|---|---|---|---|
-| TOK-01 | Outbound NEW gets a CALLTOKEN and is re-sent with the token | ASL3 accepts the call | yes | Planned (the exchange is exercised by LNK-01 but not asserted on its own) |
+| TOK-01 | Outbound NEW gets a CALLTOKEN and is re-sent with the token | The DUT's first NEW carries an empty CALLTOKEN IE; after CALLTOKEN (from source call 0 or 1) it re-sends NEW with exactly that token, the same source call number, oseqno 0 and otherwise the same IEs; the link comes up addressing the peer's real call number. A late duplicate CALLTOKEN (before ACCEPT, or on the established link) does not break the link. Against scripted peers and against ASL3 1998 | yes (one of its variants) | Implemented |
 | TOK-02 | Inbound NEW without a token | An empty CALLTOKEN IE gets one CALLTOKEN and nothing else, so no call state is allocated; tokenless and bad-token NEWs never progress | | Implemented |
 | TOK-03 | Duplicate CALLTOKEN after a stall | The DUT's CALLTOKEN reaches the client after its retransmission timer, so the empty NEW is re-sent and both CALLTOKENs arrive back to back; the DUT answers both and the call still completes (the client ignores a CALLTOKEN's source call number) | | Implemented |
 | AUTH-00 | A build with no auth plugin receives NEWs from a node and a client | Both are rejected after the token check | | Implemented |
@@ -85,13 +90,13 @@ here. "VM" marks scenarios that need the ASL3 reference peer. Status is
 | BR-03 | Load: 8 legs talking for 10 minutes | No underruns; jitter and CPU within budget (on hardware) | | Planned |
 | REL-01 | 5 % random loss and up to 50 ms jitter on full frames | Retransmits succeed with no desync: 60 PING/LAGRQ exchanges all answered, nothing left unacknowledged | | Implemented |
 | REL-02 | Timestamp wrap on mini frames | Wrap at 65 536 ms in both directions with no audio gap over 40 ms (about 70 s) | | Implemented |
-| REG-01 | HTTP registration succeeds and refreshes | Request body matches the registration contract; the refresh interval is honoured (against a local fake server, never the public one) | | Planned |
-| REG-02 | Registration server down or answering 5xx | Backs off; active links are not dropped | | Planned |
+| REG-01 | HTTP registration succeeds and refreshes | Request body matches the registration contract; the next registration comes `refresh` seconds later (16 s, then a `refresh` of 2 raised to the 15 s minimum), against the local registration mock, never the public service | | Implemented |
+| REG-02 | Registration server down, timing out, answering 5xx or malformed | Retries back off: 5 s then 10 s with the board's timing; with shortened timing the delay doubles to its cap for each failure mode and the host keeps to it; a client call stays up and answers PINGs throughout; after recovery the backoff resets | | Implemented |
 | DTM-01 | DTMF over a link and from RF audio | All 16 digits decoded; none falsely detected in a speech corpus | | Planned |
 | TOT-01 | Time-out timer | PTT drops at 180 s ± 0.5 s | | Planned |
 | ID-01 | CW ID cadence | An ID within every 600 s of transmit activity | | Planned |
 | AUD-01 | Loopback audio quality | Speech and a 1 kHz tone looped through the DUT: μ-law loopback MOS ≥ 3.8 on the host build, SNR and THD on the tone, one-way latency ≤ 250 ms on Ethernet hardware (first targets, to be tuned) | yes | Planned |
-| FUZZ-01 | Frame parser fuzzing, time-boxed | No panics | | Partly: the target `fuzz/fuzz_targets/parse_frame.rs` exists; not yet run in CI |
+| FUZZ-01 | Frame parser fuzzing, time-boxed | No panics | | Implemented: `parse_frame`, `parse_ies` and `dns_wire` run 3 minutes each on every pull request and 30 minutes weekly (`.github/workflows/fuzz.yml`, `fuzz` command); a crash fails the job and uploads the reproducer. See [Development](development.md#fuzzing) |
 | HAR-CALL-01 | Harness smoke test: client call | Connect, 2 s tone, PING/LAGRQ answered, clean HANGUP (skips with `ASTERISM_DUT_AUTH=none` or no credentials) | | Implemented |
 
 LNK-02, LNK-03, LNK-05 and the same-NAT rule have also been run by hand
@@ -101,7 +106,44 @@ procedure and results are in
 
 TOK-02, CLI-01, AUTH-00 and HAR-CALL-01 run against any DUT you started
 (`ASTERISM_DUT`). The other implemented scenarios are in
-`scenarios/test_links.py` and start their own `asterism-host`.
+`scenarios/test_links.py` and `scenarios/test_registration.py` and start
+their own `asterism-host`.
+
+## Registration mock
+
+REG-01 and REG-02 never contact the AllStarLink registration service.
+`asterism_conformance/regmock.py` is a local mock of it on 127.0.0.1 that
+follows the contract observed on the wire (registration is in no RFC):
+
+- request: `POST`, `Content-Type: application/json`, body
+  `{"port": <IAX2 UDP port>, "data": {"nodes": {"<node>": {"node": "<node>", "passwd": "<password>", "remote": 0}}}}`;
+- reply: JSON with `ipaddr` (the address the server saw), `port`,
+  `refresh` (seconds until the next registration) and `data`.
+
+It checks every request against that contract and can be switched at any
+time to answer 503, a non-JSON body, JSON without `ipaddr`, nothing at all
+(timeout), or to stop listening (server down).
+
+The host is pointed at it with a host-only configuration section,
+`[registration_mock]` (see [configuration](configuration.md#registration-mock-host-only-tests)).
+It accepts only `http://` to a loopback IP address and port, refuses to
+start without `insecure_plain_http = true`, and logs a warning at start. The
+host has no other registration path. Firmware registers only with
+`https://register.allstarlink.org/` over HTTPS with ESP-IDF's CA bundle and
+has no override: the mock section lives in `asterism-platform-host`, which
+firmware does not link, and `crates/asterism-plugin-reg-asl-http/tests/firmware_endpoint.rs`
+(run by `tests`) fails if a firmware source posts registrations to anything
+but `REGISTER_URL`, contains an `http://` URL or a mock setting, depends on
+the host crate, or stops attaching the CA bundle.
+
+The scenarios use example node 123456 and an obviously fake password. The
+mock compares the password itself and records only whether it matched; its
+records show `passwd` as `<redacted>`. The DUT's configuration, the only
+file that holds the password, is written to a private temporary directory
+(not the report directory CI uploads) and removed when the DUT stops. Each
+scenario checks the password is absent from the host's log, control output
+and pcap, the mock's records and the report details, with a positive
+control that it is present in the configuration the host was given.
 
 Every scenario writes a row to `reports/conformance-report.json` with a JSON
 trace and pcap of the harness side; managed-DUT scenarios add the DUT's own
@@ -124,6 +166,20 @@ enp0s1 udp port 4570`); `.dut-side.pcap` is the same session from
 `asterism-host --pcap`; `.summary.txt` is `reference/asl3/capture summarize`
 of the VM capture with the step markers. Use `tshark -d udp.port==4570,iax2`
 for the DUT-side file.
+
+## Call-token behaviour checked by TOK-01
+
+- The DUT ignores the source call number of a CALLTOKEN, from 0 (the
+  call-token document) and from 1 (ASL3) alike, and learns the peer's call
+  number from its first real frame.
+- A second CALLTOKEN that arrives after the DUT re-sent NEW but before
+  ACCEPT (what a retransmitted empty NEW produces) makes it re-send NEW once
+  more with the newer token, from the same source call number; the scripted
+  server treats that as a retransmission of the call it already has and the
+  link comes up.
+- A CALLTOKEN on an established link matches no call (its source call
+  number is the stateless one), so the DUT answers it with one stateless
+  INVAL to that number and otherwise ignores it; the link stays up.
 
 ## Behaviour found while linking with ASL3
 

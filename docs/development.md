@@ -29,6 +29,7 @@ The first `devenv shell` installs the pinned stable Rust through rustup.
 | What | Where | Installed by |
 |---|---|---|
 | Host Rust (stable, clippy, rustfmt) | `~/.rustup/toolchains/1.100.1-*` | rustup, on first use |
+| Nightly Rust for fuzzing | `~/.rustup/toolchains/nightly-2026-11-15-*` | rustup, on the first `fuzz` |
 | Xtensa Rust (`esp` toolchain) and its clang | `~/.rustup/toolchains/esp`, symlink `~/.espup/esp-clang` | `esp-setup` (espup) |
 | espup's environment file (`LIBCLANG_PATH`) | `.devenv/export-esp.sh`, loaded by the shell | `esp-setup` |
 | ESP-IDF, its GCC, CMake, Ninja and Python env | `firmware/.embuild/` (gitignored, about 4.5 GB) | embuild, on the first firmware build |
@@ -42,21 +43,48 @@ toolchain from scratch, delete `firmware/.embuild` and `firmware/target`.
 
 | Command | What it does |
 |---|---|
-| `check` | `cargo fmt --check` and `cargo clippy --all-targets -D warnings` on the host workspace, `cargo fmt --check` on firmware, and `firmware/tools/version.py` (one version for both workspaces; see [Versions and releases](#versions-and-releases)) |
+| `check` | `cargo fmt --check` and `cargo clippy --all-targets -D warnings` on the host workspace, `cargo fmt --check` on firmware and fuzz, and `firmware/tools/version.py` (one version for both workspaces; see [Versions and releases](#versions-and-releases)) |
 | `check-firmware` | `cargo clippy -D warnings` on the firmware workspace, then on `asterism-e290` with `--features display` |
 | `tests` | `cargo test --workspace` (host); extra arguments are passed on. Not `test`, which is a shell builtin. `devenv test` runs `check` then `tests` |
 | `conformance` | `python -m pytest` in `conformance/`; extra arguments are passed on |
-| `conformance-suite [links\|md5\|none] [-- pytest args]` | Builds `asterism-host` and runs every DUT scenario against it and the running ASL3 reference VM, failing on unexpected skips (`conformance/run-dut-suite`); what CI's `links (ASL3 reference peer)` job runs. See [Conformance](conformance.md#ways-to-run-it) |
+| `conformance-suite [links\|registration\|md5\|none] [-- pytest args]` | Builds `asterism-host` and runs every DUT scenario against it, the running ASL3 reference VM and the local registration mock, failing on unexpected skips (`conformance/run-dut-suite`); what CI's `links (ASL3 reference peer)` job runs. See [Conformance](conformance.md#ways-to-run-it) |
+| `fuzz [target\|all] [seconds] [libFuzzer options]` | Runs a cargo-fuzz target for `seconds` (default 60): `parse_frame` (default), `parse_ies`, `dns_wire`, or `all` of them in turn. Extra options go to libFuzzer. See [Fuzzing](#fuzzing); what CI's `fuzz` jobs run |
+| `deny [checks]` | `cargo deny check` on the host, `firmware/` and `fuzz/` workspaces with the one `deny.toml`: `advisories`, `licenses` and `sources` by default, or the checks you name. Uses the host toolchain for all three, so firmware needs no `esp-setup`. What CI's `deny` job runs |
 | `esp-setup` | Installs the Xtensa Rust toolchain with espup |
 | `build-firmware [board] [cargo options]` | Release build of a board's crate: `e290` (default, `firmware/asterism-e290`) or `generic` (`firmware/asterism-esp32s3-generic`); cargo options such as `--features display` are passed on. Writes the app image `<crate>.bin`, `partitions.bin` and `<crate>-merged.bin` (bootloader, partition table and app, flashed at 0x0). Then `firmware/tools/check_image_secrets.py` fails if the ELF, app image, merged image or bootloader contains a credential from `firmware/secrets.toml`, and `check_image_secrets_selftest.py` plants dummy credentials in copies of the images and fails unless the check catches every one |
 | `flash [board] [--no-provision] [cargo options]` | Builds, flashes bootloader, `partitions.csv` and the app with espflash, then runs `provision`. `--no-provision` flashes the app only. `board` as for `build-firmware`; other options (such as `--features display`) go to cargo |
 | `provision` | `firmware/tools/provision.py`: writes the settings from `firmware/secrets.toml` (asking for missing ones on a terminal) into the `nvs` partition with `espflash write-bin` (or esptool). `--secrets PATH`, `--port P`, `--check`, `--flasher`. Also runs without devenv from a virtual environment with `firmware/tools/requirements-provision.txt` |
-| `monitor` | Restarts the board and shows its serial output from the boot log on (`firmware/tools/monitor.py`). `--seconds N` stops after N seconds, `--log FILE` saves a copy, `--port P` picks the port. Ctrl+C quits |
+| `monitor` | Shows the board's serial output without restarting it (`firmware/tools/monitor.py`); `--reset` restarts it through `espflash reset` first, so the output starts with the boot log. `--seconds N` stops after N seconds, `--log FILE` saves a copy, `--port P` picks the port. Ctrl+C quits |
 
 Run any of them without entering the shell with `devenv shell -- <command>`.
 
-`cargo deny check licenses` checks that dependencies are BSD-3-Clause
-compatible (`deny.toml`). CI runs it on the host workspace.
+`deny` checks every workspace's dependencies against `deny.toml`: licences
+compatible with BSD-3-Clause, no crate with a RustSec advisory
+(vulnerable, unsound or unmaintained), and crates.io as the only source. CI
+runs it on every pull request and weekly (new advisories appear without any
+change here). An exception or ignored advisory goes in `deny.toml` with its
+reason and date; today there is one, `libfuzzer-sys`'s NCSA licence (fuzz
+targets only). Do not bump the pinned ESP crates just to clear an advisory
+(see [Pinned versions](#pinned-versions)).
+
+### Continuous integration
+
+| Workflow | When | Jobs |
+|---|---|---|
+| `tests.yml` | Every pull request and push to `main` | `check` + `tests` (host), `deny`, `conformance`, `links` (`links.yml`), firmware builds |
+| `fuzz.yml` | Every pull request and push to `main` (3 minutes per target); called by `weekly.yml` (30 minutes); by hand with any duration | `fuzz` for each target (see [Fuzzing](#fuzzing)) |
+| `links.yml` | Called by `tests.yml` and `weekly.yml` | Every DUT scenario against the ASL3 reference VM; records the installed ASL3 packages in the job summary and the artifact (`asl3-versions.txt`) and compares them with `reference/asl3/verified-versions.txt` (a warning, or a failure when called with `fail-on-drift`) |
+| `weekly.yml` | Tuesdays 06:41 UTC, or by hand (Actions → Weekly → Run workflow) | `links` against the latest ASL3 with `fail-on-drift`, `deny`, and the 30-minute `fuzz` pass |
+| `release.yml` | A `v*` tag, or by hand | The release build (see below) |
+
+ASL3 is not pinned: `reference/asl3/up` installs whatever the ASL3 apt repo
+serves, on every `links` run. The weekly run makes a new ASL3 release visible
+even when nothing is merged: it fails if a scenario fails or if the
+packages differ from `reference/asl3/verified-versions.txt`. A failed
+scheduled run shows as a failed **Weekly** run in the Actions tab, and
+GitHub emails it to whoever last changed the workflow's `cron` line. After
+a new ASL3 release passes the suite, review it and update
+`verified-versions.txt` from the run's summary.
 
 ### Status screen images
 
@@ -146,15 +174,39 @@ away when OTA (planned) writes `otadata`.
 
 ### Serial console
 
-`monitor` opens the port with DTR and RTS deasserted, which restarts the
-ESP32-S3 into a normal boot, so you always see the boot log. It is a small
-pyserial script rather than `espflash monitor`: on macOS, `espflash monitor`
-(even with `--no-reset`) leaves DTR asserted when it opens the port, which
-restarts the ESP32-S3 into its ROM download mode (`boot:0x0
-(DOWNLOAD(USB/UART0))`, "waiting for download") and nothing more is printed.
+`monitor` attaches to the running board without restarting it: it opens the
+port raw with HUPCL cleared and never sets DTR or RTS, so no reset edge
+reaches the chip, and output starts wherever the board is (the node prints a
+status line every 60 s). `monitor --reset` first restarts the board through
+`espflash reset`, the same reset espflash does after flashing, so the output
+starts with the boot log.
+
+Restart the board only through espflash. Restarting it by toggling DTR/RTS
+when the port is opened, which `monitor` used to do, left the USB console
+dead several times on macOS: the bootloader's log ran to `boot: Disabling RNG
+early entropy source...`, nothing followed, and the port answered nothing
+more (no console, no reset, no flashing) until the board was unplugged, while
+the node itself kept running. Ten `espflash reset` cycles and ten
+attach/detach cycles of the new `monitor` did not reproduce it (#62; the
+cause is not known). `espflash monitor` is not used either: on macOS it
+leaves DTR asserted, which restarts the ESP32-S3 into its ROM download mode
+(`boot:0x0 (DOWNLOAD(USB/UART0))`, "waiting for download").
 The cost is that backtraces are not decoded; decode one with
 `xtensa-esp32s3-elf-addr2line` from `firmware/.embuild` against
 `firmware/target/xtensa-esp32s3-espidf/release/asterism-<board>`.
+
+### Power saving is off
+
+No power saving of any kind runs on a board (AGENTS.md, rule 9):
+`firmware/sdkconfig.defaults` pins power management off (no automatic light
+sleep, no dynamic frequency scaling), no tickless idle, nothing powered down
+in light sleep, no Wi-Fi power management while disconnected, and a fixed
+160 MHz CPU. Wi-Fi modem sleep is a run-time setting: the platform turns it
+off when Wi-Fi starts, checks it every 10 s, switches it off again with a
+warning if anything turned it on, and the status line shows it (`Wi-Fi power
+save off`). The one exception, by the maintainer's decision of 2026-11-30,
+is the e-ink controller's own deep sleep between display updates, which
+protects the panel and cannot delay packets or audio.
 
 ### Settings and secrets
 
@@ -193,6 +245,7 @@ buffers in PSRAM).
 | Component | Version | Pinned in |
 |---|---|---|
 | Host Rust | 1.100.1 | `rust-toolchain.toml` |
+| Nightly Rust (fuzzing only) | nightly-2026-11-15 | `fuzz/rust-toolchain.toml` |
 | Xtensa Rust (`esp`) | 1.97.0.0 | `esp-setup` in `devenv.nix` |
 | ESP-IDF | v5.5.5 | `firmware/.cargo/config.toml` |
 | esp-idf-svc | 0.54.2 | `firmware/Cargo.toml` |
@@ -210,8 +263,10 @@ buffers in PSRAM).
 | Python | 3.12.16, with pytest 9.1.1, pytest-asyncio 1.4.1, pyserial 3.5 | nixpkgs |
 | QEMU | 11.1.2 | nixpkgs |
 | cdrtools (mkisofs, for the reference VM's cloud-init seed) | 3.02a09 | nixpkgs |
+| ASL3 packages in the reference VM | Not pinned: the latest from the ASL3 apt repo; last verified versions in `reference/asl3/verified-versions.txt` | `reference/asl3/guest/provision.sh` |
 | Debian cloud image for the ASL3 reference VM | `debian-13-generic-{arm64,amd64}.qcow2` from `trixie/latest`, checked against Debian's `SHA512SUMS` (not pinned to a dated build) | `reference/asl3/lib.sh` |
-| GitHub Actions | checkout v7.0.1, install-nix-action v32.1.0, cache v6.1.0, upload-artifact v7.0.2, each by commit SHA | `.github/workflows/tests.yml` |
+| GitHub Actions | checkout v7.0.1, install-nix-action v32.1.0, cache v6.1.0, upload-artifact v7.0.2, each by commit SHA | `.github/workflows/tests.yml`, `fuzz.yml` |
+| GitHub Actions | checkout v7.0.1, install-nix-action v32.1.0, cache v6.1.0, upload-artifact v7.0.2, each by commit SHA | `.github/workflows/*.yml` |
 | tcpdump / tshark | 4.99.7 / 4.6.10 | nixpkgs |
 
 ESP-IDF v5.5.5 is esp-idf-sys 0.39's default. ESP-IDF v6 is supported by those
@@ -254,11 +309,44 @@ app, bootloader and partition table images, the ELF and `SHA256SUMS`.
 
 ## Fuzzing
 
-`cargo-fuzz` needs nightly Rust, which rustup installs on first use:
+The parsers that take untrusted bytes have cargo-fuzz targets in `fuzz/`
+(its own workspace, on the nightly pinned in `fuzz/rust-toolchain.toml`,
+which rustup installs on first use):
+
+| Target | What it feeds | What it checks |
+|---|---|---|
+| `parse_frame` | Any bytes to `Frame::parse` (one UDP datagram) | No panic; every decoded IE re-encodes; a parsed frame re-encodes and parses back to itself |
+| `parse_ies` | Any bytes as an IE payload (`IeIter`, `Ie::decode`) | No panic; every decoded IE re-encodes and decodes back to itself; the iterator consumes the payload or reports an error, and `ie::validate` agrees |
+| `dns_wire` | Any bytes as the DNS reply for node 123456 (`asterism-plugin-lookup-asl-dns::wire`) | No panic |
 
 ```sh
-cd fuzz && cargo +nightly fuzz run <target>
+fuzz                    # parse_frame for 60 s
+fuzz all 300            # each target for 5 minutes
+fuzz dns_wire 60 -jobs=4
 ```
+
+Each run starts from the committed seeds in `fuzz/seeds/<target>/` and the
+local corpus in `fuzz/corpus/<target>/` (gitignored), and adds what it finds
+to the corpus. The seeds are the frames of the conformance captures: the UDP
+payloads of the committed pcap and the ASL3 link and client sessions rebuilt
+from their decoded IEs, plus DNS replies shaped like the unit tests'.
+`fuzz/make-seeds` regenerates them.
+
+A crash stops the run, fails the command and writes the input to
+`fuzz/artifacts/<target>/crash-<sha1>`. Reproduce it with
+`cd fuzz && cargo fuzz run <target> artifacts/<target>/crash-<sha1>`,
+shrink it with `cargo fuzz tmin`, fix the parser, and add the input as a
+unit test next to the parser.
+
+CI (`.github/workflows/fuzz.yml`) runs every target for 3 minutes on each
+pull request and push to `main`, and for 30 minutes in the Weekly workflow
+(Tuesdays; or Actions → Fuzz → Run workflow with any duration). The corpus is
+minimised and cached between runs. A crash fails the job and uploads the
+reproducer as the `fuzz-crash-<target>-<attempt>` artifact; the job log also
+shows it as a hex dump.
+
+Not fuzzed yet (*planned*): the registration reply parser in
+`asterism-plugin-reg-asl-http` and the host `--control` line parser.
 
 ## Rules
 

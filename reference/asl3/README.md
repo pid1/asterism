@@ -33,6 +33,7 @@ when qemu, mkisofs or tshark are not on PATH; devenv can provide them instead).
 ```sh
 reference/asl3/up          # first run ~2 min: download + verify image, boot, install ASL3, configure
 reference/asl3/status      # VM state, Asterisk version, rpt nodes, IAX2 peers/channels
+reference/asl3/versions    # installed asl3*/dahdi* packages; --check compares with verified-versions.txt
 reference/asl3/ssh sudo asterisk -rx 'rpt nodes 1998'   # run any command in the VM
 reference/asl3/ssh         # interactive shell
 reference/asl3/capture all # re-record the captures in conformance/captures/asl3/
@@ -48,6 +49,13 @@ Debian's published `SHA512SUMS` before use (again whenever `SHA512SUMS` is
 newer than the last check). (Debian does not publish a
 signature for that `SHA512SUMS` file, so the checksum is fetched over HTTPS
 only.)
+
+The ASL3 packages are not pinned: the first `up` installs whatever
+`repo.allstarlink.org` serves that day. `versions` prints what the VM has,
+and `versions --check` compares it with `verified-versions.txt`, the
+versions the conformance suite last passed against. CI records both in
+every `links` run, and the weekly run fails on a difference (see
+[Continuous integration](../../docs/development.md#continuous-integration)).
 
 ## Ports and addresses
 

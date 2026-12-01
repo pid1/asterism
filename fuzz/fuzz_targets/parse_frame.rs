@@ -21,11 +21,15 @@ fuzz_target!(|data: &[u8]| {
                     assert_eq!(n, ie.encoded_len());
                 }
             }
-            let enc = Frame::Full(f).to_vec().expect("parsed full frame re-encodes");
+            let enc = Frame::Full(f)
+                .to_vec()
+                .expect("parsed full frame re-encodes");
             assert_eq!(Frame::parse(&enc), Ok(Frame::Full(f)));
         }
         Frame::Mini(m) => {
-            let enc = Frame::Mini(m).to_vec().expect("parsed mini frame re-encodes");
+            let enc = Frame::Mini(m)
+                .to_vec()
+                .expect("parsed mini frame re-encodes");
             assert_eq!(enc, data);
         }
         Frame::Unsupported(_) => {}

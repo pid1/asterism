@@ -137,7 +137,7 @@ devenv shell
 esp-setup          # once: the Xtensa Rust toolchain
 cp firmware/secrets.toml.example firmware/secrets.toml   # then edit it yourself
 flash e290         # build, flash, and write your settings (or: flash generic)
-monitor            # restart the board and watch it boot (Ctrl+C quits)
+monitor --reset    # restart the board and watch it boot (Ctrl+C quits)
 ```
 
 The first firmware build downloads and builds ESP-IDF, which takes a while.
@@ -164,6 +164,8 @@ See [Installation](docs/installation.md) for the full steps and
 | [Installation](docs/installation.md) | Flashing and provisioning a development build |
 | [Install with your AI agent](docs/agent-install.md) | Step-by-step instructions written for an AI coding agent |
 | [Configuration](docs/configuration.md) | Settings, provisioning, and the current security level |
+| [Networking](docs/networking.md) | Port forwarding, NAT and what works without it |
+| [Security](docs/security.md) | What the node exposes and what it does not protect yet |
 | [Platforms](docs/platforms/) | Supported boards and what has been verified on each, with the [tested-hardware chart](docs/platforms/README.md#tested-hardware) |
 | [Development](docs/development.md) | The dev environment, commands, toolchains and pinned versions |
 

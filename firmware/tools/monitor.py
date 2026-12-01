@@ -1,12 +1,24 @@
 #!/usr/bin/env python3
 """Serial console for ESP32-S3 boards on the native USB Serial/JTAG port.
 
-Opening the port with DTR and RTS deasserted restarts the chip into a normal
-boot, so the output always starts with the boot log. (`espflash monitor` leaves
-DTR asserted on macOS, which restarts the ESP32-S3 into its ROM download mode
-instead.)
+By default it attaches to the running chip WITHOUT restarting it: the port is
+opened raw, with HUPCL cleared, and the DTR and RTS lines are never set, so
+no reset edge reaches the chip. Output starts wherever the chip is; the node
+prints a status line every 60 s.
 
-    monitor.py [--port PORT] [--seconds N] [--log FILE]
+With `--reset` it first restarts the chip through `espflash reset` (the same
+reset espflash does after flashing) and then attaches the same way, so the
+output starts with the boot log.
+
+Why: restarting the ESP32-S3 by toggling DTR/RTS when the port is opened
+(what this tool used to do) left the board's USB console dead several times
+on macOS: the bootloader's log ran to `boot: Disabling RNG early entropy
+source...` and then nothing, and the USB port answered nothing more (no
+console, no reset, no flashing) until it was unplugged, while the node itself
+kept running. Ten resets through espflash and ten attach/detach cycles of
+this tool did not reproduce it (issue #62).
+
+    monitor.py [--port PORT] [--seconds N] [--log FILE] [--reset]
 
 The port defaults to $ESPFLASH_PORT, else the only Espressif USB device
 (VID 0x303a). Ctrl+C quits.
@@ -14,10 +26,12 @@ The port defaults to $ESPFLASH_PORT, else the only Espressif USB device
 
 import argparse
 import os
+import select
+import subprocess
 import sys
+import termios
 import time
 
-import serial
 from serial.tools import list_ports
 
 ESPRESSIF_VID = 0x303A
@@ -34,20 +48,31 @@ def find_port() -> str:
     return cu[0]
 
 
-def open_port(port: str, wait: float = 10.0) -> serial.Serial:
+def attach(port: str, wait: float = 10.0) -> int:
+    """Opens `port` read-only and raw without touching DTR/RTS. Waits up to
+    `wait` seconds for it to appear (it re-enumerates while the chip resets)."""
     deadline = time.monotonic() + wait
     while True:
-        s = serial.Serial(baudrate=115200, timeout=0.2)
-        s.dtr = False  # GPIO0 high: boot from flash
-        s.rts = False  # EN high: run
-        s.port = port
         try:
-            s.open()
-            return s
-        except serial.SerialException:
+            fd = os.open(port, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
+            break
+        except OSError:
             if time.monotonic() > deadline:
                 raise
-            time.sleep(0.1)  # the port comes and goes while the chip resets
+            time.sleep(0.1)
+    attrs = termios.tcgetattr(fd)
+    # cflag: no hang-up (and so no line change) on close; ignore modem lines.
+    attrs[2] = (attrs[2] & ~termios.HUPCL) | termios.CLOCAL | termios.CREAD
+    # lflag: raw input.
+    attrs[3] &= ~(termios.ICANON | termios.ECHO | termios.ISIG)
+    termios.tcsetattr(fd, termios.TCSANOW, attrs)
+    return fd
+
+
+def espflash_reset(port: str) -> None:
+    r = subprocess.run(["espflash", "reset", "--port", port], stdout=subprocess.DEVNULL)
+    if r.returncode != 0:
+        sys.exit(f"monitor: espflash reset failed (exit {r.returncode})")
 
 
 def main() -> None:
@@ -55,32 +80,46 @@ def main() -> None:
     ap.add_argument("--port")
     ap.add_argument("--seconds", type=float, help="stop after this long")
     ap.add_argument("--log", help="also write the output to this file")
+    ap.add_argument("--reset", action="store_true",
+                    help="restart the chip through `espflash reset` first (output starts with the boot log)")
     args = ap.parse_args()
 
     port = args.port or find_port()
-    print(f"monitor: {port} (Ctrl+C quits)", file=sys.stderr)
-    s = open_port(port)
+    if args.reset:
+        print(f"monitor: restarting through espflash reset on {port}", file=sys.stderr)
+        espflash_reset(port)
+    print(f"monitor: {port}, attached without restarting (Ctrl+C quits)", file=sys.stderr)
+    fd = attach(port)
     log = open(args.log, "wb") if args.log else None
     end = time.monotonic() + args.seconds if args.seconds else None
     out = sys.stdout.buffer
     try:
         while end is None or time.monotonic() < end:
-            try:
-                data = s.read(4096)
-            except serial.SerialException:
-                s.close()
-                s = open_port(port)  # re-enumerated after a reset
+            ready, _, _ = select.select([fd], [], [], 0.2)
+            if not ready:
                 continue
-            if data:
-                out.write(data)
-                out.flush()
-                if log:
-                    log.write(data)
-                    log.flush()
+            try:
+                data = os.read(fd, 4096)
+            except BlockingIOError:
+                continue
+            except OSError:
+                os.close(fd)
+                fd = attach(port)  # re-enumerated (the chip restarted)
+                continue
+            if not data:
+                # Port went away; attach again without touching the lines.
+                os.close(fd)
+                fd = attach(port)
+                continue
+            out.write(data)
+            out.flush()
+            if log:
+                log.write(data)
+                log.flush()
     except KeyboardInterrupt:
         pass
     finally:
-        s.close()
+        os.close(fd)
         if log:
             log.close()
 

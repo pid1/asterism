@@ -13,3 +13,7 @@ secrets.toml
 !secrets.toml.example
 # Python virtual environment for the toolchain-free install (docs/installation.md).
 .venv/
+# cargo-fuzz: the evolving corpus (cached in CI), crash reproducers, coverage.
+fuzz/corpus/
+fuzz/artifacts/
+fuzz/coverage/

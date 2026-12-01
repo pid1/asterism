@@ -48,16 +48,18 @@ All commands run inside `devenv shell` (or as `devenv shell -- <command>`).
 
 | Command | Description |
 |---------|-------------|
-| `check` | `cargo fmt --check` + `cargo clippy -D warnings` (host), `cargo fmt --check` (firmware), one version for both workspaces (`firmware/tools/version.py`) |
+| `check` | `cargo fmt --check` + `cargo clippy -D warnings` (host), `cargo fmt --check` (firmware, fuzz), one version for both workspaces (`firmware/tools/version.py`) |
 | `check-firmware` | `cargo clippy -D warnings` for `firmware/`, with and without the E290's `display` feature |
 | `tests` | `cargo test --workspace` (host). `devenv test` runs `check` and `tests` |
 | `conformance` | pytest in `conformance/` |
-| `conformance-suite` | Every DUT scenario against a fresh `asterism-host` and the running ASL3 VM (`reference/asl3/up`); unexpected skips fail. CI's `links` job |
+| `conformance-suite` | Every DUT scenario against a fresh `asterism-host`, the running ASL3 VM (`reference/asl3/up`) and the local registration mock; unexpected skips fail. CI's `links` job (`.github/workflows/links.yml`, also run weekly against the latest ASL3) |
+| `fuzz [target\|all] [seconds] [libFuzzer options]` | A cargo-fuzz target (`parse_frame` by default, `parse_ies`, `dns_wire`, or `all`) for 60 s by default, on the nightly pinned in `fuzz/rust-toolchain.toml`, from the committed seeds plus the local corpus; a crash fails and leaves the input in `fuzz/artifacts/`. CI's `fuzz` jobs |
+| `deny [checks]` | `cargo deny` (advisories, licenses, sources by default) on all three workspaces with the one `deny.toml`. CI's `deny` job |
 | `esp-setup` | Install the Xtensa Rust toolchain (once) |
 | `build-firmware [board] [cargo options]` | Build a board's firmware, `e290` (default) or `generic` (cargo options such as `--features display` are passed on), plus a merged image; fails if an image contains a value from `firmware/secrets.toml`, or if the check's self-test (planted dummy values) is not caught |
 | `flash [board] [--no-provision] [cargo options]` | Build, flash and provision NVS from `firmware/secrets.toml` (default `e290`; e.g. `flash e290 --features display`); set `ESPFLASH_PORT` to pick the port |
 | `provision` | Write Wi-Fi and node settings to the board's NVS partition, no rebuild |
-| `monitor` | Restarts the board and shows its serial output; blocks until Ctrl+C (`--seconds N`, `--log FILE`, `--port P`) |
+| `monitor` | Shows the board's serial output WITHOUT restarting it; `--reset` restarts it through `espflash reset` first (boot log); blocks until Ctrl+C (`--seconds N`, `--log FILE`, `--port P`) |
 
 ### Firmware and the core
 
@@ -70,8 +72,11 @@ by AllStarLink DNS (TXT over UDP on an `asl-dns` thread, codec in
 `allow_same_nat`; see docs/configuration.md). To link the ASL3 VM with the
 board, follow "Manual check" in docs/platforms/heltec-e290.md: for that test
 the board runs as the VM's private node 1997, unregistered. The
-`monitor` command restarts the board, so start one long `monitor --seconds N
---log FILE` in the background and run tests while it records. Never pass a
+`monitor` command attaches without restarting the board (status lines come
+every 60 s); start one long `monitor --seconds N --log FILE` in the
+background and run tests while it records. Restart the board only through
+espflash (`monitor --reset`, `espflash reset`, or the reset after `flash`
+and `provision`), never by toggling DTR/RTS yourself (see rule 10). Never pass a
 value from `firmware/secrets.toml` on a command line (process listings show
 it): read it inside a script.
 
@@ -138,7 +143,11 @@ build-firmware generic  # likewise
 check-firmware          # likewise
 ```
 
-CI (`.github/workflows/tests.yml`) runs the same devenv scripts. Releases
+CI (`.github/workflows/tests.yml`) runs the same devenv scripts, `deny`
+included, and `.github/workflows/fuzz.yml` runs `fuzz` for each target
+(run `fuzz all 60` when you touched a parser); `weekly.yml` reruns the
+links job against the latest ASL3, `deny` for new advisories, and the
+long fuzz pass. Releases
 (`.github/workflows/release.yml`, on a `v*` tag) ship only the generic
 build, as a draft for the maintainer to publish; never push a tag or
 publish a release yourself. A firmware
@@ -155,7 +164,9 @@ pinned version change goes in the versions table in docs/development.md.
 ### 7. Pin Versions
 
 ESP crate versions (`esp-idf-svc`, `esp-idf-hal`, `esp-idf-sys`, `embuild`) are
-pinned with `=` in `firmware/Cargo.toml` and move together. GitHub Actions are
+pinned with `=` in `firmware/Cargo.toml` and move together; do not bump them
+just to clear a `cargo deny` advisory: report it and add a dated, justified
+`ignore` in `deny.toml` instead. GitHub Actions are
 pinned by full commit SHA with the version in a comment; look the SHA up, never
 guess it.
 
@@ -165,3 +176,34 @@ Open PRs with `gh pr create` and follow the template at
 `.github/pull_request_template.md`. **`gh pr create` does not auto-apply the
 template**, so fill the sections in yourself and pass them with `--body-file`.
 State honestly what was tested, and whether it ran on real hardware.
+
+### 9. Power Saving Is Off
+
+The owner's rule (2026-12-01): a node is mains-powered infrastructure, so
+**no power saving of any kind** runs on any board: no Wi-Fi modem sleep, no
+power management, light sleep or tickless idle, no dynamic frequency
+scaling, nothing that powers down the radio or baseband.
+
+❌ **Don't:** enable `CONFIG_PM_ENABLE`, tickless idle, Wi-Fi power save
+(`esp_wifi_set_ps` with anything but `WIFI_PS_NONE`) or any sleep option, or
+leave such a setting to an ESP-IDF default.
+
+✅ **Do:** pin every such option in `firmware/sdkconfig.defaults` (or the
+board's own overlay) and check the effective `sdkconfig`; turn Wi-Fi power
+save off at run time and keep it visible (the status line says `Wi-Fi power
+save off`, and anything else is logged as a warning). Every new board port
+must do the same (docs/platforms/README.md).
+
+The one deliberate exception, the maintainer's decision of 2026-11-30: the
+e-ink controller's own deep sleep between display updates
+(`firmware/asterism-plugin-display-e290/src/ssd1680.rs`). It protects the
+panel and cannot delay packets or audio. Do not change it.
+
+### 10. Restart Boards Only Through espflash
+
+Restarting an ESP32-S3 by toggling DTR/RTS on its USB Serial/JTAG port (what
+`monitor` used to do when it opened the port) left the board's USB console
+dead several times on macOS until the board was unplugged (#62). Use
+`monitor` (attaches without a reset), `monitor --reset` or `espflash reset`.
+If the USB console stops answering, stop and ask for the board to be
+replugged rather than retrying.

@@ -202,9 +202,10 @@ terminal (prompts are hidden for the passphrase and password), then continue.
 ## 10. Verify from the serial console
 
 ```sh
-devenv shell -- monitor --seconds 40 --log /tmp/asterism-boot.log
+devenv shell -- monitor --reset --seconds 40 --log /tmp/asterism-boot.log
 ```
 
+`--reset` restarts the board through espflash so the log starts at boot.
 Use `monitor`, not `espflash monitor` (on macOS the latter leaves the chip
 in download mode). Then look for these lines (they never contain secrets):
 

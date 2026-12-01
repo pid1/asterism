@@ -1,0 +1,14 @@
+# ASL3 packages the conformance suite (CI's links job, amd64) last passed
+# against. Not a pin: reference/asl3/up installs the latest packages from the
+# ASL3 apt repo. `reference/asl3/versions --check` compares the running VM with
+# this list; the Weekly workflow's links job fails when they differ. After a
+# new ASL3 release passes the suite (and the change is reviewed), update this
+# list to the installed versions printed by that run.
+# Recorded 2026-11-30 from the links job on main.
+asl3 3.19.0-1.deb13
+asl3-asterisk 2:22.10.1+asl3-3.10.9-1.deb13
+asl3-asterisk-config 2:22.10.1+asl3-3.10.9-1.deb13
+asl3-asterisk-modules 2:22.10.1+asl3-3.10.9-1.deb13
+asl3-menu 1.18-1.deb13
+dahdi 1:3.1.0-2.1
+dahdi-linux 1:3.4.0-11.asl.deb13

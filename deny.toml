@@ -1,5 +1,22 @@
-# cargo deny: third-party crates must be license-compatible with BSD-3-Clause.
-# Run with `cargo deny check licenses` (CI runs it on the host workspace).
+# cargo deny: licences, security advisories and crate sources, for all three
+# workspaces (host, firmware/, fuzz/), which share this file. CI's `deny` job
+# runs `deny` (devenv), i.e. for each workspace:
+#   cargo deny --manifest-path <ws>/Cargo.toml --config deny.toml \
+#     check advisories licenses sources
+# Every exception below says why it is acceptable and is dated.
+
+[advisories]
+# RustSec advisory database (fetched on each run). Vulnerabilities, unsound
+# and unmaintained crates fail the check; yanked versions warn. No advisory
+# is ignored today. An ignore needs a reason and a date, for example:
+#   { id = "RUSTSEC-0000-0000", reason = "YYYY-MM-DD: why it does not apply" }
+# Do not bump the ESP crates (esp-idf-svc, esp-idf-hal, esp-idf-sys,
+# embuild) just to clear an advisory: they are pinned together (AGENTS.md
+# rule 7). Report it and ignore it here with the reason instead.
+ignore = []
+yanked = "warn"
+
+# Third-party crates must be licence-compatible with BSD-3-Clause.
 [licenses]
 allow = [
     "Apache-2.0",
@@ -12,6 +29,25 @@ allow = [
     "Zlib",
 ]
 confidence-threshold = 0.9
+# One file serves three workspaces, so an allowance or exception one of them
+# does not use is expected.
+unused-allowed-license = "allow"
+unused-license-exception = "allow"
+
+exceptions = [
+    # 2026-11-30: libfuzzer-sys bundles LLVM's libFuzzer, which is under the
+    # University of Illinois/NCSA Open Source License (permissive, BSD-style,
+    # OSI-approved). It is linked only into the fuzz targets in fuzz/, never
+    # into asterism-host or any firmware image.
+    { allow = ["NCSA"], crate = "libfuzzer-sys" },
+]
 
 [licenses.private]
 ignore = true
+
+[sources]
+# crates.io only: no other registry and no git dependencies.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

@@ -90,7 +90,7 @@ cp firmware/secrets.toml.example firmware/secrets.toml
 chmod 600 firmware/secrets.toml
 $EDITOR firmware/secrets.toml   # Wi-Fi, node number, node password, port
 flash e290                # or: flash generic. Build, flash, then write your settings
-monitor                   # restart it and watch it boot; Ctrl+C quits
+monitor --reset           # restart it (through espflash) and watch it boot; Ctrl+C quits
 ```
 
 The first build downloads and builds ESP-IDF, which takes 10 to 20 minutes.

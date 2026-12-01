@@ -17,6 +17,10 @@
 //! matches the lookup. With `--control`, one-line commands on stdin
 //! (`connect 1998 transceive`, `disconnect 1998`, `status`, ...) drive the
 //! node for tests; see [`control`].
+//!
+//! The host never registers with the AllStarLink registration service.
+//! For the conformance harness only, `[registration_mock]` registers with a
+//! local mock of it over plain HTTP (see [`registration`]).
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -47,6 +51,7 @@ use serde::Deserialize;
 pub mod control;
 pub mod lookup;
 pub mod pcap;
+pub mod registration;
 
 use lookup::HostLookup;
 
@@ -156,7 +161,8 @@ pub struct AslNodeSettings {
     #[serde(default = "default_true")]
     pub allow_same_nat: bool,
     /// This node's public address as the AllStarLink registration server
-    /// would see it (the host does not register, so it is a setting). Unset:
+    /// would see it (the host does not register with the real service, so it
+    /// is a setting). Unset:
     /// the same-NAT rule never applies.
     #[serde(default)]
     pub public_ip: Option<IpAddr>,
@@ -253,6 +259,10 @@ pub struct HostConfig {
     /// Settings for `auth` `"asl-node"`.
     #[serde(default)]
     pub asl_node: AslNodeSettings,
+    /// Register with a local mock of the registration service (tests only;
+    /// see [`registration`]).
+    #[serde(default)]
+    pub registration_mock: Option<registration::RegistrationMockSettings>,
 }
 
 impl HostConfig {
@@ -282,6 +292,10 @@ impl HostConfig {
             if !is_node_number(n) {
                 return Err(format!("[asl_node] list entry {n:?} is not a node number"));
             }
+        }
+        if let Some(r) = &cfg.registration_mock {
+            // Port 0 (any) is resolved at bind time; check with a stand-in.
+            r.check(cfg.node, cfg.port.max(1))?;
         }
         Ok(cfg)
     }
@@ -690,6 +704,7 @@ pub struct Host {
     control: Option<Receiver<String>>,
     pcap: Option<pcap::PcapWriter>,
     quit: bool,
+    registration: Option<registration::RegistrationThread>,
 }
 
 impl std::fmt::Debug for Host {
@@ -810,10 +825,26 @@ impl Host {
         } else {
             None
         };
+        let start = Instant::now();
+        let registration = match &cfg.registration_mock {
+            Some(r) => {
+                let m = r
+                    .check(cfg.node, socket.local_addr()?.port())
+                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+                if opts.log {
+                    eprintln!(
+                        "asterism-host: WARNING: registering node {} with a MOCK registration service at http://{}{} over plain HTTP ([registration_mock] insecure_plain_http = true); for tests only, never the real service",
+                        cfg.node, m.endpoint.addr, m.endpoint.path
+                    );
+                }
+                Some(registration::RegistrationThread::spawn(m, start, opts.log)?)
+            }
+            None => None,
+        };
         Ok(Host {
             socket,
             node,
-            start: Instant::now(),
+            start,
             next_tick_ms: 0,
             echo,
             validator,
@@ -826,6 +857,7 @@ impl Host {
             control,
             pcap: None,
             quit: false,
+            registration,
         })
     }
 
@@ -1027,7 +1059,14 @@ impl Host {
             match control::parse(&line) {
                 Ok(None) => {}
                 Ok(Some(control::ControlCommand::Status)) => {
-                    println!("status {}", control::status_json(&self.node.snapshot()));
+                    let mut s = control::status_json(&self.node.snapshot());
+                    if let Some(r) = &self.registration {
+                        s.pop();
+                        s.push_str(",\"registration\":");
+                        s.push_str(&r.status_json());
+                        s.push('}');
+                    }
+                    println!("status {s}");
                 }
                 Ok(Some(control::ControlCommand::Quit)) => {
                     println!("ok quit");
@@ -1283,6 +1322,22 @@ mod tests {
         assert!(HostConfig::from_toml("node = 1\n[nodes]\n1998 = \"not an address:\"").is_err());
         assert!(HostConfig::from_toml("node = 1\n[asl_node]\ndeny = [\"x\"]").is_err());
         assert!(HostConfig::from_toml("node = 1\nlookup = \"carrier-pigeon\"").is_err());
+    }
+
+    #[test]
+    fn registration_mock_settings() {
+        let base = "node = 123456\n[registration_mock]\nurl = \"http://127.0.0.1:8080/\"\npassword = \"not-a-real-node-password\"\n";
+        let e = HostConfig::from_toml(base).unwrap_err();
+        assert!(e.contains("insecure_plain_http = true"), "{e}");
+        let cfg = HostConfig::from_toml(&format!("{base}insecure_plain_http = true\n")).unwrap();
+        assert!(cfg.registration_mock.is_some());
+        assert!(!format!("{cfg:?}").contains("not-a-real-node-password"));
+        assert!(HostConfig::from_toml("node = 123456")
+            .unwrap()
+            .registration_mock
+            .is_none());
+        let real = "node = 123456\n[registration_mock]\nurl = \"https://register.allstarlink.org/\"\npassword = \"x\"\ninsecure_plain_http = true\n";
+        assert!(HostConfig::from_toml(real).is_err());
     }
 
     #[test]

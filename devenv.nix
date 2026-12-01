@@ -52,7 +52,8 @@ in
       echo "✓ Xtensa toolchain installed in ''${RUSTUP_HOME:-$HOME/.rustup}/toolchains/esp"
     '';
 
-    # fmt + clippy (-D warnings) for the host workspace, and fmt for firmware/.
+    # fmt + clippy (-D warnings) for the host workspace, and fmt for firmware/
+    # and fuzz/.
     # Firmware clippy needs the ESP-IDF build, so it is its own command.
     check.exec = ''
       set -e
@@ -62,8 +63,9 @@ in
       # rustfmt from the pinned host toolchain, so this works before esp-setup.
       host_toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
       (cd firmware && RUSTUP_TOOLCHAIN="$host_toolchain" cargo fmt --all --check)
+      (cd fuzz && RUSTUP_TOOLCHAIN="$host_toolchain" cargo fmt --all --check)
       python firmware/tools/version.py >/dev/null   # one version for both workspaces
-      echo "✓ check passed (host fmt + clippy, firmware fmt). Firmware clippy: check-firmware"
+      echo "✓ check passed (host fmt + clippy, firmware and fuzz fmt). Firmware clippy: check-firmware"
     '';
 
     check-firmware.exec = ''
@@ -83,11 +85,54 @@ in
       cd "${root}/conformance" && python -m pytest "$@"
     '';
 
-    # conformance-suite [links|md5|none ...] [-- pytest args]: every DUT
-    # scenario against a fresh asterism-host and the running ASL3 reference
-    # VM (reference/asl3/up); unexpected skips fail. What CI's links job runs.
+    # conformance-suite [links|registration|md5|none ...] [-- pytest args]:
+    # every DUT scenario against a fresh asterism-host, the running ASL3
+    # reference VM (reference/asl3/up) and the local registration mock;
+    # unexpected skips fail. What CI's links job runs.
     conformance-suite.exec = ''
       "${root}/conformance/run-dut-suite" "$@"
+    '';
+
+    # fuzz [target|all] [seconds] [libFuzzer options]   (default parse_frame,
+    # 60 s). Runs a cargo-fuzz target on the nightly pinned in
+    # fuzz/rust-toolchain.toml, starting from the committed seeds
+    # (fuzz/seeds/<target>) and the local corpus (fuzz/corpus/<target>, not
+    # committed), which collects what the run finds. A crash fails the run
+    # and leaves the input in fuzz/artifacts/<target>/. What CI's fuzz job runs.
+    fuzz.exec = ''
+      set -e
+      cd "${root}/fuzz"
+      target="''${1:-parse_frame}"
+      [ $# -gt 0 ] && shift
+      seconds="''${1:-60}"
+      [ $# -gt 0 ] && shift
+      if [ "$target" = all ]; then targets=$(cargo fuzz list); else targets="$target"; fi
+      for t in $targets; do
+        mkdir -p "corpus/$t" "seeds/$t"
+        echo "fuzz: $t for $seconds s"
+        cargo fuzz run "$t" "corpus/$t" "seeds/$t" -- \
+          -max_total_time="$seconds" -timeout=10 -rss_limit_mb=2048 \
+          -print_final_stats=1 "$@"
+      done
+    '';
+
+    # deny [checks]: cargo deny on all three workspaces (host, firmware/,
+    # fuzz/) with the one deny.toml; checks default to advisories, licenses
+    # and sources. Runs cargo with the host toolchain everywhere (it only
+    # needs `cargo metadata`), so firmware needs no esp-setup. CI's deny job.
+    deny.exec = ''
+      cd "${root}"
+      host_toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+      checks=("$@")
+      [ ''${#checks[@]} -gt 0 ] || checks=(advisories licenses sources)
+      status=0
+      for ws in . firmware fuzz; do
+        echo "cargo deny ($ws): ''${checks[*]}"
+        RUSTUP_TOOLCHAIN="$host_toolchain" cargo deny --manifest-path "$ws/Cargo.toml" \
+          --config deny.toml check "''${checks[@]}" || status=1
+      done
+      [ $status -eq 0 ] && echo "✓ cargo deny passed on all three workspaces"
+      exit $status
     '';
 
     # build-firmware [board] [cargo options]   (default e290), e.g.
@@ -150,9 +195,10 @@ in
       python "${root}/firmware/tools/provision.py" "$@"
     '';
 
-    # monitor [--port P] [--seconds N] [--log FILE]. Restarts the board and
-    # shows its output from the boot log on; Ctrl+C quits. Not espflash
-    # monitor: on macOS it restarts the ESP32-S3 into download mode.
+    # monitor [--port P] [--seconds N] [--log FILE] [--reset]. Shows the
+    # board's output without restarting it; --reset restarts it through
+    # espflash first. Ctrl+C quits. Not espflash monitor: on macOS it
+    # restarts the ESP32-S3 into download mode.
     monitor.exec = ''
       python "${root}/firmware/tools/monitor.py" "$@"
     '';
@@ -181,16 +227,18 @@ in
 
     echo "Asterism development environment"
     echo ""
-    echo "  check            fmt + clippy -D warnings (host), fmt (firmware)"
+    echo "  check            fmt + clippy -D warnings (host), fmt (firmware, fuzz)"
     echo "  check-firmware   clippy -D warnings for firmware/ (needs esp-setup)"
     echo "  tests            cargo test --workspace   (devenv test runs check + tests)"
     echo "  conformance      pytest in conformance/"
     echo "  conformance-suite  every DUT scenario vs asterism-host + the ASL3 VM"
+    echo "  fuzz             run a fuzz target: parse_frame (default), parse_ies, dns_wire or all"
+    echo "  deny             cargo deny (advisories, licences, sources) on all three workspaces"
     echo "  esp-setup        install the Xtensa Rust toolchain (once)"
     echo "  build-firmware   build a board's firmware: e290 (default) or generic"
     echo "  flash            build, flash and provision a board: e290 (default) or generic"
     echo "  provision        write Wi-Fi and node settings to the board's NVS"
-    echo "  monitor          restart the board and show its serial output (Ctrl+C quits)"
+    echo "  monitor          show the board's serial output, no restart (--reset: restart first)"
     echo ""
     if ! rustup toolchain list 2>/dev/null | grep -q '^esp'; then
       echo "Firmware: run esp-setup once to install the Xtensa toolchain."
