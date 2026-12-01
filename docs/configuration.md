@@ -43,6 +43,7 @@ printed by the firmware, by `provision` or by `build-firmware`.
 | `announce` | `announce` (u8) | no | Default `true`. Audio announcements for `*70` and link changes. See [Announcements](#announcements) |
 | `announce_mode` | `announce_mode` | no | Who hears them: `local` (default) or `all`. See [Announcements](#announcements) |
 | `webui` | `webui` (u8) | no | Default `true`. The [web UI](#the-web-ui) on port 80 of the board's LAN address. `false` turns it off (the web UI can do that too); only `provision` turns it back on |
+| `web_admin_password` | `webui_admin` | no | The web UI's admin password, 8 to 128 characters, not the default. Stored only as a salted hash (see [The admin password record](#the-admin-password-record)), never as text. Unset: the board keeps the admin password it has |
 
 NVS keys are limited to 15 characters, hence the shorter names for the
 client accounts and the link settings. `provision` refuses a node list
@@ -401,7 +402,32 @@ is talking. A wrong Wi-Fi setting takes the board off your network; then only
 Settings are stored exactly as `provision` stores them (same NVS keys and
 types), so the two agree. **`provision` rewrites the whole NVS partition**:
 it replaces anything changed in the web UI with what is in
-`firmware/secrets.toml`, and resets the admin password to the default.
+`firmware/secrets.toml`. The admin password is the exception: with
+`web_admin_password` in the secrets file, `provision` sets it; without it,
+`provision` reads the board's NVS first and keeps the admin password the
+board has (`provision: web UI admin password: kept (read from the board)`).
+If it cannot read the board it stops rather than reset the password;
+`--reset-admin-password` returns it to the default on purpose. `provision
+--no-flash` cannot read a board, so its image has the default unless the
+secrets file sets one.
+
+### The admin password record
+
+There is one stored form of the admin password and one policy, used by the
+web UI, `provision` and any other way of setting it:
+
+- **Policy**: 8 to 128 characters, one line, and not the default
+  (`asterism`).
+- **Stored**: NVS namespace `asterism`, key `webui_admin`, type string, the
+  record `pbkdf2-sha256$<iterations>$<salt>$<hash>`: PBKDF2-HMAC-SHA256 of
+  the UTF-8 password, iterations in decimal (20000 today), a random 16-byte
+  salt and the 32-byte result, both in lowercase hex. No record means the
+  default password.
+- **Made by** `asterism_plugin_webui::password::set_admin_password(plaintext,
+  salt)` (which applies the policy) in Rust, and `admin_record` /
+  `admin_policy_problem` in `provision.py`. A shared test vector
+  (`example-admin-pass-42`, salt `00 01 … 0f`) checks both give the same
+  record.
 
 **Export and import.** *Download the settings* saves a JSON file with every
 setting except the secrets; *Import* takes such a file back and leaves the

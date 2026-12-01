@@ -700,7 +700,12 @@ impl WebUi {
         }
         let mut salt = [0u8; SALT_LEN];
         backend.fill_random(&mut salt);
-        let rec = PasswordRecord::new(new, salt);
+        let rec = match password::set_admin_password(new, salt) {
+            Ok(r) => r,
+            Err(p) => {
+                return self.password_response(400, &csrf, PasswordNotice::Error(p.message()))
+            }
+        };
         if backend
             .store(&[Write::Str(ADMIN_NVS_KEY, rec.encode())])
             .is_err()

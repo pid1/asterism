@@ -34,12 +34,16 @@ NVS is NOT encrypted yet: anyone with the board can read these values back.
 
 Usage:
   provision.py [--secrets PATH] [--port PORT] [--flasher auto|espflash|esptool]
-               [--check] [--no-flash --out FILE]
+               [--check] [--no-flash --out FILE] [--reset-admin-password]
 
   --check     only check that the values are available (or that a terminal
               is there to ask for them); used by `flash` before building
   --no-flash  build the image only; with --out FILE keep it (it contains
               secrets: delete it yourself)
+  --reset-admin-password
+              do not carry over the board's web UI admin password (without
+              web_admin_password in the secrets file, provision otherwise
+              reads the board's NVS first and keeps it)
 """
 
 from __future__ import annotations
@@ -93,6 +97,123 @@ KEYS: dict[str, tuple[str, str, bool]] = {
     # The LAN web UI (on when unset); see docs/configuration.md.
     "webui": ("webui", "u8", False),
 }
+# The web UI's admin password. `web_admin_password` in secrets.toml is never
+# written as text: provision stores the same salted record the firmware's web
+# UI writes (asterism-plugin-webui, `password::set_admin_password`) under NVS
+# key `webui_admin`. Record format, shared with the firmware and checked by a
+# common test vector:  pbkdf2-sha256$<iterations>$<salt hex, 16 bytes>$<hash hex, 32 bytes>
+ADMIN_KEY = "web_admin_password"
+ADMIN_NVS_KEY = "webui_admin"
+ADMIN_ITERATIONS = 20_000
+ADMIN_MIN_LEN, ADMIN_MAX_LEN = 8, 128
+# The default password's record (salt "asterism-default"); a new password
+# that matches it is refused, as in the web UI.
+DEFAULT_ADMIN_SALT = b"asterism-default"
+DEFAULT_ADMIN_HASH = "cb0169230a3f0dc4f156b6e368476c481231ef1a94467f66ecdff9c2f1935aa8"
+
+
+def admin_policy_problem(pw: str) -> str | None:
+    """Why `pw` cannot be the admin password (never contains it): the
+    firmware's policy, 8 to 128 characters, one line, not the default."""
+    import hashlib
+    import hmac
+
+    if len(pw) < ADMIN_MIN_LEN:
+        return f"{ADMIN_KEY} must be at least {ADMIN_MIN_LEN} characters"
+    if len(pw) > ADMIN_MAX_LEN:
+        return f"{ADMIN_KEY} must be at most {ADMIN_MAX_LEN} characters"
+    if any(c in pw for c in "\n\r\0"):
+        return f"{ADMIN_KEY} must be a single line"
+    h = hashlib.pbkdf2_hmac("sha256", pw.encode(), DEFAULT_ADMIN_SALT, ADMIN_ITERATIONS)
+    if hmac.compare_digest(h.hex(), DEFAULT_ADMIN_HASH):
+        return f"{ADMIN_KEY} must not be the default password"
+    return None
+
+
+def admin_record(pw: str, salt: bytes | None = None) -> str:
+    """The record stored under `webui_admin`; a fresh random salt unless one
+    is given (tests)."""
+    import hashlib
+
+    salt = os.urandom(16) if salt is None else salt
+    assert len(salt) == 16
+    h = hashlib.pbkdf2_hmac("sha256", pw.encode(), salt, ADMIN_ITERATIONS)
+    return f"pbkdf2-sha256${ADMIN_ITERATIONS}${salt.hex()}${h.hex()}"
+
+
+def is_admin_record(v: str) -> bool:
+    import re
+
+    return re.fullmatch(r"pbkdf2-sha256\$[0-9]{1,7}\$[0-9a-fA-F]{32}\$[0-9a-fA-F]{64}", v) is not None
+
+
+def nvs_find_string(image: bytes, namespace: str, key: str) -> str | None:
+    """Reads string `key` of `namespace` from an NVS partition image (ESP-IDF
+    NVS format: 4 KiB pages, 32-byte header, entry-state bitmap, 126 entries
+    of 32 bytes). Only what provision needs: no blobs, no CRC repair. None
+    if the namespace or key is absent or the image is erased."""
+    import struct
+
+    page, entries = 4096, 126
+    pages = []
+    for off in range(0, len(image) - page + 1, page):
+        state, seq = struct.unpack_from("<II", image, off)
+        if state in (0xFFFFFFFE, 0xFFFFFFFC):  # active, full
+            pages.append((seq, off))
+    pages.sort()
+
+    def walk():
+        for _, off in pages:
+            bitmap = image[off + 32:off + 64]
+            i = 0
+            while i < entries:
+                st = (bitmap[i // 4] >> ((i % 4) * 2)) & 3
+                e = off + 64 + 32 * i
+                if st != 0b10:
+                    i += 1
+                    continue
+                ns, typ, span = image[e], image[e + 1], image[e + 2]
+                name = image[e + 8:e + 24].split(b"\0", 1)[0].decode("ascii", "replace")
+                yield off, i, ns, typ, span, name, image[e + 24:e + 32]
+                i += max(span, 1)
+
+    ns_index = None
+    for _, _, ns, typ, _, name, data in walk():
+        if ns == 0 and typ == 0x01 and name == namespace:
+            ns_index = data[0]
+    if ns_index is None:
+        return None
+    found = None
+    for off, i, ns, typ, span, name, data in walk():
+        if ns == ns_index and typ == 0x21 and name == key and span >= 1:
+            size = struct.unpack_from("<H", data, 0)[0]
+            start = off + 64 + 32 * (i + 1)
+            raw = image[start:start + size]
+            found = raw.rstrip(b"\0").decode("utf-8", "replace")
+    return found
+
+
+def read_nvs(offset: int, size: int, port: str | None, flasher: str, out: Path) -> bytes:
+    """Reads the board's current NVS partition."""
+    if flasher == "esptool":
+        cmd = [sys.executable, "-m", "esptool", "--chip", "esp32s3"]
+        if port:
+            cmd += ["--port", port]
+        cmd += ["read-flash", hex(offset), hex(size), str(out)]
+    else:
+        cmd = ["espflash", "read-flash", "--non-interactive"]
+        if port:
+            cmd += ["--port", port]
+        cmd += [hex(offset), hex(size), str(out)]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0 or not out.exists():
+        raise ProvisionError(
+            f"could not read the board's NVS partition to keep its web UI admin password ({flasher} exit {r.returncode}). "
+            f"Check the connection, set {ADMIN_KEY} in the secrets file, or pass --reset-admin-password"
+        )
+    return out.read_bytes()
+
+
 # u8 keys written as 1 or 0 from true/false.
 BOOL_KEYS = ("echo_test", "test_may_command", "allow_same_nat", "announce", "webui")
 BOOL_WORDS = ("1", "0", "true", "false", "yes", "no", "on", "off")
@@ -473,7 +594,13 @@ def validate(values: dict[str, str]) -> list[str]:
     for k in BOOL_KEYS:
         if k in values and values[k].strip().lower() not in BOOL_WORDS:
             errs.append(f"{k} must be true or false")
+    if ADMIN_KEY in values:
+        problem = admin_policy_problem(values[ADMIN_KEY])
+        if problem:
+            errs.append(problem)
     for k, v in values.items():
+        if k == ADMIN_KEY:
+            continue
         if KEYS.get(k, ("", "string", False))[1] == "string" and len(v.encode()) > 1000:
             errs.append(f"{k} is too long")
         if "\n" in v or "\r" in v:
@@ -527,10 +654,10 @@ def collect(secrets: Path | None, allow_prompt: bool) -> tuple[dict[str, str], l
         if mode & 0o077:
             print(f"warning: {secrets} is readable by others (mode {mode:o}); chmod 600 it")
         values = parse_secrets(secrets.read_text())
-        unknown = sorted(k for k in values if k not in KEYS and k not in ("wifi_ssid",))
+        unknown = sorted(k for k in values if k not in KEYS and k != ADMIN_KEY)
         for k in unknown:
             print(f"warning: ignoring unknown key {k!r} in {secrets.name}")
-        values = {k: v for k, v in values.items() if k in KEYS}
+        values = {k: v for k, v in values.items() if k in KEYS or k == ADMIN_KEY}
 
     need = [r for r in REQUIRED if r[0] not in values]
     optional = [o for o in OPTIONAL_ASKED if o[0] not in values]
@@ -652,10 +779,21 @@ def write_rows(rows: list[list[str]], path: Path) -> None:
         csv.writer(f, quoting=csv.QUOTE_MINIMAL).writerows(rows)
 
 
-def build_image(values: dict[str, str], clients: list[ClientTable], workdir: Path, size: int) -> Path:
+def build_image(
+    values: dict[str, str], clients: list[ClientTable], workdir: Path, size: int, admin: str | None = None
+) -> Path:
+    """`admin`: an existing admin password record to carry over (used when
+    `web_admin_password` is not set)."""
     csv_path = workdir / "nvs.csv"
     bin_path = workdir / "nvs.bin"
-    write_rows(nvs_rows(values, clients), csv_path)
+    rows = nvs_rows(values, clients)
+    # The web UI admin password is never written as text: a fresh salted
+    # record from web_admin_password, or the board's record carried over.
+    if ADMIN_KEY in values:
+        rows.append([ADMIN_NVS_KEY, "data", "string", admin_record(values[ADMIN_KEY])])
+    elif admin is not None:
+        rows.append([ADMIN_NVS_KEY, "data", "string", admin])
+    write_rows(rows, csv_path)
     r = subprocess.run(
         [nvs_python(), "-m", "esp_idf_nvs_partition_gen", "generate", str(csv_path), str(bin_path), hex(size)],
         capture_output=True,
@@ -718,6 +856,11 @@ def main() -> int:
     ap.add_argument("--check", action="store_true", help="only check that values are available or can be asked for")
     ap.add_argument("--no-flash", action="store_true", help="build the image but do not flash it")
     ap.add_argument("--out", type=Path, help="with --no-flash: keep the image here (it contains secrets)")
+    ap.add_argument(
+        "--reset-admin-password",
+        action="store_true",
+        help="do not keep the board's web UI admin password: it returns to the default",
+    )
     args = ap.parse_args()
     # Keep our lines in order with espflash's output.
     sys.stdout.reconfigure(line_buffering=True)
@@ -768,9 +911,25 @@ def main() -> int:
         if "node_password" not in values:
             print("provision: no node_password: the node will run unregistered (LAN only)")
         flasher = None if args.no_flash else pick_flasher(args.flasher)
+        if ADMIN_KEY in values:
+            print("provision: web UI admin password: set from the secrets file (stored as a salted hash)")
         with tempfile.TemporaryDirectory(prefix="asterism-nvs-") as tmp:
             os.chmod(tmp, 0o700)
-            image = build_image(values, clients, Path(tmp), size)
+            # Writing the image replaces the whole partition, so an admin
+            # password set in the web UI is read back first and carried over.
+            admin = None
+            if ADMIN_KEY not in values and not args.no_flash and not args.reset_admin_password:
+                assert flasher is not None
+                current = read_nvs(offset, size, args.port, flasher, Path(tmp) / "current.bin")
+                found = nvs_find_string(current, NAMESPACE, ADMIN_NVS_KEY)
+                if found is not None and is_admin_record(found):
+                    admin = found
+                    print("provision: web UI admin password: kept (read from the board)")
+                else:
+                    print("provision: web UI admin password: none on the board; it is the default until changed")
+            elif ADMIN_KEY not in values:
+                print("provision: web UI admin password: not kept; it is the default until changed")
+            image = build_image(values, clients, Path(tmp), size, admin)
             if args.no_flash:
                 if args.out:
                     shutil.copyfile(image, args.out)
