@@ -9,6 +9,11 @@ set the same port on the node's server record in the AllStarLink portal.
 Forward nothing else. If you run two nodes behind one router, give each its
 own port.
 
+**Never forward the web UI** (TCP port 80 on the board). It is for your
+local network only: it refuses requests from public addresses, but it is
+plain HTTP behind a password, and there is no reason to put it on the
+internet. To manage the node from elsewhere, use a VPN into your network.
+
 ## What works without a port forward
 
 - The node registers and shows as online.

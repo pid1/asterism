@@ -40,6 +40,7 @@ dependencies = [
  "asterism-plugin-auth-iaxclient",
  "asterism-plugin-lookup-asl-dns",
  "asterism-plugin-reg-asl-http",
+ "asterism-plugin-webui",
  "getrandom",
  "serde",
  "toml",
@@ -93,6 +94,19 @@ dependencies = [
 [[package]]
 name = "asterism-plugin-reg-asl-http"
 version = "0.1.0"
+
+[[package]]
+name = "asterism-plugin-webui"
+version = "0.1.0"
+dependencies = [
+ "asterism-core",
+ "asterism-plugin-auth-asl-node",
+ "asterism-plugin-lookup-asl-dns",
+ "asterism-plugin-reg-asl-http",
+ "flate2",
+ "hmac",
+ "sha2",
+]
 
 [[package]]
 name = "autocfg"

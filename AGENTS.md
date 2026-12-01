@@ -28,6 +28,8 @@ checks behavior against a real ASL3 reference peer (`reference/asl3`).
 | `firmware/asterism-e290` | Heltec Vision Master E290 firmware |
 | `firmware/asterism-esp32s3-generic` | Generic ESP32-S3 firmware (16 MB flash, 8 MB octal PSRAM): the release build |
 | `firmware/asterism-plugin-display-e290` | E290 e-ink panel driver and display thread (`display` feature, off by default) |
+| `crates/asterism-plugin-webui` | LAN web UI without the HTTP server: LAN-only check, sessions, CSRF, admin password hashing, settings schema, pages (host-tested) |
+| `firmware/asterism-plugin-webui-esp32` | The web UI on `esp_http_server`, settings in NVS as `provision` stores them (`webui` setting, on by default) |
 | `conformance/` | pytest harness and packet captures |
 | `reference/asl3` | The ASL3 reference peer (QEMU VM) |
 | `fuzz/` | cargo-fuzz targets (own workspace, nightly) |

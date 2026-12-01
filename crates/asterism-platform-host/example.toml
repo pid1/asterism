@@ -47,3 +47,12 @@ username = "example-client"
 secret = "example-secret-not-real-0123456789"
 role = "transceive"   # or "monitor"
 may_command = true    # DTMF commands *1/*2/*3<node>, *70, *76 (default true)
+
+# The LAN web UI (the board's pages; see docs/configuration.md). Device
+# settings edited there are kept in memory and not applied by asterism-host.
+[webui]
+enable = false
+# bind = "127.0.0.1"
+# port = 8080
+# allow_loopback = true   # a board never serves loopback
+# import = "asterism-config.json"   # start from a config export
