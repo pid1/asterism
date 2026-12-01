@@ -27,6 +27,12 @@ asterism-plugin-lookup-asl-dns = { path = "../asterism-plugin-lookup-asl-dns" }
 asterism-plugin-reg-asl-http = { path = "../asterism-plugin-reg-asl-http" }
 asterism-plugin-announce = { path = "../asterism-plugin-announce", optional = true }
 asterism-plugin-webui = { path = "../asterism-plugin-webui" }
+asterism-plugin-ota = { path = "../asterism-plugin-ota" }
 getrandom = "0.4"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
+
+[dev-dependencies]
+# The web UI update tests sign packages for the stand-in.
+asterism-plugin-ota = { path = "../asterism-plugin-ota", features = ["sign"] }
+sha2 = { version = "0.10", default-features = false }

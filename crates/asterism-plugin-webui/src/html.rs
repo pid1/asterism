@@ -6,7 +6,7 @@ use core::fmt::Write as _;
 
 use crate::settings::{Field, Kind, Problem, SecretState, Section, Settings, FIELDS};
 use crate::status::{Link, LinkKind, Registration, StatusView};
-use crate::UpdateGate;
+use crate::update::{UpdatePhase, UpdateStatus};
 
 /// Appends `s` with `& < > " '` escaped.
 pub fn esc(out: &mut String, s: &str) {
@@ -148,7 +148,7 @@ pub fn status_page(out: &mut String, c: &Chrome<'_>, v: &StatusView) {
     page(out, c, true, |out| {
         out.push_str("<h1>Status</h1><p id=\"live-note\" class=\"errors\" role=\"status\" hidden>\
 <span class=\"sym\" aria-hidden=\"true\">\u{26a0}</span> Not updating: the node did not answer. This page will catch up when it does.</p>\
-<div id=\"live\">");
+<div id=\"live\" data-live=\"/status/live\">");
         status_fragment(out, v);
         out.push_str("</div>");
         if c.csrf.is_none() {
@@ -546,21 +546,212 @@ pub fn password_page(out: &mut String, c: &Chrome<'_>, notice: PasswordNotice<'_
     });
 }
 
-/// The firmware page: today only the gate, as firmware update arrives with
-/// the OTA work.
-pub fn firmware_page(out: &mut String, c: &Chrome<'_>, gate: UpdateGate) {
-    page(out, c, false, |out| {
-        out.push_str("<h1>Firmware</h1><section class=\"card\"><dl class=\"facts\"><dt>Running</dt><dd>Asterism ");
-        esc(out, c.version);
-        out.push_str("</dd><dt>Board</dt><dd>");
-        esc(out, c.board);
-        out.push_str("</dd></dl></section>");
-        match gate {
-            UpdateGate::DefaultPassword => out.push_str("<div class=\"banner\" role=\"status\"><strong><span class=\"sym\" aria-hidden=\"true\">\u{26a0}</span> Firmware updates need the admin password changed first.</strong> \
-While the password is the default, firmware cannot be updated from this page. <a href=\"/password\">Change the admin password</a></div>"),
-            UpdateGate::Allowed => out.push_str("<p>Updating the firmware from this page is not available in this version yet. Use <code>flash</code> over USB.</p>"),
+/// The firmware page: what runs, the update in progress, and (once the
+/// admin password has been changed) upload, fetch, automatic updates and the
+/// unsigned-image override. `unlocked`: the admin password is not the
+/// default. `status`: the update service, if this build has one.
+pub fn firmware_page(
+    out: &mut String,
+    c: &Chrome<'_>,
+    unlocked: bool,
+    status: Option<&UpdateStatus>,
+    notice: Option<Result<&str, &str>>,
+) {
+    let csrf = c.csrf.unwrap_or("");
+    page(out, c, true, |out| {
+        out.push_str("<h1>Firmware</h1>");
+        match notice {
+            Some(Ok(m)) => {
+                out.push_str("<div class=\"notice\" role=\"status\"><span class=\"sym\" aria-hidden=\"true\">\u{2713}</span> ");
+                esc(out, m);
+                out.push_str("</div>");
+            }
+            Some(Err(m)) => {
+                out.push_str("<div class=\"errors\" role=\"alert\"><strong><span class=\"sym\" aria-hidden=\"true\">\u{2717}</span> Not done:</strong> ");
+                esc(out, m);
+                out.push_str("</div>");
+            }
+            None => {}
         }
+        out.push_str("<section class=\"card\" aria-labelledby=\"h-running\"><h2 id=\"h-running\">Running</h2><dl class=\"facts\"><dt>Version</dt><dd>Asterism ");
+        match status {
+            Some(s) => esc(out, &s.running_version),
+            None => esc(out, c.version),
+        }
+        out.push_str("</dd>");
+        if let Some(s) = status {
+            if let Some(slot) = &s.slot {
+                out.push_str("<dt>App slot</dt><dd>");
+                esc(out, slot);
+                out.push_str("</dd>");
+            }
+            out.push_str("<dt>Board id</dt><dd>");
+            esc(out, &s.board);
+            out.push_str("</dd><dt>Accepts updates signed with key</dt><dd>");
+            esc(out, &s.key_id);
+            out.push_str("</dd>");
+        } else {
+            out.push_str("<dt>Board</dt><dd>");
+            esc(out, c.board);
+            out.push_str("</dd>");
+        }
+        out.push_str("</dl>");
+        if let Some(s) = status {
+            if s.development_key {
+                out.push_str("<p class=\"stored\">");
+                state(out, "bad", "\u{26a0}", "Development key.");
+                out.push_str(" Anyone can sign updates this board accepts. Build with your own key for a node you keep on the air.</p>");
+            }
+            if s.unconfirmed {
+                out.push_str("<p class=\"stored\">");
+                state(out, "muted", "\u{2026}", "New firmware: self-test running.");
+                out.push_str(" Updates wait until it passes.</p>");
+            }
+        }
+        out.push_str("</section>");
+        let Some(s) = status else {
+            out.push_str(
+                "<p>This build cannot update itself. Use <code>flash</code> over USB.</p>",
+            );
+            return;
+        };
+        out.push_str("<section class=\"card\" aria-labelledby=\"h-update\"><h2 id=\"h-update\">Update</h2><div id=\"live\" data-live=\"/firmware/live\">");
+        firmware_state(out, csrf, Some(s));
+        out.push_str("</div></section>");
+        if !unlocked {
+            out.push_str("<div class=\"banner\" role=\"status\"><strong><span class=\"sym\" aria-hidden=\"true\">\u{26a0}</span> Firmware updates need the admin password changed first.</strong> \
+While the password is the default, firmware cannot be installed from this page and the automatic update stays off. <a href=\"/password\">Change the admin password</a></div>");
+            return;
+        }
+        let max_kb = s.max_upload / 1024;
+        // Upload: needs the script (the body is the file itself).
+        out.push_str("<section class=\"card\" aria-labelledby=\"h-upload\"><h2 id=\"h-upload\">Install from a file</h2>\
+<noscript><p>Installing from a file needs JavaScript in this browser. Fetching the latest release below works without it.</p></noscript>\
+<div class=\"upload\" data-upload=\"/firmware/upload\" data-csrf=\"");
+        esc(out, csrf);
+        let _ = write!(out, "\" data-max=\"{}\" hidden>", s.max_upload);
+        let _ = write!(
+            out,
+            "<p>An update package for board <strong>{}</strong> (<code>…-ota.bin</code> from a release), at most {} KB.</p>",
+            Esc(&s.board),
+            max_kb
+        );
+        out.push_str("<label for=\"f-file\">Update package</label><input type=\"file\" id=\"f-file\" accept=\".bin,application/octet-stream\">\
+<div class=\"actions\"><button type=\"button\" data-action=\"upload\">Install</button></div>\
+<div class=\"progress\" hidden><progress max=\"100\" value=\"0\"></progress><p class=\"progress-text\" role=\"status\"></p></div>\
+<p class=\"result\" role=\"status\" hidden></p>\
+<div class=\"confirm-older\" hidden><p><strong><span class=\"sym\" aria-hidden=\"true\">\u{26a0}</span> This package is older than the running firmware</strong> (or its version is unknown). Installing it is a downgrade.</p>\
+<button type=\"button\" class=\"secondary\" data-action=\"upload-older\">Install the older version</button></div></div></section>");
+        // Fetch.
+        out.push_str("<section class=\"card\" aria-labelledby=\"h-fetch\"><h2 id=\"h-fetch\">Install the latest release</h2>");
+        if s.can_fetch {
+            out.push_str("<p>Downloads the latest release for this board from GitHub (github.com), checks its signature and installs it.</p><form method=\"post\" action=\"/firmware/fetch\">");
+            hidden_csrf(out, csrf);
+            out.push_str("<label class=\"check\"><input type=\"checkbox\" name=\"older\">Install it even if it is older than this firmware</label>\
+<button type=\"submit\">Fetch and install</button></form>");
+        } else {
+            out.push_str(
+                "<p>This build cannot download releases; install from a file instead.</p>",
+            );
+        }
+        out.push_str("</section>");
+        // Automatic updates.
+        out.push_str("<section class=\"card\" aria-labelledby=\"h-auto\"><h2 id=\"h-auto\">Automatic updates</h2>\
+<p>When on, the board asks GitHub (github.com) once a day for a newer release and installs it while no call is up. When off, it never contacts GitHub on its own.</p>\
+<form method=\"post\" action=\"/firmware/auto\">");
+        hidden_csrf(out, csrf);
+        out.push_str("<label class=\"check\"><input type=\"checkbox\" name=\"auto_update\"");
+        if s.auto_update {
+            out.push_str(" checked");
+        }
+        out.push_str(">Install new releases automatically</label><button type=\"submit\" class=\"secondary\">Save</button></form><p class=\"stored\">Now: ");
+        if s.auto_update {
+            state(out, "ok", "\u{25cf}", "On");
+        } else {
+            state(out, "muted", "\u{25cb}", "Off");
+        }
+        out.push_str("</p></section>");
+        // The override.
+        out.push_str("<section class=\"card\" aria-labelledby=\"h-override\"><h2 id=\"h-override\">Unsigned image (override)</h2>\
+<details><summary>Install an image this board cannot verify</summary>\
+<div class=\"banner\"><strong><span class=\"sym\" aria-hidden=\"true\">\u{26a0}</span> Warning.</strong> An unsigned image, or one signed with another key, can do anything on this board, including sending your node password and Wi-Fi passphrase elsewhere. Install one only if you built it yourself.</div>\
+<div class=\"upload\" data-upload=\"/firmware/upload\" data-unsigned=\"1\" data-csrf=\"");
+        esc(out, csrf);
+        let _ = write!(out, "\" data-max=\"{}\" hidden>", s.max_upload);
+        out.push_str("<label for=\"f-file-unsigned\">Image or package</label><input type=\"file\" id=\"f-file-unsigned\" accept=\".bin,application/octet-stream\">\
+<label class=\"check\"><input type=\"checkbox\" data-role=\"accept\">I built this image, and I accept that this board will run code no key vouches for</label>\
+<div class=\"actions\"><button type=\"button\" class=\"secondary\" data-action=\"upload\" data-confirm=\"Install an image this board cannot verify?\">Install the unsigned image</button></div>\
+<div class=\"progress\" hidden><progress max=\"100\" value=\"0\"></progress><p class=\"progress-text\" role=\"status\"></p></div>\
+<p class=\"result\" role=\"status\" hidden></p>\
+<div class=\"confirm-older\" hidden><p><strong><span class=\"sym\" aria-hidden=\"true\">\u{26a0}</span> This image is older than the running firmware</strong> (or its version is unknown).</p>\
+<button type=\"button\" class=\"secondary\" data-action=\"upload-older\">Install it anyway</button></div></div></details></section>");
     });
+}
+
+/// The update state part of the firmware page, which refreshes itself.
+pub fn firmware_state(out: &mut String, csrf: &str, status: Option<&UpdateStatus>) {
+    let Some(s) = status else {
+        out.push_str("<p>This build cannot update itself.</p>");
+        return;
+    };
+    out.push_str("<p class=\"stored\">");
+    match &s.phase {
+        UpdatePhase::Idle => state(out, "muted", "\u{00b7}", "No update running"),
+        UpdatePhase::Checking => state(out, "muted", "\u{2026}", "Checking for the latest release"),
+        UpdatePhase::Receiving { received, total } => {
+            state(out, "muted", "\u{2193}", "Receiving");
+            match total {
+                Some(t) => {
+                    let _ = write!(out, " {} of {} KB", received / 1024, t / 1024);
+                }
+                None => {
+                    let _ = write!(out, " {} KB", received / 1024);
+                }
+            }
+        }
+        UpdatePhase::Paused { received } => {
+            state(out, "warn", "\u{23f8}", "Paused while a call is up");
+            let _ = write!(out, " ({} KB received)", received / 1024);
+        }
+        UpdatePhase::Installed { version } => {
+            state(out, "ok", "\u{2713}", "Installed");
+            match version {
+                Some(v) => {
+                    out.push_str(": Asterism ");
+                    esc(out, v);
+                }
+                None => out.push_str(": an image without a version"),
+            }
+            out.push_str(". It runs after a restart.");
+        }
+        UpdatePhase::Failed { error } => {
+            state(out, "bad", "\u{2717}", "Last update failed");
+            out.push_str(": ");
+            esc(out, error);
+        }
+    }
+    out.push_str("</p>");
+    if let Some(l) = &s.last_result {
+        out.push_str("<p class=\"help\">Last result: ");
+        esc(out, l);
+        out.push_str("</p>");
+    }
+    if matches!(s.phase, UpdatePhase::Installed { .. }) {
+        out.push_str("<form method=\"post\" action=\"/firmware/restart\">");
+        hidden_csrf(out, csrf);
+        out.push_str("<button type=\"submit\">Restart into the new firmware</button></form>");
+    }
+}
+
+/// `Display` that escapes.
+struct Esc<'a>(&'a str);
+
+impl core::fmt::Display for Esc<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let mut s = String::new();
+        esc(&mut s, self.0);
+        f.write_str(&s)
+    }
 }
 
 /// A short page with a heading and one paragraph.

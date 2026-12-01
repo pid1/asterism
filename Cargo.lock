@@ -52,10 +52,12 @@ dependencies = [
  "asterism-plugin-auth-asl-public",
  "asterism-plugin-auth-iaxclient",
  "asterism-plugin-lookup-asl-dns",
+ "asterism-plugin-ota",
  "asterism-plugin-reg-asl-http",
  "asterism-plugin-webui",
  "getrandom",
  "serde",
+ "sha2 0.10.9",
  "toml",
 ]
 
@@ -125,6 +127,7 @@ dependencies = [
  "asterism-core",
  "asterism-plugin-auth-asl-node",
  "asterism-plugin-lookup-asl-dns",
+ "asterism-plugin-ota",
  "asterism-plugin-reg-asl-http",
  "flate2",
  "hmac",

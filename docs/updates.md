@@ -6,24 +6,31 @@ old one by itself if the new one does not pass a self-test. Updates are
 signed, and only happen when you ask (or when you turn on automatic
 updates, which are off by default).
 
-**Status.** Every check below has a host test. **Verified on hardware**
-(a Heltec E290, December 2026):
+**Status.** Every check below has a host test, and the web UI's firmware
+page and upload route also run against a stand-in on `asterism-host`.
+Updates start from the web UI's **Firmware** page
+([web UI](configuration.md#the-web-ui)) or with the one-shot `ota_url`
+setting below.
 
-- a signed update installed, the restart into it and its self-test;
+**Verified on hardware** (a Heltec E290, December 2026):
+
+- a signed update uploaded from the Firmware page, the restart into it and
+  its self-test;
 - rollback after an image that crashes, including when an installed
   update was replaced by a second install before the restart;
 - a second install refused while one waits for a restart;
-- the one-shot `ota_url` setting.
+- the one-shot `ota_url` setting;
+- no reset with uploads arriving at the same time;
+- a stalled upload is dropped by the receive timeout after about 12 s (the
+  15-minute limit below is only a backstop).
 
 **Not verified on hardware yet:**
 
 - the daily automatic-update schedule;
 - that `ota_url` never replaces a pending update (host tests only);
+- the page's check before an upload (it posts the file's first bytes so a
+  refusal reaches the browser) in a real browser;
 - the release signing key and the CI release job, which have never run.
-
-The web page that uploads an update and turns on automatic updates is part
-of the web UI's firmware page; on this branch alone, the way to start an
-update on a board is the one-shot `ota_url` setting below.
 
 ## The two app slots
 
@@ -36,8 +43,8 @@ until the new image has been completely received and checked.
 
 | How | Who can | Signed with this board's key? | Older version? |
 |---|---|---|---|
-| Upload a file in the web UI *(when #13 lands)* | A logged-in admin whose password is not the default | Required, unless the admin uses the override | Only after the UI warns and the admin confirms |
-| "Fetch the latest release" in the web UI *(when #13 lands)* | Same | Same | Same |
+| Upload a file on the web UI's Firmware page | A logged-in admin whose password is not the default | Required, unless the admin uses the override | Only after the UI warns and the admin confirms |
+| "Fetch and install" on the Firmware page | Same | Same | Same |
 | Automatic updates (daily), off by default | The board, after an admin turned it on | Required, no override | Never: only newer releases |
 | `ota_url` written with `provision` over USB | Whoever holds the board and its USB cable | Required, no override | Only with `ota_allow_older = "true"` |
 
@@ -266,10 +273,34 @@ cargo run -p asterism-ota-tool -- verify --public ~/asterism-ota.pub.pem \
     --board esp32s3-generic --running 0.1.0 --package asterism-esp32s3-generic-ota.bin
 ```
 
+## The web UI's Firmware page
+
+Logged in, with the admin password changed, the page shows the running
+version and app slot, the update in progress (it refreshes itself), and:
+
+- **Install from a file**: an update package (`…-ota.bin`). The browser
+  sends the file as the request body with the session's CSRF token in the
+  `X-CSRF-Token` header; the board checks the session, the token, the
+  password gate and the declared size **before it reads the first byte**,
+  then streams the body into the slot in 16 KB pieces (it is never held
+  whole). The page shows how much has been sent. If the package is older,
+  the page says so and offers **Install the older version**.
+- **Fetch and install**: the latest release from GitHub, with an "install
+  it even if it is older" box.
+- **Automatic updates**: on or off, with what it contacts. Takes effect at
+  once.
+- **Unsigned image (override)**: folded away, with a warning, its own
+  confirmation box and a second confirmation in the browser.
+
+While the password is the default the page shows only the version, the
+state and how to unlock updates; the board refuses every update request
+from the web UI on its own as well (`asterism_plugin_ota::authorize`, with
+the web UI's one gate, `WebUi::gate`).
+
 ## The override
 
-A logged-in admin (password changed) can tick "install anyway" in the web
-UI to install an image that is unsigned (a bare `app.bin`) or signed with a
+A logged-in admin (password changed) can confirm the override on the
+Firmware page to install an image that is unsigned (a bare `app.bin`) or signed with a
 different key. The board still checks the board id (when there is a
 manifest), the chip, the size and the hash, and the self-test and rollback
 still apply; a bare image has no version, so it also needs the downgrade
@@ -302,6 +333,9 @@ setting lives in the board's NVS (`ota` namespace) and is reset to off when
 you re-provision.
 
 ## Memory
+
+The web UI adds, during an upload, one 16 KB read buffer (in PSRAM) and
+a few hundred bytes of request state; its server task's stack is in PSRAM.
 
 Static internal RAM grows by 280 bytes (131 312 to 131 592 bytes for the
 generic build: IRAM, DRAM data and BSS); the app image by about 140 KB
