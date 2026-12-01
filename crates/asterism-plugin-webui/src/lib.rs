@@ -172,9 +172,17 @@ pub fn reason(status: u16) -> &'static str {
     }
 }
 
-/// Storing settings failed (nothing about values).
+/// Why storing settings failed (nothing about values).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct StoreError;
+pub enum StoreError {
+    /// Writing to flash failed.
+    Failed,
+    /// Not tried: other maintenance is running (on a board, a firmware
+    /// update or a Bluetooth onboarding window holds the maintenance
+    /// lock). The text says which, for the page: "a firmware update is in
+    /// progress; try again when it ends".
+    Busy(&'static str),
+}
 
 /// What the platform provides.
 pub trait Backend {
@@ -665,7 +673,12 @@ impl WebUi {
                 self.restart_needed = true;
                 self.settings_response(200, csrf, SettingsNotice::Saved, None)
             }
-            Err(StoreError) => self.settings_response(500, csrf, SettingsNotice::StoreFailed, None),
+            Err(StoreError::Failed) => {
+                self.settings_response(500, csrf, SettingsNotice::StoreFailed, None)
+            }
+            Err(StoreError::Busy(why)) => {
+                self.settings_response(503, csrf, SettingsNotice::Busy(why), None)
+            }
         }
     }
 
@@ -706,17 +719,20 @@ impl WebUi {
                 return self.password_response(400, &csrf, PasswordNotice::Error(p.message()))
             }
         };
-        if backend
-            .store(&[Write::Str(ADMIN_NVS_KEY, rec.encode())])
-            .is_err()
-        {
-            return self.password_response(
-                500,
-                &csrf,
-                PasswordNotice::Error(
-                    "the new password could not be written to flash. The old one still applies.",
-                ),
-            );
+        match backend.store(&[Write::Str(ADMIN_NVS_KEY, rec.encode())]) {
+            Ok(()) => {}
+            Err(StoreError::Failed) => {
+                return self.password_response(
+                    500,
+                    &csrf,
+                    PasswordNotice::Error(
+                        "the new password could not be written to flash. The old one still applies.",
+                    ),
+                );
+            }
+            Err(StoreError::Busy(why)) => {
+                return self.password_response(503, &csrf, PasswordNotice::Error(why));
+            }
         }
         self.admin = Admin::Set(rec);
         // Every other session ends; this one continues under a new token.

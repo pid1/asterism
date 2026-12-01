@@ -332,6 +332,8 @@ pub enum SettingsNotice<'a> {
     Problems(&'a [Problem]),
     /// The store failed.
     StoreFailed,
+    /// Not stored: other maintenance is running (why, for the page).
+    Busy(&'a str),
 }
 
 /// The settings page.
@@ -351,6 +353,11 @@ pub fn settings_page(
             SettingsNotice::Saved => out.push_str("<div class=\"notice\" role=\"status\"><strong><span class=\"sym\" aria-hidden=\"true\">\u{2713}</span> Saved.</strong></div>"),
             SettingsNotice::Problems(p) => errors(out, p),
             SettingsNotice::StoreFailed => out.push_str("<div class=\"errors\" role=\"alert\"><strong><span class=\"sym\" aria-hidden=\"true\">\u{2717}</span> Not saved:</strong> the settings could not be written to flash. Nothing was changed.</div>"),
+            SettingsNotice::Busy(why) => {
+                out.push_str("<div class=\"errors\" role=\"alert\"><strong><span class=\"sym\" aria-hidden=\"true\">\u{2717}</span> Not saved:</strong> ");
+                esc(out, why);
+                out.push_str(". Nothing was changed.</div>");
+            }
         }
         if restart_needed {
             out.push_str("<div class=\"banner\" role=\"status\"><strong>Restart to apply.</strong> The node reads its settings when it starts, so saved changes take effect after a restart.");
@@ -365,7 +372,7 @@ pub fn settings_page(
         }
         out.push_str("<p>Every setting here is read when the node starts: save, then restart. Passwords and secrets are never shown; leave a secret empty to keep it. \
 A wrong Wi-Fi setting takes the node off the network, and then only <code>provision</code> over USB can fix it.</p>\
-<p>Saving writes to flash, which pauses the node for a moment: save while no one is talking.</p>\
+<p>Saving writes to flash, which pauses the node for a moment, so the board saves only while no call or link is up.</p>\
 <form method=\"post\" action=\"/settings\">");
         hidden_csrf(out, csrf);
         for section in Section::ALL {

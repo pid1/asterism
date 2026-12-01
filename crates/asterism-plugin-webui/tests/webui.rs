@@ -27,6 +27,7 @@ struct Fake {
     /// Everything stored, as (NVS key, value) text.
     nvs: Vec<(String, String)>,
     fail_store: bool,
+    busy: Option<&'static str>,
     restarts: u32,
 }
 
@@ -37,6 +38,7 @@ impl Fake {
             counter: 0,
             nvs: Vec::new(),
             fail_store: false,
+            busy: None,
             restarts: 0,
         };
         // What provisioning stored, secrets included.
@@ -94,7 +96,10 @@ impl Backend for Fake {
     }
     fn store(&mut self, writes: &[Write]) -> Result<(), StoreError> {
         if self.fail_store {
-            return Err(StoreError);
+            return Err(StoreError::Failed);
+        }
+        if let Some(why) = self.busy {
+            return Err(StoreError::Busy(why));
         }
         for w in writes {
             match w {
@@ -391,6 +396,17 @@ fn password_change_refusals() {
         assert!(text(&r).contains(why), "{why}: {}", text(&r));
         assert!(ui.is_default_password());
     }
+    b.busy = Some("a Bluetooth onboarding window is in progress; try again when it ends");
+    let r = br.post(
+        &mut ui,
+        &mut b,
+        "/password",
+        &format!("csrf={csrf}&current=asterism&new={NEW_ADMIN}&confirm={NEW_ADMIN}"),
+    );
+    assert_eq!(r.status, 503);
+    assert!(text(&r).contains("Bluetooth onboarding window is in progress"));
+    assert!(ui.is_default_password());
+    b.busy = None;
     b.fail_store = true;
     let r = br.post(
         &mut ui,
@@ -706,6 +722,33 @@ fn saving_needs_a_restart_and_offers_one() {
     assert_eq!(r.status, 200);
     assert!(text(&r).contains("id=\"restarting\""));
     assert_eq!(b.restarts, 1);
+    // Other maintenance running (on a board: an update or a Bluetooth
+    // window holds the maintenance lock): refused with the reason, nothing
+    // stored.
+    b.busy = Some("a firmware update is in progress; try again when it ends");
+    let r = br.post(
+        &mut ui,
+        &mut b,
+        "/settings",
+        &format!("csrf={csrf}&{base}&iax_port=4572"),
+    );
+    assert_eq!(r.status, 503);
+    assert!(text(&r).contains("Not saved:"), "{}", text(&r));
+    assert!(text(&r).contains("a firmware update is in progress"));
+    assert_eq!(ui.settings().iax_port(), 4570);
+    assert_eq!(b.get("iax_port"), Some("4570"));
+    // A call up (the board refuses saves during calls).
+    b.busy = Some("a call is up; save when the node is idle");
+    let r = br.post(
+        &mut ui,
+        &mut b,
+        "/settings",
+        &format!("csrf={csrf}&{base}&iax_port=4572"),
+    );
+    assert_eq!(r.status, 503);
+    assert!(text(&r).contains("Not saved:</strong> a call is up; save when the node is idle"));
+    assert_eq!(b.get("iax_port"), Some("4570"));
+    b.busy = None;
     // A failing store changes nothing.
     b.fail_store = true;
     let r = br.post(
