@@ -33,9 +33,8 @@ use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use asterism_core::{AuthChain, DenyAll, NodeConfig, StatusSnapshot};
+use asterism_core::{AuthChain, NodeConfig, StatusSnapshot};
 use asterism_plugin_auth_asl_node::{AslNodeAuth, OwnPublicIp};
-use asterism_plugin_auth_asl_public::AslPublicAuth;
 use asterism_plugin_auth_iaxclient::CommandPolicy;
 use asterism_plugin_lookup_asl_dns as asl_dns;
 use asterism_plugin_reg_asl_http::{NodePassword, RegState, Registration};
@@ -103,20 +102,17 @@ fn asl_node_auth(
     AslNodeAuth::new(c, lookup.clone()).with_own_public_ip(own_public.clone())
 }
 
-/// Builds the auth chain: `asl-public` and `asl-node` (each handles only its
-/// own username), then `iaxclient` with the client accounts, if any.
-/// Anything else is rejected ([`DenyAll`]). Also returns which clients may
-/// run DTMF commands.
+/// Builds the auth chain (`asterism_device_config::AccessConfig::auth_chain`:
+/// `asl-public`, `asl-node` with the inbound lists, `iaxclient` with the
+/// usable accounts, `DenyAll`) and logs it, then each unusable access
+/// setting once, at warn level and without values. Also returns which
+/// clients may run DTMF commands.
 fn build_auth(
     cfg: &DeviceConfig,
     node_number: &str,
     lookup: &Arc<DeviceLookup>,
     own_public: &Arc<OwnPublicIp>,
 ) -> anyhow::Result<(AuthChain, CommandPolicy)> {
-    let mut chain: Vec<Box<dyn asterism_core::Auth + Send>> = vec![
-        Box::new(AslPublicAuth::new(node_number)),
-        Box::new(asl_node_auth(cfg, node_number, lookup, own_public)),
-    ];
     // Usernames and node numbers only, never secrets.
     info!(
         "auth: asl-public + asl-node (radio, source IP checked, same-NAT rule {}){}; {}",
@@ -128,20 +124,18 @@ fn build_auth(
         },
         cfg.access.summary()
     );
-    let policy = match cfg
-        .access
-        .iaxclient_auth(sys::random_u64())
-        .map_err(|e| anyhow::anyhow!("client accounts: {e}"))?
-    {
-        Some(a) => {
-            let policy = a.command_policy();
-            chain.push(Box::new(a));
-            policy
-        }
-        None => CommandPolicy::default(),
-    };
-    chain.push(Box::new(DenyAll));
-    Ok((AuthChain(chain), policy))
+    for p in &cfg.access.problems {
+        warn!("config: {p}");
+    }
+    cfg.access
+        .auth_chain(
+            node_number,
+            cfg.allow_same_nat,
+            lookup.clone(),
+            own_public.clone(),
+            sys::random_u64(),
+        )
+        .map_err(|e| anyhow::anyhow!("client accounts: {e}"))
 }
 
 impl Running {
@@ -205,6 +199,7 @@ impl Running {
             lookup: lookup.clone(),
             node_auth: Some(asl_node_auth(cfg, &node_number, &lookup, &own_public)),
             command_policy,
+            config_problems: cfg.access.problems.len() as u32,
             own_public: own_public.clone(),
         })?;
 
@@ -304,7 +299,7 @@ impl Running {
         if let Some(snap) = &st.snapshot {
             let c = &snap.counters;
             info!(
-                "status: {} legs up, {} calls ({} pending), max retransmit queue {}; datagrams {} parse errors {} tokens {} bad tokens {} rate limited {} auth failures {}",
+                "status: {} legs up, {} calls ({} pending), max retransmit queue {}; datagrams {} parse errors {} tokens {} bad tokens {} rate limited {} auth failures {} blocked {}; config problems {}",
                 snap.legs.len(),
                 snap.calls,
                 snap.pending,
@@ -315,6 +310,8 @@ impl Running {
                 c.bad_tokens,
                 c.rate_limited,
                 c.auth_failures,
+                c.blocked,
+                snap.config_problems,
             );
             for (leg, node) in &snap.connecting {
                 info!("status: {leg} link to node {node}: connecting");

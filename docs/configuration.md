@@ -45,8 +45,17 @@ client accounts and the link settings. `provision` refuses a node list
 (`link_allowlist`, `inbound_allow`, `inbound_deny`) that is not node
 numbers, a `nodes` table it cannot parse (it names the entry, never the
 address), a `dns_domain` that is not a DNS name, and a client account it
-cannot use (below); the firmware refuses to start with any of them rather
-than run with a weaker setting, and logs which setting (never a value).
+cannot use (below). If a board's NVS holds one anyway (written by hand,
+or by an older `provision`), the firmware logs which setting at warn level
+(never a value) and:
+
+- a bad `link_allowlist`, `nodes` or `dns_domain`: does not start;
+- a bad client account: disables that account only; the others keep
+  working;
+- a bad `inbound_allow` or `inbound_deny`: refuses **every** inbound node
+  link, never ignores the list; clients and outbound links still work.
+
+See [When a setting is unusable](#when-a-setting-is-unusable).
 
 What the node does with them:
 
@@ -180,6 +189,11 @@ logged as `auth rejected from <address> user="radio": denied`.
 The board uses the same `asl-node` plugin as `asterism-host`, whose
 `[asl_node] allow` and `deny` are these lists.
 
+If either list is unusable on the board (not node numbers), every inbound
+node link is refused until it is fixed; the start line then says
+`inbound node links: link_allowlist unset, ALL REFUSED (configuration
+problem)`.
+
 ## Client accounts
 
 Each MD5 IAX client (a phone app, a softphone, a hotspot, `aslcall`) gets
@@ -212,6 +226,12 @@ challenged like a known one, against a secret no client has, so a caller
 cannot tell a wrong username from a wrong secret. The board logs the
 usernames at start, never the secrets.
 
+An account the board cannot use (a short secret, a bad username, a
+username on two accounts, a username without a secret) is disabled: it is
+challenged like an unknown username, so it cannot log in, and every other
+account keeps working. For a username on two accounts both are disabled,
+since which secret was meant is unknown.
+
 **Revoking a client**: delete its table and run `provision`. The other
 accounts keep their usernames, secrets and command rights; their slot
 numbers may shift, which nothing depends on. Provisioning replaces the
@@ -231,10 +251,24 @@ work: `provision` writes them as client account `cl0` (before the
 provisioned before accounts existed (`test_user`, `test_secret`,
 `test_may_cmd` in NVS) as one more account. The rules are the new ones,
 though: a test-client secret shorter than 24 characters, which used to be
-only a warning, is now refused by `provision`, and a board that still holds
-one does not start (`config: test client (test_user, test_secret): secret
-must be 24 to 128 characters; run `provision``). Move the client into a
-`[[client]]` table without a secret and let `provision` generate one.
+only a warning, is now refused by `provision`, and on a board that still
+holds one that client is disabled (the node and every other account carry
+on) with `config: test client (test_user, test_secret) is disabled: its
+secret is not 24 to 128 characters long; re-run `provision` with a secret
+of at least 24 characters`. Move the client into a `[[client]]` table
+without a secret and let `provision` generate one.
+
+### When a setting is unusable
+
+`provision` checks everything before writing, so this only happens with
+NVS written another way. The board fails closed one item at a time rather
+than going offline: it still starts, registers and serves every usable
+client. Each problem is logged once at start, at warn level and without
+the value (`W (…) asterism_platform_esp32: config: client account cl1 is
+disabled: …`), the start line ends with `N configuration problem(s)`, the
+60-second status line counts them (`config problems N`), and the core's
+status snapshot carries the count (`config_problems`) for a status screen
+or web page to show. Fix the setting and run `provision`.
 
 ### Failed logins
 
@@ -245,15 +279,32 @@ The core limits guessing from any one address, whatever the username:
 - at most 5 NEWs per address per 10 s pass the token check (one more
   every 2 s), and at most 10 calls may be waiting to authenticate at once;
 - 5 failed MD5 logins (a wrong secret or an unknown username) from one
-  address within 60 s block it for 60 s: its NEWs, even token requests,
-  then get no reply at all.
+  IPv4 address, or one IPv6 /64, within 60 s block it for 60 s: its NEWs,
+  even token requests, then get no reply at all.
 
 So one address gets at most 5 guesses a minute (unit test
 `md5_guesses_from_one_address_are_bounded`: 50 guesses in 10 minutes of
-trying every 100 ms; scenario AUTH-01 against `asterism-host`). The limit
-is per address: the table of addresses holds 64, least recently seen
-first out, so an attacker with many addresses (an IPv6 prefix, a botnet)
-is limited per address, not in total.
+trying every 100 ms; scenario AUTH-01 against `asterism-host`).
+
+- **IPv6 is limited per /64**, since one subscriber usually holds a whole
+  /64 and could otherwise use a fresh address for every 5 guesses.
+- **Blocks survive a full table.** The limiter remembers 64 sources; when
+  it is full it forgets the least recently seen source that is *not*
+  blocked, so 64 other addresses failing once do not clear an existing
+  block. Only when every entry is blocked does the oldest block go.
+
+The limit is still per source, not in total: an attacker with many IPv4
+addresses or many /64s (a botnet) gets 5 guesses a minute from each.
+Considered and not done:
+
+- **A global failed-login budget** (slow every MD5 challenge once too many
+  logins fail in total) would cap distributed guessing, but anyone could
+  then slow or lock out every legitimate client by failing on purpose.
+- **A per-username lockout** would let anyone who knows a username lock
+  its owner out.
+
+Long random secrets (`provision` generates 192-bit ones) make guessing
+hopeless at these rates; that, not a lockout, is the defence.
 
 ## The secrets file
 

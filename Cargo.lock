@@ -25,6 +25,7 @@ version = "0.1.0"
 dependencies = [
  "asterism-core",
  "asterism-plugin-auth-asl-node",
+ "asterism-plugin-auth-asl-public",
  "asterism-plugin-auth-iaxclient",
 ]
 

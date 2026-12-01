@@ -9,7 +9,8 @@
 //! 1. Parse; any parse or IE error drops the datagram silently. A NEW from a
 //!    peer address and source call that already has a call is a
 //!    retransmission and goes to that call (re-ACKed).
-//! 2. Sources over the failed-auth limit are dropped silently.
+//! 2. Sources over the failed-auth limit (per IPv4 address or IPv6 /64)
+//!    are dropped silently.
 //! 3. Call token: a NEW with no CALLTOKEN IE gets one stateless REJECT with
 //!    no IEs. An empty CALLTOKEN IE gets a stateless CALLTOKEN reply (source
 //!    call [`STATELESS_SRC_CALL`] = 1, destination = the caller's source
@@ -316,8 +317,8 @@ pub struct NodeConfig {
     pub new_rate_burst: u32,
     /// Window for `new_rate_burst` in ms (default 10 000).
     pub new_rate_window_ms: u64,
-    /// Failed authentications per source IP per window before NEWs from it
-    /// are dropped for one window (default 5).
+    /// Failed authentications per source IPv4 address or IPv6 /64 per
+    /// window before NEWs from it are dropped for one window (default 5).
     pub auth_fail_limit: u32,
     /// Window for `auth_fail_limit` in ms (default 60 000).
     pub auth_fail_window_ms: u64,
@@ -583,6 +584,9 @@ pub struct StatusSnapshot {
     pub counters: NodeCounters,
     /// Outbound links still being set up: (leg, node number).
     pub connecting: Vec<(LegId, String)>,
+    /// Settings problems the platform reported ([`Node::set_config_problems`]),
+    /// for a display to say "configuration problem". 0 when all is well.
+    pub config_problems: u32,
 }
 
 // ---------------------------------------------------------------------------
@@ -614,6 +618,20 @@ fn norm_ip(ip: IpAddr) -> IpAddr {
     }
 }
 
+/// The failed-login limiter's key: the IPv4 address, or the IPv6 /64 (one
+/// subscriber usually holds a whole /64, so per-address IPv6 limits would
+/// be no limit).
+fn fail_key(ip: IpAddr) -> IpAddr {
+    match norm_ip(ip) {
+        IpAddr::V6(v6) => {
+            let mut seg = v6.segments();
+            seg[4..].fill(0);
+            IpAddr::V6(core::net::Ipv6Addr::from(seg))
+        }
+        v4 => v4,
+    }
+}
+
 #[derive(Debug, Clone)]
 struct LimitEntry {
     ip: IpAddr,
@@ -633,15 +651,23 @@ impl LimitTable {
         self.0.iter().find(|e| e.ip == ip)
     }
 
+    /// The entry for `ip`, made if missing. When the table is full, the
+    /// least recently seen entry that is not blocked goes first, so other
+    /// addresses cannot flush a block; only when every entry is blocked
+    /// does the least recently seen blocked one go.
     fn entry(&mut self, ip: IpAddr, now: u64, init_level: u64) -> &mut LimitEntry {
         let idx = match self.0.iter().position(|e| e.ip == ip) {
             Some(i) => i,
             None => {
                 if self.0.len() >= LIMITER_TABLE_CAP {
-                    if let Some((oldest, _)) =
-                        self.0.iter().enumerate().min_by_key(|(_, e)| e.last_seen)
-                    {
-                        self.0.swap_remove(oldest);
+                    let victim = self
+                        .0
+                        .iter()
+                        .enumerate()
+                        .min_by_key(|(_, e)| (now < e.blocked_until, e.last_seen))
+                        .map(|(i, _)| i);
+                    if let Some(i) = victim {
+                        self.0.swap_remove(i);
                     }
                 }
                 self.0.push(LimitEntry {
@@ -890,6 +916,7 @@ pub struct Node<A: Auth> {
     mix_active: Vec<bool>,
     lookup: alloc::boxed::Box<dyn NodeLookup + Send>,
     pending_cmds: Vec<dtmf::PendingCommand>,
+    config_problems: u32,
 }
 
 impl<A: Auth> core::fmt::Debug for Node<A> {
@@ -928,6 +955,7 @@ impl<A: Auth> Node<A> {
             mix_active: Vec::new(),
             lookup: alloc::boxed::Box::new(StaticLookup::new()),
             pending_cmds: Vec::new(),
+            config_problems: 0,
         }
     }
 
@@ -940,6 +968,12 @@ impl<A: Auth> Node<A> {
     /// Looks a node number up with the configured lookup.
     pub fn lookup(&self, node: &str) -> LookupResult {
         self.lookup.lookup(node)
+    }
+
+    /// Records how many settings problems the platform found (for example
+    /// client accounts it disabled), shown in [`StatusSnapshot::config_problems`].
+    pub fn set_config_problems(&mut self, n: u32) {
+        self.config_problems = n;
     }
 
     /// Allows or forbids DTMF commands from a leg. Defaults: true for
@@ -1237,7 +1271,11 @@ impl<A: Auth> Node<A> {
             return;
         }
         let ip = norm_ip(from.ip());
-        if self.fails.get(ip).is_some_and(|e| now_ms < e.blocked_until) {
+        if self
+            .fails
+            .get(fail_key(ip))
+            .is_some_and(|e| now_ms < e.blocked_until)
+        {
             self.counters.blocked += 1;
             return;
         }
@@ -1383,7 +1421,7 @@ impl<A: Auth> Node<A> {
         self.counters.auth_failures += 1;
         let window = self.config.auth_fail_window_ms;
         let limit = u64::from(self.config.auth_fail_limit.max(1));
-        let e = self.fails.entry(norm_ip(from.ip()), now_ms, 0);
+        let e = self.fails.entry(fail_key(from.ip()), now_ms, 0);
         if now_ms.saturating_sub(e.since) >= window {
             e.since = now_ms;
             e.level = 0;
@@ -1917,6 +1955,7 @@ impl<A: Auth> Node<A> {
                 .unwrap_or(0),
             queued_events: self.events.len(),
             counters: self.counters,
+            config_problems: self.config_problems,
             connecting: self
                 .legs
                 .iter()

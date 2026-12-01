@@ -12,4 +12,5 @@ keywords = ["iax2", "allstarlink", "ham-radio", "no-std"]
 [dependencies]
 asterism-core = { path = "../asterism-core" }
 asterism-plugin-auth-asl-node = { path = "../asterism-plugin-auth-asl-node" }
+asterism-plugin-auth-asl-public = { path = "../asterism-plugin-auth-asl-public" }
 asterism-plugin-auth-iaxclient = { path = "../asterism-plugin-auth-iaxclient" }

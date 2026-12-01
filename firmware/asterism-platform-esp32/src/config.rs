@@ -42,8 +42,9 @@ pub struct DeviceConfig {
     /// `link_allowlist`, the inbound node lists and the MD5 client
     /// accounts. Its `Debug` shows usernames, never secrets.
     pub access: AccessConfig,
-    /// Why the access settings could not be used ([`DeviceConfig::check`]
-    /// refuses to start with them). Never holds a value.
+    /// An unusable `link_allowlist` ([`DeviceConfig::check`] refuses to
+    /// start with it). Never holds a value. Other unusable access settings
+    /// are in `access.problems`, and the node runs without them.
     pub access_error: Option<AccessProblem>,
     /// Add a local echo leg (test only).
     pub echo_test: bool,
@@ -96,9 +97,10 @@ pub enum ConfigProblem {
     BadNodeNumber,
     /// `iax_port` is 0.
     BadPort,
-    /// A node list (`link_allowlist`, `inbound_allow`, `inbound_deny`) or a
-    /// client account is unusable. The node refuses to start rather than
-    /// run with a weaker setting.
+    /// `link_allowlist` is set but unusable. The node refuses to start
+    /// rather than run unrestricted. (Unusable client accounts and inbound
+    /// lists do not stop the node: they fail closed one by one, see
+    /// [`AccessConfig::problems`].)
     Access(AccessProblem),
     /// `nodes` is not a valid static node table.
     BadNodeTable(TableError),

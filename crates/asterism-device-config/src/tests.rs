@@ -71,6 +71,7 @@ fn three_clients() -> AccessConfig {
             account("example-b", SECRET_B, false),
             account("example-c", SECRET_C, false),
         ],
+        ..AccessConfig::default()
     }
 }
 
@@ -81,6 +82,35 @@ fn call(username: &str) -> InboundCall<'_> {
         called_number: "123456",
         calling_number: "",
         calling_name: "",
+    }
+}
+
+fn table() -> asterism_core::StaticLookup {
+    let mut t = asterism_core::StaticLookup::new();
+    for n in ["123457", "123458", "123459"] {
+        t.insert(n, "192.0.2.10:4569".parse().unwrap());
+    }
+    t
+}
+
+fn node_call<'a>(from: &str, calling: &'a str) -> InboundCall<'a> {
+    InboundCall {
+        from: from.parse().unwrap(),
+        username: "radio",
+        called_number: "123456",
+        calling_number: calling,
+        calling_name: "",
+    }
+}
+
+fn accepted_node(d: AuthDecision) -> bool {
+    matches!(d, AuthDecision::Accept { .. })
+}
+
+fn md5_secret(chain: &AuthChain, u: &str) -> Secret {
+    match chain.decide(&call(u)) {
+        AuthDecision::Md5 { secret, .. } => secret,
+        other => panic!("clients are always challenged, got {other:?}"),
     }
 }
 
@@ -175,103 +205,203 @@ fn earlier_test_client_keys_still_work() {
     let e = c.to_nvs();
     assert!(e.iter().all(|(k, _)| !k.starts_with("test_")));
     assert_eq!(read(&Map::from_entries(e)).unwrap(), c);
-    // Same username as an account: refused.
+    // Same username as an account: both are disabled, nothing else.
     let dup = Map::default()
         .with("test_user", "example-a")
         .with("test_secret", SECRET_B)
         .with("cl0_user", "example-a")
-        .with("cl0_secret", SECRET_A);
+        .with("cl0_secret", SECRET_A)
+        .with("cl1_user", "example-c")
+        .with("cl1_secret", SECRET_C);
+    let c = read(&dup).unwrap();
+    assert_eq!(c.clients, vec![account("example-c", SECRET_C, false)]);
     assert_eq!(
-        read(&dup),
-        Err(AccessProblem::Client(
-            ClientSlot::Slot(0),
-            ClientProblem::DuplicateUsername
-        ))
+        c.problems,
+        vec![
+            AccessProblem::Client(
+                ClientSlot::LegacyTestClient,
+                ClientProblem::DuplicateUsername
+            ),
+            AccessProblem::Client(ClientSlot::Slot(0), ClientProblem::DuplicateUsername),
+        ]
     );
-    // A short test-client secret is now refused (it used to be a warning).
+    // A short test-client secret (only a warning before accounts existed)
+    // disables that client, with a message saying how to fix it; the node
+    // and the other accounts carry on.
     let short = Map::default()
         .with("test_user", "example-client")
-        .with("test_secret", "short-but-not-real");
+        .with("test_secret", "short-but-not-real")
+        .with("cl0_user", "example-a")
+        .with("cl0_secret", SECRET_A);
+    let c = read(&short).unwrap();
+    assert_eq!(c.clients, vec![account("example-a", SECRET_A, false)]);
     assert_eq!(
-        read(&short),
-        Err(AccessProblem::Client(
+        c.problems,
+        vec![AccessProblem::Client(
             ClientSlot::LegacyTestClient,
             ClientProblem::SecretLength
-        ))
+        )]
+    );
+    assert_eq!(
+        alloc::format!("{}", c.problems[0]),
+        "test client (test_user, test_secret) is disabled: its secret is not 24 to 128 \
+         characters long; re-run `provision` with a secret of at least 24 characters"
     );
 }
 
 #[test]
-fn client_problems() {
+fn client_problems_disable_only_that_client() {
+    // Slot 3 holds the entry under test; slots 0 and 5 are good accounts
+    // that must keep working whatever slot 3 holds.
     let one = |u: Option<&str>, s: Option<&str>| {
-        let mut m = Map::default();
+        let mut m = Map::default()
+            .with("cl0_user", "example-a")
+            .with("cl0_secret", SECRET_A)
+            .with("cl5_user", "example-c")
+            .with("cl5_secret", SECRET_C);
         if let Some(u) = u {
             m = m.with("cl3_user", u);
         }
         if let Some(s) = s {
             m = m.with("cl3_secret", s);
         }
-        read(&m).map(|c| c.clients.len())
+        let c = read(&m).expect("client problems never stop the node");
+        assert!(c.clients.iter().any(|a| a.username == "example-a"));
+        assert!(c.clients.iter().any(|a| a.username == "example-c"));
+        assert!(!c.inbound_refused);
+        match c.problems.as_slice() {
+            [] => Ok(c.clients.len()),
+            [AccessProblem::Client(ClientSlot::Slot(3), p)] => {
+                assert_eq!(c.clients.len(), 2, "the bad entry is left out");
+                Err(*p)
+            }
+            other => panic!("unexpected problems {other:?}"),
+        }
     };
-    let err = |p| Err(AccessProblem::Client(ClientSlot::Slot(3), p));
-    assert_eq!(one(Some("example-a"), None), err(ClientProblem::Incomplete));
-    assert_eq!(one(None, Some(SECRET_A)), err(ClientProblem::Incomplete));
+    use ClientProblem::*;
+    assert_eq!(one(Some("example-b"), None), Err(Incomplete));
+    assert_eq!(one(None, Some(SECRET_B)), Err(Incomplete));
     // Empty counts as unset (as it did for test_user), so not a username.
-    assert_eq!(
-        one(Some(""), Some(SECRET_A)),
-        err(ClientProblem::Incomplete)
-    );
-    assert_eq!(one(Some(""), Some("")), Ok(0));
+    assert_eq!(one(Some(""), Some(SECRET_B)), Err(Incomplete));
+    assert_eq!(one(Some(""), Some("")), Ok(2));
     for bad in ["has space", "a,b", "ünïcode", &"x".repeat(33)] {
-        assert_eq!(
-            one(Some(bad), Some(SECRET_A)),
-            err(ClientProblem::BadUsername),
-            "{bad:?}"
-        );
+        assert_eq!(one(Some(bad), Some(SECRET_B)), Err(BadUsername), "{bad:?}");
     }
     for reserved in RESERVED_USERNAMES {
-        assert_eq!(
-            one(Some(reserved), Some(SECRET_A)),
-            err(ClientProblem::ReservedUsername)
-        );
+        assert_eq!(one(Some(reserved), Some(SECRET_B)), Err(ReservedUsername));
     }
-    assert_eq!(one(Some("a.b_c-9"), Some(SECRET_A)), Ok(1));
-    assert_eq!(one(Some(&"x".repeat(32)), Some(SECRET_A)), Ok(1));
+    assert_eq!(one(Some("a.b_c-9"), Some(SECRET_B)), Ok(3));
+    assert_eq!(one(Some(&"x".repeat(32)), Some(SECRET_B)), Ok(3));
     // Secret length: 24 to 128.
-    let s23 = "s".repeat(23);
     assert_eq!(
-        one(Some("example-a"), Some(&s23)),
-        err(ClientProblem::SecretLength)
+        one(Some("example-b"), Some(&"s".repeat(23))),
+        Err(SecretLength)
     );
-    assert_eq!(one(Some("example-a"), Some(&"s".repeat(24))), Ok(1));
-    assert_eq!(one(Some("example-a"), Some(&"s".repeat(128))), Ok(1));
+    assert_eq!(one(Some("example-b"), Some(&"s".repeat(24))), Ok(3));
+    assert_eq!(one(Some("example-b"), Some(&"s".repeat(128))), Ok(3));
     assert_eq!(
-        one(Some("example-a"), Some(&"s".repeat(129))),
-        err(ClientProblem::SecretLength)
+        one(Some("example-b"), Some(&"s".repeat(129))),
+        Err(SecretLength)
     );
     for bad in [
         "example secret not real 0001",
         "example-secret-not-real-0001\t",
         "example-secret-not-real-é001",
     ] {
-        assert_eq!(
-            one(Some("example-a"), Some(bad)),
-            err(ClientProblem::SecretCharacters)
-        );
+        assert_eq!(one(Some("example-b"), Some(bad)), Err(SecretCharacters));
     }
-    // Duplicate usernames across slots.
+}
+
+/// The coordinator's case: one bad client among three. The other two are
+/// challenged with their own secrets and keep their command rights; the
+/// bad one is challenged like an unknown username, so its secret opens
+/// nothing; node links are unaffected.
+#[test]
+fn one_bad_client_among_three_leaves_the_other_two_working() {
     let m = Map::default()
         .with("cl0_user", "example-a")
         .with("cl0_secret", SECRET_A)
-        .with("cl1_user", "example-a")
-        .with("cl1_secret", SECRET_B);
+        .with_u8("cl0_cmd", 1)
+        .with("cl1_user", "example-b")
+        .with("cl1_secret", "example-short-not-real")
+        .with("cl2_user", "example-c")
+        .with("cl2_secret", SECRET_C);
+    let c = read(&m).unwrap();
+    assert_eq!(c.problems.len(), 1);
+    assert!(!c.inbound_refused);
+    let (chain, policy) = c
+        .auth_chain("123456", true, table(), Arc::new(OwnPublicIp::new()), 7)
+        .unwrap();
     assert_eq!(
-        read(&m),
-        Err(AccessProblem::Client(
-            ClientSlot::Slot(1),
-            ClientProblem::DuplicateUsername
-        ))
+        md5_secret(&chain, "example-a").as_bytes(),
+        SECRET_A.as_bytes()
     );
+    assert_eq!(
+        md5_secret(&chain, "example-c").as_bytes(),
+        SECRET_C.as_bytes()
+    );
+    assert_ne!(
+        md5_secret(&chain, "example-b").as_bytes(),
+        b"example-short-not-real"
+    );
+    assert!(policy.allows("example-a"));
+    assert!(!policy.allows("example-b") && !policy.allows("example-c"));
+    assert!(accepted_node(
+        chain.decide(&node_call("192.0.2.10:4569", "123457"))
+    ));
+    assert!(c.summary().ends_with("1 configuration problem(s)"));
+}
+
+/// The coordinator's case: a bad deny list refuses every inbound node link,
+/// including nodes on the allow list, while clients still connect.
+#[test]
+fn a_bad_inbound_list_refuses_every_inbound_link_but_not_clients() {
+    for (k, v) in [("in_deny", "123458,not-a-node"), ("in_allow", "")] {
+        let m = Map::default()
+            .with("in_allow", "123457")
+            .with(k, v)
+            .with("cl0_user", "example-a")
+            .with("cl0_secret", SECRET_A);
+        let c = read(&m).unwrap();
+        assert!(c.inbound_refused, "{k}");
+        assert_eq!(c.problems, vec![AccessProblem::BadNodeList(k)]);
+        let (chain, _) = c
+            .auth_chain("123456", true, table(), Arc::new(OwnPublicIp::new()), 7)
+            .unwrap();
+        // 123457 is on the allow list and resolves to the address it calls
+        // from: still refused.
+        for caller in ["123457", "123458", "123459"] {
+            assert!(
+                matches!(
+                    chain.decide(&node_call("192.0.2.10:4569", caller)),
+                    AuthDecision::Reject { .. }
+                ),
+                "{k}: {caller}"
+            );
+        }
+        assert_eq!(
+            md5_secret(&chain, "example-a").as_bytes(),
+            SECRET_A.as_bytes()
+        );
+        assert!(c.summary().contains("ALL REFUSED"));
+        // Re-encoding keeps it refused.
+        assert!(
+            read(&Map::from_entries(c.to_nvs()))
+                .unwrap()
+                .inbound_refused
+        );
+    }
+    // The same lists, valid: 123457 links in.
+    let m = Map::default()
+        .with("in_allow", "123457")
+        .with("in_deny", "123458");
+    let (chain, _) = read(&m)
+        .unwrap()
+        .auth_chain("123456", true, table(), Arc::new(OwnPublicIp::new()), 7)
+        .unwrap();
+    assert!(accepted_node(
+        chain.decide(&node_call("192.0.2.10:4569", "123457"))
+    ));
 }
 
 #[test]
@@ -280,8 +410,9 @@ fn problems_never_show_values() {
     let m = Map::default()
         .with("cl0_user", "example-a")
         .with("cl0_secret", short);
-    let p = read(&m).unwrap_err();
-    let shown = alloc::format!("{p} {p:?}");
+    let c = read(&m).unwrap();
+    let p = c.problems[0];
+    let shown = alloc::format!("{p} {p:?} {c:?} {}", c.summary());
     assert!(!shown.contains(short), "{shown}");
     assert!(shown.contains("cl0"));
     // Debug of a config and of the values to write hides the secrets.
@@ -301,7 +432,18 @@ fn node_lists_must_be_node_numbers() {
         ("in_deny", "inbound_deny"),
     ] {
         for bad in ["", " , ", "12345a", "123456,x", "12345678901"] {
-            let p = read(&Map::default().with(k, bad)).unwrap_err();
+            let p = match read(&Map::default().with(k, bad)) {
+                // link_allowlist keeps its behaviour: the node does not start.
+                Err(p) => {
+                    assert_eq!(k, "link_allow");
+                    p
+                }
+                Ok(c) => {
+                    assert!(c.inbound_refused, "{k}={bad:?}");
+                    assert_eq!(c.problems.len(), 1);
+                    c.problems[0]
+                }
+            };
             assert_eq!(p, AccessProblem::BadNodeList(k), "{k}={bad:?}");
             assert!(alloc::format!("{p}").starts_with(name));
         }

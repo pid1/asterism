@@ -20,10 +20,20 @@
 //! | `cl<N>_cmd` | u8 | 1 if it may run DTMF commands; default 0 |
 //! | `test_user`, `test_secret`, `test_may_cmd` | string, string, u8 | The single test client of earlier provisioning; still read, as one more account |
 //!
-//! A slot with a username and no secret (or the reverse), an invalid
-//! username or secret, a username used twice, or a list that is not node
-//! numbers is an [`AccessProblem`]; the firmware refuses to start with one
-//! rather than run with a weaker setting. Problems never contain a secret.
+//! ## Unusable settings fail closed, one item at a time
+//!
+//! A bad setting never takes the whole node offline, and never opens it:
+//!
+//! - a client account with a username and no secret (or the reverse), an
+//!   invalid username or secret, or a username used twice is **disabled**
+//!   (both accounts, for a duplicate); every other account keeps working;
+//! - an `in_allow` or `in_deny` that is not a list of node numbers refuses
+//!   **every** inbound node link (never "ignore the list");
+//! - a bad `link_allow` is the exception: [`AccessConfig::read`] returns it
+//!   as an error and the firmware does not start, as before.
+//!
+//! Each problem is an [`AccessProblem`] in [`AccessConfig::problems`] for
+//! the platform to log once and count. Problems never contain a secret.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -36,10 +46,15 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
 
-use asterism_core::lookup::is_node_number;
-use asterism_core::{LegRole, Secret};
-use asterism_plugin_auth_asl_node::AslNodeConfig;
-use asterism_plugin_auth_iaxclient::{ClientEntry, ConfigError, IaxClientAuth};
+use alloc::boxed::Box;
+use alloc::sync::Arc;
+use alloc::vec;
+
+use asterism_core::lookup::{is_node_number, NodeLookup};
+use asterism_core::{Auth, AuthChain, DenyAll, LegRole, Secret};
+use asterism_plugin_auth_asl_node::{AslNodeAuth, AslNodeConfig, OwnPublicIp};
+use asterism_plugin_auth_asl_public::AslPublicAuth;
+use asterism_plugin_auth_iaxclient::{ClientEntry, CommandPolicy, ConfigError, IaxClientAuth};
 
 /// Client account slots (`cl0_*` to `cl7_*`).
 pub const MAX_CLIENTS: usize = 8;
@@ -178,32 +193,49 @@ impl fmt::Display for ClientProblem {
                 "username must be 1 to 32 letters, digits, `.`, `_` or `-`"
             }
             ClientProblem::ReservedUsername => "username must not be `radio` or `allstar-public`",
-            ClientProblem::SecretLength => "secret must be 24 to 128 characters",
+            ClientProblem::SecretLength => "its secret is not 24 to 128 characters long",
             ClientProblem::SecretCharacters => "secret must be printable ASCII without spaces",
             ClientProblem::DuplicateUsername => "username is used by another account",
         })
     }
 }
 
-/// Why the access settings cannot be used. Never holds a value.
+/// An unusable access setting and what was done about it. Never holds a
+/// value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccessProblem {
     /// `link_allow`, `in_allow` or `in_deny` (the NVS key) is set but is
-    /// not a non-empty list of node numbers.
+    /// not a non-empty list of node numbers. For `in_allow` and `in_deny`
+    /// every inbound node link is refused; for `link_allow` the node does
+    /// not start.
     BadNodeList(&'static str),
-    /// A client account is unusable.
+    /// A client account is unusable and disabled.
     Client(ClientSlot, ClientProblem),
 }
 
 impl fmt::Display for AccessProblem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            AccessProblem::BadNodeList(k) => write!(
+            AccessProblem::BadNodeList(k) if *k == key::LINK_ALLOWLIST => write!(
                 f,
                 "{} must be comma-separated node numbers; run `provision`",
                 setting_name(k)
             ),
-            AccessProblem::Client(slot, p) => write!(f, "{slot}: {p}; run `provision`"),
+            AccessProblem::BadNodeList(k) => write!(
+                f,
+                "{} is not a list of node numbers: every inbound node link is refused until \
+                 you fix it and re-run `provision`",
+                setting_name(k)
+            ),
+            AccessProblem::Client(slot, ClientProblem::SecretLength) => write!(
+                f,
+                "{slot} is disabled: {}; re-run `provision` with a secret of at least \
+                 {MIN_SECRET_LEN} characters",
+                ClientProblem::SecretLength
+            ),
+            AccessProblem::Client(slot, p) => {
+                write!(f, "{slot} is disabled: {p}; fix it and re-run `provision`")
+            }
         }
     }
 }
@@ -228,9 +260,14 @@ pub struct AccessConfig {
     pub inbound_allow: Option<Vec<String>>,
     /// `inbound_deny`: these nodes may never link in.
     pub inbound_deny: Vec<String>,
-    /// MD5 client accounts, at most [`MAX_CLIENTS`] plus the earlier test
-    /// client.
+    /// The usable MD5 client accounts, at most [`MAX_CLIENTS`] plus the
+    /// earlier test client. Disabled ones are not here.
     pub clients: Vec<ClientAccount>,
+    /// `inbound_allow` or `inbound_deny` was unusable: every inbound node
+    /// link is refused.
+    pub inbound_refused: bool,
+    /// What was unusable (each once), for the log and the status line.
+    pub problems: Vec<AccessProblem>,
 }
 
 /// Splits a node list on commas and whitespace. Entries that are not node
@@ -321,52 +358,79 @@ fn read_client<S: Store>(
 }
 
 impl AccessConfig {
-    /// Reads and checks the settings. The outer `Err` is a store error;
-    /// the inner one a setting the node must not run with.
+    /// Reads and checks the settings, failing closed item by item (see the
+    /// crate docs): unusable accounts are left out, an unusable inbound
+    /// list sets [`AccessConfig::inbound_refused`], and each is recorded in
+    /// [`AccessConfig::problems`]. The outer `Err` is a store error; the
+    /// inner one an unusable `link_allowlist`, which the node must not
+    /// start with.
     pub fn read<S: Store>(s: &S) -> Result<Result<AccessConfig, AccessProblem>, S::Error> {
-        let mut c = AccessConfig::default();
-        macro_rules! take {
-            ($e:expr) => {
-                match $e? {
-                    Ok(v) => v,
-                    Err(p) => return Ok(Err(p)),
-                }
-            };
+        let link_allowlist = match read_list(s, key::LINK_ALLOWLIST)? {
+            Ok(l) => l,
+            Err(p) => return Ok(Err(p)),
+        };
+        let mut c = AccessConfig {
+            link_allowlist,
+            ..AccessConfig::default()
+        };
+        match read_list(s, key::INBOUND_ALLOW)? {
+            Ok(l) => c.inbound_allow = l,
+            Err(p) => c.refuse_inbound(p),
         }
-        c.link_allowlist = take!(read_list(s, key::LINK_ALLOWLIST));
-        c.inbound_allow = take!(read_list(s, key::INBOUND_ALLOW));
-        c.inbound_deny = take!(read_list(s, key::INBOUND_DENY)).unwrap_or_default();
-        let mut found: Vec<(ClientSlot, ClientAccount)> = Vec::new();
-        if let Some(a) = take!(read_client(
-            s,
+        match read_list(s, key::INBOUND_DENY)? {
+            Ok(l) => c.inbound_deny = l.unwrap_or_default(),
+            Err(p) => c.refuse_inbound(p),
+        }
+        let mut slots = vec![(
             ClientSlot::LegacyTestClient,
-            key::LEGACY_TEST_USER,
-            key::LEGACY_TEST_SECRET,
-            key::LEGACY_TEST_MAY_CMD,
-        )) {
-            found.push((ClientSlot::LegacyTestClient, a));
-        }
+            String::from(key::LEGACY_TEST_USER),
+            String::from(key::LEGACY_TEST_SECRET),
+            String::from(key::LEGACY_TEST_MAY_CMD),
+        )];
         for n in 0..MAX_CLIENTS {
-            let slot = ClientSlot::Slot(n);
-            let (u, sec, cmd) = (
+            slots.push((
+                ClientSlot::Slot(n),
                 key::client_user(n),
                 key::client_secret(n),
                 key::client_cmd(n),
-            );
-            if let Some(a) = take!(read_client(s, slot, &u, &sec, &cmd)) {
-                found.push((slot, a));
+            ));
+        }
+        let mut found: Vec<(ClientSlot, ClientAccount)> = Vec::new();
+        for (slot, u, sec, cmd) in &slots {
+            match read_client(s, *slot, u, sec, cmd)? {
+                Ok(Some(a)) => found.push((*slot, a)),
+                Ok(None) => {}
+                Err(p) => c.problems.push(p),
             }
         }
-        for (i, (slot, a)) in found.iter().enumerate() {
-            if found[..i].iter().any(|(_, o)| o.username == a.username) {
-                return Ok(Err(AccessProblem::Client(
+        // A username on two accounts: which secret was meant is unknown,
+        // so both are disabled.
+        let dup = |a: &ClientAccount| {
+            found
+                .iter()
+                .filter(|(_, o)| o.username == a.username)
+                .count()
+                > 1
+        };
+        for (slot, a) in &found {
+            if dup(a) {
+                c.problems.push(AccessProblem::Client(
                     *slot,
                     ClientProblem::DuplicateUsername,
-                )));
+                ));
             }
         }
-        c.clients = found.into_iter().map(|(_, a)| a).collect();
+        c.clients = found
+            .iter()
+            .filter(|(_, a)| !dup(a))
+            .map(|(_, a)| a.clone())
+            .collect();
         Ok(Ok(c))
+    }
+
+    fn refuse_inbound(&mut self, p: AccessProblem) {
+        self.inbound_refused = true;
+        self.problems.push(p);
     }
 
     /// The keys and values that [`AccessConfig::read`] reads back as this
@@ -379,7 +443,10 @@ impl AccessConfig {
         if let Some(l) = &self.link_allowlist {
             v.push((key::LINK_ALLOWLIST.to_string(), list(l)));
         }
-        if let Some(l) = &self.inbound_allow {
+        if self.inbound_refused {
+            // Reads back as unusable again: refusing stays refusing.
+            v.push((key::INBOUND_ALLOW.to_string(), NvsValue::Str(String::new())));
+        } else if let Some(l) = &self.inbound_allow {
             v.push((key::INBOUND_ALLOW.to_string(), list(l)));
         }
         if !self.inbound_deny.is_empty() {
@@ -396,14 +463,49 @@ impl AccessConfig {
 
     /// Settings of the `asl-node` plugin for this node: `link_allowlist`
     /// first, then the deny list, then the allow list
-    /// ([`AslNodeConfig::list_check`]), the source-IP check on.
+    /// ([`AslNodeConfig::list_check`]), the source-IP check on. With
+    /// [`AccessConfig::inbound_refused`] the allow list is empty, so every
+    /// inbound node link is refused.
     pub fn asl_node_config(&self, node_number: &str, allow_same_nat: bool) -> AslNodeConfig {
         let mut c = AslNodeConfig::new(node_number);
         c.allow_same_nat = allow_same_nat;
         c.link_allowlist = self.link_allowlist.clone();
-        c.allow = self.inbound_allow.clone();
+        c.allow = if self.inbound_refused {
+            Some(Vec::new())
+        } else {
+            self.inbound_allow.clone()
+        };
         c.deny = self.inbound_deny.clone();
         c
+    }
+
+    /// The device's whole auth chain: `asl-public`, `asl-node` with these
+    /// lists (and `own_public` for the same-NAT rule), `iaxclient` with the
+    /// usable accounts if there are any, then [`DenyAll`]. Also returns
+    /// which accounts may run DTMF commands. `seed` must come from the
+    /// platform's RNG.
+    pub fn auth_chain<L: NodeLookup + Send + 'static>(
+        &self,
+        node_number: &str,
+        allow_same_nat: bool,
+        lookup: L,
+        own_public: Arc<OwnPublicIp>,
+        seed: u64,
+    ) -> Result<(AuthChain, CommandPolicy), ConfigError> {
+        let node = AslNodeAuth::new(self.asl_node_config(node_number, allow_same_nat), lookup)
+            .with_own_public_ip(own_public);
+        let mut chain: Vec<Box<dyn Auth + Send>> =
+            vec![Box::new(AslPublicAuth::new(node_number)), Box::new(node)];
+        let policy = match self.iaxclient_auth(seed)? {
+            Some(a) => {
+                let p = a.command_policy();
+                chain.push(Box::new(a));
+                p
+            }
+            None => CommandPolicy::default(),
+        };
+        chain.push(Box::new(DenyAll));
+        Ok((AuthChain(chain), policy))
     }
 
     /// The `iaxclient` plugin with every account, transceive, each with
@@ -447,15 +549,26 @@ impl AccessConfig {
                 .collect::<Vec<_>>()
                 .join(", ")
         };
+        let inbound = if self.inbound_refused {
+            "ALL REFUSED (configuration problem)".to_string()
+        } else {
+            format!(
+                "deny {}, allow {}",
+                if self.inbound_deny.is_empty() {
+                    "none".to_string()
+                } else {
+                    self.inbound_deny.join(",")
+                },
+                list(&self.inbound_allow, "any"),
+            )
+        };
+        let problems = match self.problems.len() {
+            0 => String::new(),
+            n => format!("; {n} configuration problem(s)"),
+        };
         format!(
-            "inbound node links: link_allowlist {}, deny {}, allow {}; client accounts: {clients}",
+            "inbound node links: link_allowlist {}, {inbound}; client accounts: {clients}{problems}",
             list(&self.link_allowlist, "unset"),
-            if self.inbound_deny.is_empty() {
-                "none".to_string()
-            } else {
-                self.inbound_deny.join(",")
-            },
-            list(&self.inbound_allow, "any"),
         )
     }
 }

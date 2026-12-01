@@ -100,6 +100,9 @@ pub struct NodeSetup {
     /// Which client accounts may run DTMF commands (from the `iaxclient`
     /// plugin); every other client leg may not.
     pub command_policy: CommandPolicy,
+    /// Unusable access settings found at start (logged already), for the
+    /// status snapshot.
+    pub config_problems: u32,
     /// This node's public address as the registration server saw it (for
     /// noting same-NAT links in the log).
     pub own_public: Arc<OwnPublicIp>,
@@ -599,6 +602,7 @@ fn run(setup: NodeSetup, socket: UdpSocket) -> io::Result<()> {
         None
     };
     node.set_lookup(Box::new(setup.lookup.clone()));
+    node.set_config_problems(setup.config_problems);
     let shared = setup.stats;
     let mut r = Runner {
         socket,
