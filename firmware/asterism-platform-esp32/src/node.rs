@@ -666,6 +666,14 @@ fn run(setup: NodeSetup, socket: UdpSocket) -> io::Result<()> {
                 next_tick_us = now_us + TICK_US;
             }
             r.poll_validations(now_ms);
+            // Maintenance (an update, a Bluetooth window): refuse new calls
+            // and links while it asks, and report what is still up.
+            crate::maintenance::LOCK.node_sync(|refuse| {
+                if r.node.refusing_new() != refuse {
+                    r.node.set_refuse_new(refuse);
+                }
+                u32::try_from(r.node.active_calls()).unwrap_or(u32::MAX)
+            });
             r.drain_events();
             if r.lookup.take_done() > 0 || !r.pending_node_auth.is_empty() {
                 r.retry_node_auth(now_ms);

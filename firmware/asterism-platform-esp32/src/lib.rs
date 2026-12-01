@@ -23,6 +23,7 @@ pub mod config;
 pub mod events;
 pub mod https;
 pub mod lookup;
+pub mod maintenance;
 pub mod node;
 pub mod registration;
 pub mod sys;
@@ -322,6 +323,17 @@ impl Running {
                 c.blocked,
                 snap.config_problems,
             );
+            if let Some(what) = maintenance::current() {
+                info!(
+                    "status: maintenance: {} in progress{}",
+                    what.describe(),
+                    if snap.refusing_new {
+                        "; new calls and links refused"
+                    } else {
+                        ""
+                    }
+                );
+            }
             for (leg, node) in &snap.connecting {
                 info!("status: {leg} link to node {node}: connecting");
             }

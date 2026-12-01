@@ -124,6 +124,11 @@ purpose. To report a vulnerability, see [SECURITY.md](../SECURITY.md).
   signed or not, while its admin password is the default.
 - **No anti-rollback.** An admin can install an older signed release after
   confirming; nothing stops that, by design (no eFuses).
+- **No new calls during an update.** An update starts only when no call or
+  link is up, and the node refuses new calls and links (a REJECT saying
+  maintenance is in progress) until it ends, 15 minutes at most. Someone
+  who can start updates can therefore keep the node unreachable for that
+  long, once per update; the web UI needs the admin password for that.
 
 ## What is not protected yet
 

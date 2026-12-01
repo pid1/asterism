@@ -29,6 +29,7 @@ asterism-plugin-webui-esp32 = { path = "asterism-plugin-webui-esp32" }
 asterism-core = { path = "../crates/asterism-core" }
 asterism-device-config = { path = "../crates/asterism-device-config" }
 asterism-plugin-announce = { path = "../crates/asterism-plugin-announce" }
+asterism-maintenance = { path = "../crates/asterism-maintenance" }
 asterism-plugin-auth-asl-node = { path = "../crates/asterism-plugin-auth-asl-node" }
 asterism-plugin-auth-asl-public = { path = "../crates/asterism-plugin-auth-asl-public" }
 asterism-plugin-auth-iaxclient = { path = "../crates/asterism-plugin-auth-iaxclient" }

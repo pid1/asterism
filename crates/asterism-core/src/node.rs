@@ -291,6 +291,11 @@ pub const Q850_CALL_REJECTED: u8 = 21;
 pub const Q850_NOT_SUBSCRIBED: u8 = 50;
 /// CAUSE text for authentication failures (as observed from ASL3).
 pub const CAUSE_NO_AUTHORITY: &str = "No authority found";
+/// Q.850 cause 41, temporary failure: the node refuses new calls for
+/// maintenance ([`Node::set_refuse_new`]).
+pub const Q850_TEMPORARY_FAILURE: u8 = 41;
+/// The cause text sent with that REJECT.
+pub const CAUSE_MAINTENANCE: &str = "Maintenance in progress, try again later";
 /// Q.850 cause 34, no circuit/channel available (bridge full).
 pub const Q850_NO_CIRCUIT: u8 = 34;
 /// Q.850 cause 58, bearer capability not presently available (no μ-law).
@@ -376,6 +381,10 @@ pub enum CallRejectReason {
     LegLimit,
     /// The caller does not offer μ-law.
     Codec,
+    /// The node is refusing new calls and links for maintenance (a
+    /// firmware update or a Bluetooth onboarding window):
+    /// [`Node::set_refuse_new`].
+    Maintenance,
 }
 
 /// Something the platform may want to log or act on.
@@ -588,6 +597,9 @@ pub struct StatusSnapshot {
     /// Settings problems the platform reported ([`Node::set_config_problems`]),
     /// for a display to say "configuration problem". 0 when all is well.
     pub config_problems: u32,
+    /// New calls and links are refused for maintenance
+    /// ([`Node::set_refuse_new`]).
+    pub refusing_new: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -919,6 +931,7 @@ pub struct Node<A: Auth> {
     pending_cmds: Vec<dtmf::PendingCommand>,
     config_problems: u32,
     announcer: Option<crate::announce::Announcer>,
+    refuse_new: bool,
 }
 
 impl<A: Auth> core::fmt::Debug for Node<A> {
@@ -959,6 +972,7 @@ impl<A: Auth> Node<A> {
             pending_cmds: Vec::new(),
             config_problems: 0,
             announcer: None,
+            refuse_new: false,
         }
     }
 
@@ -1004,6 +1018,27 @@ impl<A: Auth> Node<A> {
     /// The Auth plugin.
     pub fn auth(&self) -> &A {
         &self.auth
+    }
+
+    /// While `on`, every new inbound call and node link is refused (a
+    /// stateless REJECT, cause "maintenance", [`CallRejectReason::Maintenance`])
+    /// and no outbound link is placed ([`ConnectError::Maintenance`]). Calls
+    /// and links already up are not touched. For maintenance that must not
+    /// run while anyone is connected (a firmware update, a Bluetooth
+    /// onboarding window).
+    pub fn set_refuse_new(&mut self, on: bool) {
+        self.refuse_new = on;
+    }
+
+    /// Whether new calls and links are being refused.
+    pub fn refusing_new(&self) -> bool {
+        self.refuse_new
+    }
+
+    /// Calls, links and call setups in progress (any state but dead), plus
+    /// link commands waiting for a node lookup. Zero means the node is idle.
+    pub fn active_calls(&self) -> usize {
+        self.legs.iter().filter(|l| !l.call.is_dead()).count() + self.pending_cmds.len()
     }
 
     /// Takes the oldest pending event.
@@ -1366,6 +1401,14 @@ impl<A: Auth> Node<A> {
             self.emit(Event::CallRejected {
                 from,
                 reason: CallRejectReason::Codec,
+            });
+            return;
+        }
+        if self.refuse_new {
+            stateless_reject(out, CAUSE_MAINTENANCE, Q850_TEMPORARY_FAILURE);
+            self.emit(Event::CallRejected {
+                from,
+                reason: CallRejectReason::Maintenance,
             });
             return;
         }
@@ -2010,6 +2053,7 @@ impl<A: Auth> Node<A> {
                         .map(|o| (LegId(l.call.local_call), o.node.clone()))
                 })
                 .collect(),
+            refusing_new: self.refuse_new,
         }
     }
 }

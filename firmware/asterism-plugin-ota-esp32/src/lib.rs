@@ -15,12 +15,21 @@
 //! |---|---|
 //! | [`Ota::status`] | Running version, board, signing key (and whether it is the development key), whether the running image is still unconfirmed, the update phase with progress, the last result, auto-update on/off and when it next checks |
 //! | [`Ota::begin_upload`]`(gate, options)` | Starts an upload; returns an [`Upload`] |
-//! | [`Upload::write`]`(chunk)` | The next bytes of the uploaded file, any size, in order. Blocks while the slot catches up (and while a call is up, up to 10 minutes) |
+//! | [`Upload::write`]`(chunk)` | The next bytes of the uploaded file, any size, in order. Blocks while the slot catches up |
 //! | [`Upload::finish`] | The file has ended: verifies and, if good, makes the new image the one that boots next. Returns the new version |
 //! | [`Upload::abort`] (or drop) | Cancels; nothing boots differently |
 //! | [`Ota::fetch_latest`]`(gate, options)` | Fetches and installs the latest GitHub release for this board in the background; follow it with [`Ota::status`] |
 //! | [`Ota::restart`]`(gate)` | Restarts into the installed update (refused while a call is up) |
 //! | [`Ota::auto_update`] / [`Ota::set_auto_update`]`(gate, on)` | The daily unattended update, off by default |
+//!
+//! Every update (upload, fetch, unattended, `ota_url`) holds the board's
+//! maintenance lock (`asterism_platform_esp32::maintenance`) from start to
+//! end. It starts only while no call, link or call setup is up
+//! ([`Refusal::CallInProgress`]) and no Bluetooth onboarding window or web
+//! UI settings save is running ([`OtaError::Maintenance`]); while it runs,
+//! the node refuses new calls and links, so writing never has to wait for
+//! one. An update that has not finished within 15 minutes of starting is
+//! abandoned.
 //!
 //! [`Options`] carries the admin's explicit choices: `allow_older` (the UI
 //! warned that the image is older and the admin confirmed) and
@@ -40,9 +49,9 @@
 //! hook ([`Ota::each_second`]). An update runs on a transient `ota` thread
 //! (core 0, priority 3, 12 KB stack in internal RAM, as flash writes
 //! require) that exits when the update ends. Image bytes are written in
-//! 4 KB pieces, one sector erase at a time, and never while a call or link
-//! is up: an erase stalls the other core (the node's 20 ms tick) for tens of
-//! milliseconds.
+//! 4 KB pieces, one sector erase at a time. No call or link is up while
+//! they are (see the maintenance lock above): an erase stalls the other
+//! core (the node's 20 ms tick) for tens of milliseconds.
 
 pub mod boot;
 mod http;
@@ -52,6 +61,7 @@ use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use asterism_platform_esp32::maintenance::{self, Activity, Busy, Guard};
 use asterism_platform_esp32::sys::{self as psys, spawn, StackIn, ThreadSpec};
 use asterism_platform_esp32::StatusFeed;
 use asterism_plugin_ota::fetch::{self, RedirectPolicy};
@@ -81,12 +91,11 @@ const NAMESPACE: &str = "ota";
 const CONFIG_NAMESPACE: &str = asterism_platform_esp32::config::NAMESPACE;
 /// Bytes per slot write (one flash sector).
 const PIECE: usize = 4096;
-/// How long a manual update waits for a call to end before giving up.
-const CALL_WAIT: Duration = Duration::from_secs(10 * 60);
 /// How long an upload may go quiet before it is abandoned.
 const UPLOAD_IDLE: Duration = Duration::from_secs(60);
-/// The sink error used when a call comes up mid-update.
-const ERR_CALL: i32 = -1;
+/// The longest an update may hold the maintenance lock (and keep new
+/// calls out): the fetch deadline, for uploads too.
+const UPDATE_DEADLINE: Duration = Duration::from_millis(fetch::DOWNLOAD_DEADLINE_MS);
 
 /// Where an update stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,11 +110,6 @@ pub enum Phase {
         received: u64,
         /// Bytes expected.
         total: Option<u64>,
-    },
-    /// Waiting for a call to end before writing more.
-    Paused {
-        /// Bytes received.
-        received: u64,
     },
     /// Installed; boots on the next restart.
     Installed {
@@ -150,8 +154,11 @@ pub struct Status {
 /// Why an update call failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OtaError {
-    /// The call is not allowed (gate, call up, busy).
+    /// The call is not allowed (gate, call up, another update).
     Refused(Refusal),
+    /// A Bluetooth onboarding window or a web UI settings save is running
+    /// (the maintenance lock); try again when it ends.
+    Maintenance(Busy),
     /// The running image has not passed its self-test yet; an update now
     /// would overwrite the only known-good image.
     Unconfirmed,
@@ -165,11 +172,9 @@ impl std::fmt::Display for OtaError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             OtaError::Refused(r) => write!(f, "{r}"),
+            OtaError::Maintenance(b) => write!(f, "{b}"),
             OtaError::Unconfirmed => {
                 f.write_str("the running firmware is new and still running its self-test; try again in a few minutes")
-            }
-            OtaError::Update(Error::Sink(SinkError(ERR_CALL))) => {
-                f.write_str("a call came up during the update; stopped (nothing changed)")
             }
             OtaError::Update(e) => write!(f, "{e}"),
             OtaError::Failed(s) => f.write_str(s),
@@ -283,43 +288,17 @@ impl Inner {
     }
 }
 
-/// Writes image bytes to the slot in 4 KB pieces, never while a call is up.
-struct Writer<'a> {
+/// Writes image bytes to the slot in 4 KB pieces. No call is up: the
+/// update holds the maintenance lock, which keeps new ones out.
+struct Writer {
     slot: Slot,
-    inner: &'a Inner,
-    unattended: bool,
     received: u64,
     total: Option<u64>,
 }
 
-impl Writer<'_> {
-    fn wait_for_quiet(&mut self) -> Result<(), SinkError> {
-        if !calls_up(&self.inner.feed) {
-            return Ok(());
-        }
-        if self.unattended {
-            return Err(SinkError(ERR_CALL));
-        }
-        info!("update: a call is up; writing paused until it ends");
-        self.inner.set_phase(Phase::Paused {
-            received: self.received,
-        });
-        let until = Instant::now() + CALL_WAIT;
-        while calls_up(&self.inner.feed) {
-            if Instant::now() > until {
-                return Err(SinkError(ERR_CALL));
-            }
-            std::thread::sleep(Duration::from_millis(500));
-        }
-        info!("update: calls have ended; writing again");
-        Ok(())
-    }
-}
-
-impl Sink for Writer<'_> {
+impl Sink for Writer {
     fn write(&mut self, data: &[u8]) -> Result<(), SinkError> {
         for piece in data.chunks(PIECE) {
-            self.wait_for_quiet()?;
             self.slot.write(piece).map_err(SinkError)?;
             // Let lower-priority work on core 0 run between sector writes.
             std::thread::sleep(Duration::from_millis(2));
@@ -332,7 +311,7 @@ impl Sink for Writer<'_> {
 struct Job<'a> {
     inner: &'a Inner,
     session: Session,
-    writer: Writer<'a>,
+    writer: Writer,
     error: Option<Error>,
 }
 
@@ -407,8 +386,17 @@ enum Msg {
     Finish(SyncSender<Result<Option<String>, OtaError>>),
 }
 
-fn run_job(inner: &Inner, source: Source, gate: Gate, options: Options, input: Input) {
+fn run_job(
+    inner: &Inner,
+    source: Source,
+    gate: Gate,
+    options: Options,
+    input: Input,
+    guard: Guard<'static>,
+) {
     let result = run_job_inner(inner, source, gate, options, input);
+    // New calls and links are let in again.
+    drop(guard);
     let restart = match &result {
         Ok(Some(v)) => {
             inner.set_last(&format!(
@@ -461,15 +449,20 @@ fn run_job_inner(
         session,
         writer: Writer {
             slot,
-            inner,
-            unattended: source == Source::Unattended,
             received: 0,
             total: None,
         },
         error: None,
     };
+    let deadline = Instant::now() + UPDATE_DEADLINE;
     match input {
         Input::Upload(rx) => loop {
+            if Instant::now() > deadline {
+                return Err(OtaError::Failed(format!(
+                    "the upload took longer than {} minutes; cancelled",
+                    UPDATE_DEADLINE.as_secs() / 60
+                )));
+            }
             match rx.recv_timeout(UPLOAD_IDLE) {
                 Ok(Msg::Data(d)) => {
                     if let Err(e) = job.feed(&d) {
@@ -659,15 +652,24 @@ impl Ota {
         }
     }
 
-    /// Claims the updater for a new job, after the common checks.
-    fn claim(&self, source: Source, gate: Gate, options: Options) -> Result<(), OtaError> {
+    /// Claims the updater for a new job, after the common checks: takes the
+    /// maintenance lock, which needs the node idle and from now on refuses
+    /// new calls and links. The guard goes to the job.
+    fn claim(
+        &self,
+        source: Source,
+        gate: Gate,
+        options: Options,
+    ) -> Result<Guard<'static>, OtaError> {
         asterism_plugin_ota::authorize(source, gate, options).map_err(OtaError::Refused)?;
         if self.inner.boot.pending() {
             return Err(OtaError::Unconfirmed);
         }
-        if calls_up(&self.inner.feed) {
-            return Err(OtaError::Refused(Refusal::CallInProgress));
-        }
+        let guard = maintenance::begin(Activity::Update).map_err(|b| match b {
+            Busy::CallUp => OtaError::Refused(Refusal::CallInProgress),
+            Busy::Other(Activity::Update) => OtaError::Refused(Refusal::Busy),
+            other => OtaError::Maintenance(other),
+        })?;
         let mut s = self
             .inner
             .state
@@ -681,7 +683,7 @@ impl Ota {
             received: 0,
             total: None,
         };
-        Ok(())
+        Ok(guard)
     }
 
     fn release(&self) {
@@ -696,6 +698,7 @@ impl Ota {
         gate: Gate,
         options: Options,
         input: Input,
+        guard: Guard<'static>,
     ) -> Result<(), OtaError> {
         let inner = self.inner.clone();
         let r = spawn(
@@ -708,7 +711,7 @@ impl Ota {
                 stack: 12 * 1024,
                 stack_in: StackIn::Internal,
             },
-            move || run_job(&inner, source, gate, options, input),
+            move || run_job(&inner, source, gate, options, input, guard),
         );
         r.map(|_| ()).map_err(|e| {
             self.release();
@@ -718,9 +721,9 @@ impl Ota {
 
     /// Starts an upload through the web UI.
     pub fn begin_upload(&self, gate: Gate, options: Options) -> Result<Upload, OtaError> {
-        self.claim(Source::Upload, gate, options)?;
+        let guard = self.claim(Source::Upload, gate, options)?;
         let (tx, rx) = sync_channel(2);
-        self.spawn_job(Source::Upload, gate, options, Input::Upload(rx))?;
+        self.spawn_job(Source::Upload, gate, options, Input::Upload(rx), guard)?;
         Ok(Upload {
             tx: Some(tx),
             inner: self.inner.clone(),
@@ -730,7 +733,7 @@ impl Ota {
     /// Fetches and installs the latest release for this board from GitHub,
     /// in the background. Watch [`Ota::status`].
     pub fn fetch_latest(&self, gate: Gate, options: Options) -> Result<(), OtaError> {
-        self.claim(Source::Fetch, gate, options)?;
+        let guard = self.claim(Source::Fetch, gate, options)?;
         self.spawn_job(
             Source::Fetch,
             gate,
@@ -739,6 +742,7 @@ impl Ota {
                 url: fetch::latest_release_url(env!("CARGO_PKG_REPOSITORY"), &self.inner.board),
                 redirects: RedirectPolicy::GitHub,
             },
+            guard,
         )
     }
 
@@ -802,55 +806,77 @@ impl Ota {
         if s.busy {
             return;
         }
-        if s.trigger.is_some() && quiet {
+        if s.trigger.is_some() && quiet && maintenance::current().is_none() {
             let (url, older) = s.trigger.take().unwrap_or_default();
             drop(s);
             let options = Options {
                 allow_older: older,
                 allow_unsigned: false,
             };
-            info!("update: starting the update requested over USB (ota_url)");
-            let input = Input::Fetch {
-                url,
-                redirects: RedirectPolicy::HttpsOnly,
-            };
-            if let Err(e) = self
-                .claim(Source::LocalTrigger, Gate::default(), options)
-                .and_then(|()| {
-                    self.spawn_job(Source::LocalTrigger, Gate::default(), options, input)
-                })
-            {
-                warn!("update: the USB-requested update did not start: {e}");
-                self.inner.set_last(&format!("update failed: {e}"));
+            match self.claim(Source::LocalTrigger, Gate::default(), options) {
+                // A call or other maintenance got in first: keep the request
+                // and try again in a second.
+                Err(OtaError::Refused(Refusal::CallInProgress) | OtaError::Maintenance(_)) => {
+                    if let Ok(mut s) = self.inner.state.lock() {
+                        s.trigger = Some((url, older));
+                        s.busy = false;
+                    }
+                }
+                Err(e) => {
+                    warn!("update: the USB-requested update did not start: {e}");
+                    self.inner.set_last(&format!("update failed: {e}"));
+                }
+                Ok(guard) => {
+                    info!("update: starting the update requested over USB (ota_url)");
+                    let input = Input::Fetch {
+                        url,
+                        redirects: RedirectPolicy::HttpsOnly,
+                    };
+                    if let Err(e) =
+                        self.spawn_job(Source::LocalTrigger, Gate::default(), options, input, guard)
+                    {
+                        warn!("update: the USB-requested update did not start: {e}");
+                        self.inner.set_last(&format!("update failed: {e}"));
+                    }
+                }
             }
             return;
         }
         if s.auto && s.schedule.due(now) {
-            if !quiet {
+            // Unattended updates simply wait for an idle node and no other
+            // maintenance.
+            if !quiet || maintenance::current().is_some() {
                 s.schedule.busy(now, random());
                 return;
             }
-            s.schedule.checked(now, random());
             drop(s);
-            info!("update: daily check for a new release");
             let input = Input::Fetch {
                 url: fetch::latest_release_url(env!("CARGO_PKG_REPOSITORY"), &self.inner.board),
                 redirects: RedirectPolicy::GitHub,
             };
-            if let Err(e) = self
+            let started = self
                 .claim(Source::Unattended, Gate::default(), Options::default())
-                .and_then(|()| {
+                .and_then(|guard| {
+                    info!("update: daily check for a new release");
                     self.spawn_job(
                         Source::Unattended,
                         Gate::default(),
                         Options::default(),
                         input,
+                        guard,
                     )
-                })
-            {
-                warn!("update: the daily check did not start: {e}");
-                if let Ok(mut s) = self.inner.state.lock() {
-                    s.schedule.failed(now, random());
+                });
+            if let Ok(mut s) = self.inner.state.lock() {
+                match started {
+                    Ok(()) => s.schedule.checked(now, random()),
+                    Err(OtaError::Refused(Refusal::CallInProgress) | OtaError::Maintenance(_)) => {
+                        s.busy = false;
+                        s.schedule.busy(now, random());
+                    }
+                    Err(e) => {
+                        warn!("update: the daily check did not start: {e}");
+                        s.schedule.failed(now, random());
+                    }
                 }
             }
         }

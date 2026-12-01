@@ -1,0 +1,12 @@
+[package]
+name = "asterism-maintenance"
+version.workspace = true
+description = "Asterism's maintenance lock: one firmware update, Bluetooth onboarding window or settings save at a time, with new calls and links refused while an update or onboarding window is on"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.80"
+categories = ["embedded", "no-std"]
+keywords = ["allstarlink", "ham-radio", "no-std"]
+
+[dependencies]

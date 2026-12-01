@@ -247,7 +247,7 @@ generic one is what releases ship.
 | `asl-register` | core 0, 4 | HTTPS registration with `register.allstarlink.org`, only with a node password |
 | `display` (only with `--features display`) | core 0, 2 | Renders the status screen and drives the e-ink panel over SPI; statuses arrive over a bounded channel, the newest wins |
 | main task | core 0, 1 | Logs node events (one line each, received over a bounded channel), a status and heap line every 60 s; keeps Wi-Fi up; LED; once a second, the update self-test and schedule (`Ota::each_second`) |
-| `ota` (only during an update) | core 0, 3 | Receives or fetches an update and writes it to the inactive slot (12 KB stack in internal RAM, which flash writes need); exits when the update ends. Writes pause while a call is up |
+| `ota` (only during an update) | core 0, 3 | Receives or fetches an update and writes it to the inactive slot (12 KB stack in internal RAM, which flash writes need); exits when the update ends. Holds the maintenance lock: starts only with no call or link up, and the node refuses new ones until it ends (15 minutes at most) |
 
 ESP-IDF settings that matter for audio (`firmware/sdkconfig.defaults`):
 `CONFIG_FREERTOS_HZ=1000` (the node thread's socket timeout is the tick

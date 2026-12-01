@@ -90,15 +90,25 @@ pieces.
 Erasing a flash sector stalls the chip's other core, where the node's 20 ms
 audio tick runs, for tens of milliseconds. So:
 
-- an update does not start while any call, link or call setup is up;
-- if a call comes up during an update, writing pauses (a manual update
-  waits up to 10 minutes for the call to end, then gives up; an automatic
-  one stops at once);
+- an update does not start while any call, link or call setup is up: an
+  upload or "fetch latest" is refused with "a call is up; try again when
+  it ends", and an automatic update or `ota_url` waits for an idle node;
+- **while an update runs, the node refuses new calls and links**: a caller
+  gets a REJECT ("Maintenance in progress, try again later", Q.850 cause
+  41) and `*3`/`*2` link commands fail. So writing never waits for a call.
+  This replaces the earlier behaviour, where writing paused during a call
+  (up to 10 minutes);
+- an update that has not finished 15 minutes after it started is
+  abandoned, which lets calls in again;
 - the restart into a new image waits until no call is up.
 
-The board learns about new calls from a status snapshot taken once a
-second, so a call that starts in the middle of a write can see up to a
-second of it.
+The update takes the board's maintenance lock, which the node thread
+confirms before the update checks that nothing is up, so no call can slip
+in between. The same lock makes an update, a Bluetooth onboarding window
+and a web UI settings save mutually exclusive: one of them while another
+runs is refused with a message naming the other. The 60 s status line says
+`maintenance: a firmware update in progress; new calls and links refused`
+while it holds.
 
 ## Rollback
 

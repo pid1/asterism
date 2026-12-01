@@ -82,6 +82,13 @@ the web UI passes `Gate { admin_logged_in, admin_password_is_default }` and
 `Options { allow_older, allow_unsigned }`, and the crate refuses every web
 UI update while the password is the default.
 
+Every update holds the board's maintenance lock
+(`crates/asterism-maintenance`, used through
+`asterism_platform_esp32::maintenance`): it starts only when no call, link or
+call setup is up, the node refuses new calls and links while it runs, and a
+Bluetooth onboarding window or a web UI settings save cannot run at the same
+time. Writing therefore never waits for a call.
+
 The board-side API for the web UI (`Ota`): `status()`,
 `begin_upload(gate, options)` then `Upload::write(chunk)` /
 `Upload::finish()`, `fetch_latest(gate, options)`, `restart(gate)`,

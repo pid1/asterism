@@ -47,6 +47,8 @@ pub enum ConnectError {
     BridgeFull,
     /// This node has no node number configured (CALLING NUMBER).
     NoNodeNumber,
+    /// New links are refused for maintenance ([`Node::set_refuse_new`]).
+    Maintenance,
 }
 
 impl core::fmt::Display for ConnectError {
@@ -56,6 +58,9 @@ impl core::fmt::Display for ConnectError {
             ConnectError::AlreadyLinked(l) => write!(f, "already linked ({l})"),
             ConnectError::BridgeFull => f.write_str("bridge full"),
             ConnectError::NoNodeNumber => f.write_str("this node has no node number"),
+            ConnectError::Maintenance => {
+                f.write_str("new links are refused during maintenance (update or onboarding)")
+            }
         }
     }
 }
@@ -104,6 +109,9 @@ impl<A: Auth> Node<A> {
         }
         if self.config.node_number.is_empty() {
             return Err(ConnectError::NoNodeNumber);
+        }
+        if self.refuse_new {
+            return Err(ConnectError::Maintenance);
         }
         if let Some(l) = self.node_leg(target.node) {
             return Err(ConnectError::AlreadyLinked(LegId(l.call.local_call)));
