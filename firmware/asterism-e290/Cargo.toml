@@ -24,6 +24,7 @@ display = ["dep:asterism-plugin-display-e290"]
 [dependencies]
 esp-idf-svc = { workspace = true, features = ["std", "binstart"] }
 asterism-platform-esp32.workspace = true
+asterism-plugin-ota-esp32.workspace = true
 asterism-plugin-webui-esp32.workspace = true
 asterism-plugin-display-e290 = { workspace = true, optional = true }
 log.workspace = true

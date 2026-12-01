@@ -1,0 +1,404 @@
+//! `asterism-ota-tool`: update packages on a computer.
+//!
+//! ```text
+//! asterism-ota-tool keygen  --private KEY.pem --public KEY.pub.pem
+//! asterism-ota-tool sign    --key KEY.pem --board B --version V --image APP.bin
+//!                           --manifest OUT.manifest --package OUT-ota.bin
+//! asterism-ota-tool body    --public KEY.pub.pem --board B --version V --image APP.bin --out BODY
+//! asterism-ota-tool attach  --public KEY.pub.pem --body BODY --signature SIG --image APP.bin
+//!                           --manifest OUT.manifest --package OUT-ota.bin
+//! asterism-ota-tool verify  --public KEY.pub.pem --board B --running V --package P
+//!                           [--source upload|fetch|unattended|local] [--allow-older]
+//!                           [--allow-unsigned] [--default-password] [--not-logged-in]
+//!                           [--slot-size N] [--out-image FILE]
+//! asterism-ota-tool inspect --package P
+//! asterism-ota-tool check-key --image APP.bin --expect KEY.pub.pem [--forbid OTHER.pub.pem]...
+//! ```
+//!
+//! `body` and `attach` split signing so the private key never meets this
+//! tool: the release job signs the 120-byte body with `openssl pkeyutl
+//! -sign -rawin`, and `attach` checks that signature before assembling.
+//! `verify` runs exactly the session a board runs (same crate, same
+//! checks) against a file, so it is the test harness for packages before a
+//! board has a web UI. Private keys are never printed.
+
+use std::collections::HashMap;
+use std::fs;
+use std::io::Write;
+use std::process::ExitCode;
+
+use asterism_plugin_ota::image::CHIP_ID_ESP32S3;
+use asterism_plugin_ota::manifest::{self, public_key_for, Manifest};
+use asterism_plugin_ota::{
+    pem, Gate, Options, Policy, Session, Signed, Sink, SinkError, Source, Version,
+};
+use sha2::{Digest, Sha256};
+
+/// The default slot size: `ota_0`/`ota_1` in firmware/partitions.csv.
+const SLOT_SIZE: u32 = 3 * 1024 * 1024;
+
+type Res<T> = Result<T, String>;
+
+struct Args {
+    flags: HashMap<String, Vec<String>>,
+    switches: Vec<String>,
+}
+
+const SWITCHES: &[&str] = &[
+    "--allow-older",
+    "--allow-unsigned",
+    "--default-password",
+    "--not-logged-in",
+];
+
+impl Args {
+    fn parse(argv: &[String]) -> Res<Args> {
+        let mut flags: HashMap<String, Vec<String>> = HashMap::new();
+        let mut switches = Vec::new();
+        let mut it = argv.iter();
+        while let Some(a) = it.next() {
+            if SWITCHES.contains(&a.as_str()) {
+                switches.push(a.clone());
+            } else if a.starts_with("--") {
+                let v = it.next().ok_or_else(|| format!("{a} needs a value"))?;
+                flags.entry(a.clone()).or_default().push(v.clone());
+            } else {
+                return Err(format!("unexpected argument {a:?}"));
+            }
+        }
+        Ok(Args { flags, switches })
+    }
+
+    fn get(&self, name: &str) -> Res<&str> {
+        self.opt(name).ok_or_else(|| format!("{name} is required"))
+    }
+
+    fn opt(&self, name: &str) -> Option<&str> {
+        self.flags
+            .get(name)
+            .and_then(|v| v.last())
+            .map(String::as_str)
+    }
+
+    fn all(&self, name: &str) -> &[String] {
+        self.flags.get(name).map_or(&[], Vec::as_slice)
+    }
+
+    fn has(&self, name: &str) -> bool {
+        self.switches.iter().any(|s| s == name)
+    }
+}
+
+fn read(path: &str) -> Res<Vec<u8>> {
+    fs::read(path).map_err(|e| format!("{path}: {e}"))
+}
+
+fn read_text(path: &str) -> Res<String> {
+    fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))
+}
+
+fn write(path: &str, data: &[u8]) -> Res<()> {
+    fs::write(path, data).map_err(|e| format!("{path}: {e}"))
+}
+
+/// Writes a private key readable by its owner only, refusing to overwrite.
+fn write_private(path: &str, data: &[u8]) -> Res<()> {
+    let mut o = fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    let mut f = o.open(path).map_err(|e| format!("{path}: {e}"))?;
+    f.write_all(data).map_err(|e| format!("{path}: {e}"))
+}
+
+fn public_key(path: &str) -> Res<[u8; 32]> {
+    pem::parse_public_key(&read_text(path)?).map_err(|e| format!("{path}: {e}"))
+}
+
+fn private_key(path: &str) -> Res<[u8; 32]> {
+    // The error names the file, never its contents.
+    pem::parse_private_key(&read_text(path)?).map_err(|e| format!("{path}: {e}"))
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn image_and_version(a: &Args) -> Res<(Vec<u8>, Version, String)> {
+    let image = read(a.get("--image")?)?;
+    let version = Version::parse(a.get("--version")?).map_err(|e| format!("--version: {e}"))?;
+    let board = a.get("--board")?.to_string();
+    if !manifest::valid_board(&board) {
+        return Err("--board must be 1 to 32 characters of a-z, 0-9 and -".into());
+    }
+    // The same header check a board runs before writing.
+    asterism_plugin_ota::image::check_header(&image, CHIP_ID_ESP32S3)
+        .map_err(|e| format!("--image: {e}"))?;
+    if image.len() as u64 > u64::from(SLOT_SIZE) {
+        return Err(format!(
+            "--image is {} bytes, the slot holds {SLOT_SIZE}",
+            image.len()
+        ));
+    }
+    Ok((image, version, board))
+}
+
+fn unsigned_manifest(a: &Args, signer: &[u8; 32]) -> Res<(Manifest, Vec<u8>)> {
+    let (image, version, board) = image_and_version(a)?;
+    let sha: [u8; 32] = Sha256::digest(&image).into();
+    let m = Manifest::new(&board, &version, image.len() as u32, &sha, signer)
+        .map_err(|e| e.to_string())?;
+    Ok((m, image))
+}
+
+fn write_outputs(a: &Args, m: &Manifest, image: &[u8]) -> Res<()> {
+    write(a.get("--manifest")?, m.as_bytes())?;
+    let mut p = m.as_bytes().to_vec();
+    p.extend_from_slice(image);
+    write(a.get("--package")?, &p)?;
+    println!(
+        "signed: board {} version {} image {} bytes sha256 {} key {}",
+        m.board(),
+        m.version(),
+        m.image_size(),
+        hex(m.image_sha256()),
+        hex(&m.key_id())
+    );
+    Ok(())
+}
+
+fn cmd_keygen(a: &Args) -> Res<()> {
+    let mut seed = [0u8; 32];
+    getrandom::fill(&mut seed).map_err(|e| format!("random: {e}"))?;
+    let public = public_key_for(&seed);
+    write_private(a.get("--private")?, pem::private_key_pem(&seed).as_bytes())?;
+    write(a.get("--public")?, pem::public_key_pem(&public).as_bytes())?;
+    println!(
+        "wrote {} (private, mode 600) and {} (public); key id {}",
+        a.get("--private")?,
+        a.get("--public")?,
+        hex(&manifest::key_id(&public))
+    );
+    Ok(())
+}
+
+fn cmd_sign(a: &Args) -> Res<()> {
+    let seed = private_key(a.get("--key")?)?;
+    let (m, image) = unsigned_manifest(a, &public_key_for(&seed))?;
+    let m = m.sign(&seed);
+    write_outputs(a, &m, &image)
+}
+
+fn cmd_body(a: &Args) -> Res<()> {
+    let public = public_key(a.get("--public")?)?;
+    let (m, _) = unsigned_manifest(a, &public)?;
+    write(a.get("--out")?, m.body())
+}
+
+fn cmd_attach(a: &Args) -> Res<()> {
+    let public = public_key(a.get("--public")?)?;
+    let (m, image) = unsigned_manifest(a, &public)?;
+    let body = read(a.get("--body")?)?;
+    if body != m.body() {
+        return Err("--body does not match the manifest for this image, board and version".into());
+    }
+    let sig: [u8; 64] = read(a.get("--signature")?)?
+        .try_into()
+        .map_err(|_| "--signature must be 64 bytes (a raw Ed25519 signature)".to_string())?;
+    let m = m.with_signature(&sig);
+    if !m.verify(&public) {
+        return Err("the signature does not verify with --public".into());
+    }
+    write_outputs(a, &m, &image)
+}
+
+/// Collects the image (if asked) and counts bytes.
+struct FileSink(Option<Vec<u8>>, u64);
+
+impl Sink for FileSink {
+    fn write(&mut self, data: &[u8]) -> Result<(), SinkError> {
+        if let Some(v) = &mut self.0 {
+            v.extend_from_slice(data);
+        }
+        self.1 += data.len() as u64;
+        Ok(())
+    }
+}
+
+fn cmd_verify(a: &Args) -> Res<()> {
+    let source = match a.opt("--source").unwrap_or("upload") {
+        "upload" => Source::Upload,
+        "fetch" => Source::Fetch,
+        "unattended" => Source::Unattended,
+        "local" => Source::LocalTrigger,
+        s => {
+            return Err(format!(
+                "--source {s:?}: upload, fetch, unattended or local"
+            ))
+        }
+    };
+    let slot_size = match a.opt("--slot-size") {
+        Some(s) => s
+            .parse()
+            .map_err(|_| "--slot-size must be a number".to_string())?,
+        None => SLOT_SIZE,
+    };
+    let policy = Policy {
+        board: a.get("--board")?.into(),
+        chip_id: CHIP_ID_ESP32S3,
+        running: Version::parse(a.get("--running")?).map_err(|e| format!("--running: {e}"))?,
+        public_key: public_key(a.get("--public")?)?,
+        slot_size,
+        source,
+        options: Options {
+            allow_older: a.has("--allow-older"),
+            allow_unsigned: a.has("--allow-unsigned"),
+        },
+    };
+    let gate = Gate {
+        admin_logged_in: !a.has("--not-logged-in"),
+        admin_password_is_default: a.has("--default-password"),
+    };
+    let data = read(a.get("--package")?)?;
+    let mut sink = FileSink(a.opt("--out-image").map(|_| Vec::new()), 0);
+    let mut s = Session::new(policy, gate).map_err(|e| format!("refused: {e}"))?;
+    // Feed in 4 KiB pieces, as a board's slot writer does.
+    for c in data.chunks(4096) {
+        s.feed(c, &mut sink).map_err(|e| format!("refused: {e}"))?;
+    }
+    let v = s.finish().map_err(|e| format!("refused: {e}"))?;
+    let signed = match v.accepted.signed {
+        Signed::OwnKey => "signed with this board's key".to_string(),
+        Signed::NotOwnKey { key_id } => format!(
+            "NOT signed with this board's key (names key {})",
+            hex(&key_id)
+        ),
+        Signed::Unsigned => "UNSIGNED".to_string(),
+    };
+    println!(
+        "accepted: version {}, {signed}, {} bytes, sha256 {}{}",
+        v.accepted
+            .version
+            .map_or_else(|| "unknown".to_string(), |v| v.to_string()),
+        v.size,
+        hex(&v.sha256),
+        if v.accepted.downgrade {
+            ", downgrade confirmed"
+        } else {
+            ""
+        }
+    );
+    if let (Some(path), Some(img)) = (a.opt("--out-image"), sink.0) {
+        write(path, &img)?;
+    }
+    Ok(())
+}
+
+fn cmd_inspect(a: &Args) -> Res<()> {
+    let data = read(a.get("--package")?)?;
+    let m = Manifest::parse(&data).map_err(|e| e.to_string())?;
+    let image = &data[manifest::LEN.min(data.len())..];
+    let sha: [u8; 32] = Sha256::digest(image).into();
+    println!("board      {}", m.board());
+    println!("version    {}", m.version());
+    println!(
+        "image size {} (package holds {})",
+        m.image_size(),
+        image.len()
+    );
+    println!(
+        "sha256     {} ({})",
+        hex(m.image_sha256()),
+        if &sha == m.image_sha256() {
+            "matches"
+        } else {
+            "DOES NOT MATCH"
+        }
+    );
+    println!(
+        "key id     {} (claimed; `verify` checks it)",
+        hex(&m.key_id())
+    );
+    Ok(())
+}
+
+fn contains(hay: &[u8], needle: &[u8]) -> bool {
+    hay.windows(needle.len()).any(|w| w == needle)
+}
+
+fn cmd_check_key(a: &Args) -> Res<()> {
+    let image = read(a.get("--image")?)?;
+    let expect = public_key(a.get("--expect")?)?;
+    if !contains(&image, &expect) {
+        return Err(format!(
+            "the image does not contain the expected public key ({}, id {})",
+            a.get("--expect")?,
+            hex(&manifest::key_id(&expect))
+        ));
+    }
+    for f in a.all("--forbid") {
+        let k = public_key(f)?;
+        if k == expect {
+            return Err(format!("--expect and --forbid {f} are the same key"));
+        }
+        if contains(&image, &k) {
+            return Err(format!("the image contains the forbidden public key {f}"));
+        }
+    }
+    println!(
+        "ok: the image holds key {} and none of the {} forbidden key(s)",
+        hex(&manifest::key_id(&expect)),
+        a.all("--forbid").len()
+    );
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let Some((cmd, rest)) = argv.split_first() else {
+        eprintln!("usage: asterism-ota-tool keygen|sign|body|attach|verify|inspect|check-key ... (see the crate docs)");
+        return ExitCode::from(2);
+    };
+    let run = || -> Res<()> {
+        let a = Args::parse(rest)?;
+        match cmd.as_str() {
+            "keygen" => cmd_keygen(&a),
+            "sign" => cmd_sign(&a),
+            "body" => cmd_body(&a),
+            "attach" => cmd_attach(&a),
+            "verify" => cmd_verify(&a),
+            "inspect" => cmd_inspect(&a),
+            "check-key" => cmd_check_key(&a),
+            c => Err(format!("unknown command {c:?}")),
+        }
+    };
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("asterism-ota-tool {cmd}: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::contains;
+
+    #[test]
+    fn contains_finds_subslices() {
+        assert!(contains(b"abcdef", b"cde"));
+        assert!(!contains(b"abcdef", b"cdf"));
+        assert!(!contains(b"ab", b"abc"));
+    }
+
+    #[test]
+    fn paths_exist() {
+        // The dev key pair the firmware embeds by default.
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../firmware/keys");
+        assert!(root.join("ota-dev-DO-NOT-USE.pub.pem").exists());
+    }
+}

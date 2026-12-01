@@ -1,0 +1,18 @@
+[package]
+name = "asterism-ota-tool"
+version.workspace = true
+description = "Asterism update packages on a computer: keys, signing, verification (the same checks a board runs) and the release key check"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.85"
+publish = false
+
+[[bin]]
+name = "asterism-ota-tool"
+path = "src/main.rs"
+
+[dependencies]
+asterism-plugin-ota = { path = "../asterism-plugin-ota", features = ["sign"] }
+getrandom = "0.4"
+sha2 = "0.10"

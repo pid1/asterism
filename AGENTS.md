@@ -30,6 +30,10 @@ checks behavior against a real ASL3 reference peer (`reference/asl3`).
 | `firmware/asterism-plugin-display-e290` | E290 e-ink panel driver and display thread (`display` feature, off by default) |
 | `crates/asterism-plugin-webui` | LAN web UI without the HTTP server: LAN-only check, sessions, CSRF, admin password hashing, settings schema, pages (host-tested) |
 | `firmware/asterism-plugin-webui-esp32` | The web UI on `esp_http_server`, settings in NVS as `provision` stores them (`webui` setting, on by default) |
+| `crates/asterism-plugin-ota` | Updates without I/O: signed manifest, Ed25519, versions, update session, self-test, schedule |
+| `crates/asterism-ota-tool` | Host tool: update keys, signing, `verify` (a board's exact checks on a file) |
+| `firmware/asterism-plugin-ota-esp32` | Updates on the board: slot writes, self-test and rollback, fetcher, the web UI's API |
+| `firmware/keys` | Update public keys; `ota-dev-DO-NOT-USE.pem` is the public development key, the only private key allowed in the repo |
 | `conformance/` | pytest harness and packet captures |
 | `reference/asl3` | The ASL3 reference peer (QEMU VM) |
 | `fuzz/` | cargo-fuzz targets (own workspace, nightly) |
@@ -139,6 +143,18 @@ to `asterism-core`.
 ✅ **Do:** keep the core sans-IO (datagrams and timestamps in, datagrams and
 events out). Platform code goes in `asterism-platform-*`, board code in
 `firmware/` or `asterism-board-*`.
+
+### Updates and eFuses
+
+❌ **Don't:** burn an eFuse, or run `espefuse` or `espsecure` against a
+real board; enable Secure Boot, flash encryption or anti-rollback in
+`firmware/sdkconfig.defaults` (published images burn no fuses); commit a
+private key other than `firmware/keys/ota-dev-DO-NOT-USE.pem`; make a
+release build embed the development key.
+
+✅ **Do:** keep update decisions in `crates/asterism-plugin-ota` with a
+test for each new way an update can be accepted; never write flash while a
+call is up.
 
 ### 5. Run Everything CI Runs
 

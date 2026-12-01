@@ -6,8 +6,17 @@ name: Release
 # - Push a tag v<version> (the version in Cargo.toml): builds, attests and
 #   creates a DRAFT release with the files attached, for a maintainer to
 #   review and publish. See docs/development.md, "Cutting a release".
-# - Run it by hand (workflow_dispatch): a dry run that builds, attests and
-#   uploads the files as a workflow artifact, and creates no release.
+# - Run it by hand (workflow_dispatch): a dry run that builds, signs with
+#   the public DEVELOPMENT key (firmware/keys/ota-dev-DO-NOT-USE.pem), attests
+#   and uploads the files as a workflow artifact, and creates no release.
+#
+# Update signing (docs/development.md, "Release signing"): a tag build
+# embeds firmware/keys/ota-release.pub.pem and fails if that file is missing
+# or the image holds the development key. The `sign` job, the only one in
+# the protected `release-signing` environment (the maintainer approves each
+# run), signs the 120-byte manifest body with the OTA_SIGNING_KEY secret
+# using OpenSSL alone. No job builds or runs project code while the key is
+# on disk.
 on:
   push:
     tags: ["v*"]
@@ -26,8 +35,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write # artifact attestations (Sigstore)
-      attestations: write
     outputs:
       version: ${{ steps.version.outputs.version }}
     env:
@@ -70,6 +77,30 @@ jobs:
       - name: No secrets file in the checkout
         run: test ! -e firmware/secrets.toml
 
+      # Which public key the image embeds. A tag build must embed the
+      # release key and never the development key; fail closed otherwise.
+      - name: Update signing key for this build
+        env:
+          IS_TAG: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
+        run: |
+          set -euo pipefail
+          dev=firmware/keys/ota-dev-DO-NOT-USE.pub.pem
+          if [ "$IS_TAG" = true ]; then
+            pub=firmware/keys/ota-release.pub.pem
+            if [ ! -s "$pub" ]; then
+              echo "::error::$pub is missing: create the release signing key first (docs/development.md, \"Release signing\")"
+              exit 1
+            fi
+            if cmp -s "$pub" "$dev"; then
+              echo "::error::$pub is the development key"
+              exit 1
+            fi
+          else
+            pub=$dev
+            echo "::notice::dry run: the image embeds and is signed with the public DEVELOPMENT key"
+          fi
+          echo "ASTERISM_OTA_PUBKEY_FILE=$pub" >> "$GITHUB_ENV"
+
       - name: build-firmware generic
         run: devenv shell -- build-firmware generic
 
@@ -99,11 +130,154 @@ jobs:
           # The check and its positive control, on exactly the files shipped.
           devenv shell -- python firmware/tools/check_image_secrets.py dist/*
           devenv shell -- python firmware/tools/check_image_secrets_selftest.py "dist/$p-app.bin" "dist/$p-merged.bin"
+
+      # The manifest body the sign job signs (made here, where no secret
+      # exists), after checking which key the image embeds.
+      - name: Update manifest body and key check
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          IS_TAG: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
+        run: |
+          set -euo pipefail
+          p="$CRATE-$VERSION"
+          devenv shell -- cargo build --release -p asterism-ota-tool
+          tool=target/release/asterism-ota-tool
+          forbid=()
+          if [ "$IS_TAG" = true ]; then forbid=(--forbid firmware/keys/ota-dev-DO-NOT-USE.pub.pem); fi
+          "$tool" check-key --image "dist/$p-app.bin" --expect "$ASTERISM_OTA_PUBKEY_FILE" "${forbid[@]}"
+          mkdir sign
+          "$tool" body --public "$ASTERISM_OTA_PUBKEY_FILE" --board esp32s3-generic \
+            --version "$VERSION" --image "dist/$p-app.bin" --out sign/manifest.body
+          cp "$ASTERISM_OTA_PUBKEY_FILE" sign/ota-signing.pub.pem
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-${{ steps.version.outputs.version }}
+          path: |
+            dist/
+            sign/
+          if-no-files-found: error
+
+  # The only job that can read the signing key: the release-signing
+  # environment (maintainer approval per run) holds OTA_SIGNING_KEY. It runs
+  # OpenSSL and one reviewed shell script; nothing is built here.
+  sign:
+    name: sign the update (release key)
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    environment: release-signing
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-${{ needs.build.outputs.version }}
+
+      - name: Sign the manifest
+        env:
+          OTA_SIGNING_KEY: ${{ secrets.OTA_SIGNING_KEY }}
+        run: .github/scripts/sign-manifest.sh sign/manifest.body sign/ota-signing.pub.pem sign/manifest.signed
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-${{ needs.build.outputs.version }}
+          path: sign/manifest.signed
+          if-no-files-found: error
+
+  # A dry run signs with the development key from the repository: the same
+  # script, no environment, no secret.
+  sign-dry-run:
+    name: sign the update (development key, dry run)
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts
+            firmware/keys
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-${{ needs.build.outputs.version }}
+
+      - name: Sign the manifest with the development key
+        run: |
+          OTA_SIGNING_KEY="$(cat firmware/keys/ota-dev-DO-NOT-USE.pem)" \
+            .github/scripts/sign-manifest.sh sign/manifest.body sign/ota-signing.pub.pem sign/manifest.signed
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-${{ needs.build.outputs.version }}
+          path: sign/manifest.signed
+          if-no-files-found: error
+
+  # Assembles the signed update package (checked with OpenSSL: no project
+  # code runs in a job that can mint attestations), writes checksums and
+  # notes, and attests everything. On every pull request, tests.yml signs
+  # a fresh image with the development key and runs the board's own checks
+  # on the package (asterism-ota-tool verify).
+  publish:
+    name: package, check and attest
+    needs: [build, sign, sign-dry-run]
+    if: ${{ always() && needs.build.result == 'success' && (needs.sign.result == 'success' || needs.sign-dry-run.result == 'success') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # artifact attestations (Sigstore)
+      attestations: write
+    env:
+      CRATE: asterism-esp32s3-generic
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-${{ needs.build.outputs.version }}
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-${{ needs.build.outputs.version }}
+          path: sign
+
+      # The board fetches `asterism-<board>-ota.bin` from the latest
+      # release, so that name carries no version.
+      - name: Update package
+        run: |
+          set -euo pipefail
+          p="$CRATE-$VERSION"
+          m=sign/manifest.signed
+          # The signed manifest is the body made in the build job plus a
+          # signature that verifies with the key the image embeds, and the
+          # body's SHA-256 (bytes 16..48) is the app image's.
+          test "$(wc -c < "$m")" -eq 184
+          cmp -n 120 "$m" sign/manifest.body
+          head -c 120 "$m" > body.bin && tail -c 64 "$m" > sig.bin
+          openssl pkeyutl -verify -rawin -pubin -inkey sign/ota-signing.pub.pem -in body.bin -sigfile sig.bin
+          want=$(sha256sum "dist/$p-app.bin" | cut -d' ' -f1)
+          got=$(head -c 48 "$m" | tail -c 32 | od -An -tx1 -v | tr -d ' \n')
+          test "$want" = "$got"
+          rm body.bin sig.bin
+          cp "$m" "dist/$p-ota.manifest"
+          cat "$m" "dist/$p-app.bin" > "dist/$CRATE-ota.bin"
           (cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
 
       - name: Release notes
         env:
-          VERSION: ${{ steps.version.outputs.version }}
           SHA: ${{ github.sha }}
         run: |
           sed -e "s/@VERSION@/$VERSION/g" -e "s/@COMMIT@/$SHA/g" .github/release-notes.md > notes.md
@@ -115,7 +289,7 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-${{ steps.version.outputs.version }}
+          name: release-${{ needs.build.outputs.version }}
           path: |
             dist/
             notes.md
@@ -124,7 +298,7 @@ jobs:
   release:
     name: draft release
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: build
+    needs: [build, publish]
     runs-on: ubuntu-latest
     permissions:
       contents: write # create the draft release

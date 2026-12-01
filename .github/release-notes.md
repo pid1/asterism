@@ -11,9 +11,15 @@ Master E290, where they are verified on hardware; see
   node password are written to the board's flash in plain form. Anyone with
   physical access to the board can read them back. Erase the board
   (`esptool --chip esp32s3 erase-flash`) before giving it away.
-- **The images are unsigned.** There is no Secure Boot and no flash
-  encryption yet. Check the SHA-256 sums below and the build provenance
-  (`gh attestation verify <file> --repo pid1/asterism`) before flashing.
+- **Updates are signed; the images you flash over USB are not checked by
+  the board.** `asterism-esp32s3-generic-ota.bin` is the update package a
+  running board installs over the air (or that you upload): its manifest is
+  signed with the project's release key, and the board refuses packages not
+  signed with the key it was built with. That is an app-level check, not
+  Secure Boot, and no eFuses are burned. There is no flash encryption.
+  Check the SHA-256 sums below
+  and the build provenance (`gh attestation verify <file> --repo
+  pid1/asterism`) before flashing.
 - **No credentials are in the images.** Settings are written to the board
   after flashing, so the image is the same for everyone. CI checks the images
   for credentials, and checks that the check works by planting dummy ones.
@@ -41,8 +47,10 @@ Master E290, where they are verified on hardware; see
 - The DevKitC's addressable RGB LED. A plain LED on a free GPIO can be used
   as a status LED (`status_led_gpio`).
 - The E290 build is not part of the release; build it from source.
-- Planned and not in this release: BLE onboarding, the web UI, OTA updates,
-  encrypted settings, Secure Boot.
+- Planned and not in this release: BLE onboarding, the web UI (the page
+  that uploads updates and turns on automatic updates), Secure Boot.
+  Automatic updates are off by default; with them off the board never
+  contacts GitHub on its own.
 
 ## What it does
 
@@ -61,6 +69,8 @@ AllStarLink DNS and links to them on DTMF commands. Auth plugins:
 | `asterism-esp32s3-generic-@VERSION@-bootloader.bin` | `0x0` | ESP-IDF v5.5.5 second-stage bootloader |
 | `asterism-esp32s3-generic-@VERSION@-partition-table.bin` | `0x8000` | Partition table |
 | `asterism-esp32s3-generic-@VERSION@.elf` | not flashed | The app with symbols, for decoding backtraces |
+| `asterism-esp32s3-generic-ota.bin` | not flashed | The signed update package (manifest + app) a running board installs; the name has no version so a board can fetch the latest |
+| `asterism-esp32s3-generic-@VERSION@-ota.manifest` | not flashed | That package's 184-byte signed manifest, for inspection (`asterism-ota-tool inspect`) |
 | `SHA256SUMS` | | SHA-256 of every file |
 
 ## Install

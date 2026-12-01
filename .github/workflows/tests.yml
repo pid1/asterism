@@ -114,3 +114,24 @@ jobs:
 
       - name: clippy (firmware)
         run: devenv shell -- check-firmware
+
+      # The release signing path, with the public development key: the
+      # same script the release job runs, then the board's own checks on
+      # the package (asterism-ota-tool verify runs asterism-plugin-ota).
+      - name: release signing dry run (development key)
+        if: matrix.board == 'generic'
+        run: |
+          set -euo pipefail
+          app=firmware/target/xtensa-esp32s3-espidf/release/asterism-esp32s3-generic.bin
+          dev=firmware/keys/ota-dev-DO-NOT-USE
+          v=$(python3 firmware/tools/version.py)
+          tool() { devenv shell -- cargo run -q --release -p asterism-ota-tool -- "$@"; }
+          tool check-key --image "$app" --expect "$dev.pub.pem"
+          tool body --public "$dev.pub.pem" --board esp32s3-generic --version "$v" --image "$app" --out "$RUNNER_TEMP/body"
+          OTA_SIGNING_KEY="$(cat "$dev.pem")" .github/scripts/sign-manifest.sh "$RUNNER_TEMP/body" "$dev.pub.pem" "$RUNNER_TEMP/manifest"
+          cat "$RUNNER_TEMP/manifest" "$app" > "$RUNNER_TEMP/ota.bin"
+          tool verify --public "$dev.pub.pem" --board esp32s3-generic --running 0.0.0 --source unattended --package "$RUNNER_TEMP/ota.bin"
+          # A missing key must fail closed.
+          if OTA_SIGNING_KEY= .github/scripts/sign-manifest.sh "$RUNNER_TEMP/body" "$dev.pub.pem" "$RUNNER_TEMP/m2" 2>/dev/null; then
+            echo "::error::signing without a key did not fail"; exit 1
+          fi

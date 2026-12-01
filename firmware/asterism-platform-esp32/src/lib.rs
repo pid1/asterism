@@ -87,6 +87,11 @@ impl StatusFeed {
     pub fn ip(&self) -> Option<Ipv4Addr> {
         self.ip.lock().ok().and_then(|ip| *ip)
     }
+
+    /// 20 ms ticks the node thread has run (published once a second).
+    pub fn ticks(&self) -> u64 {
+        self.stats.lock().map(|s| s.ticks).unwrap_or(0)
+    }
 }
 
 /// The `asl-node` plugin: inbound links as user `radio`, the caller's

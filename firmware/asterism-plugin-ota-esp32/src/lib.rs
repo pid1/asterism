@@ -1,0 +1,919 @@
+//! # asterism-plugin-ota-esp32
+//!
+//! Over-the-air updates on the board. The decisions (manifest, signature,
+//! board, version, size, hash, self-test, schedule) are in the host crate
+//! `asterism-plugin-ota`; this crate moves the bytes and talks to ESP-IDF.
+//!
+//! ## For the web UI (issue #13)
+//!
+//! The web UI owns logins and the admin password; it passes its own state
+//! in as a [`Gate`] on every call. While the admin password is the
+//! default, every update call (signed or not) and the override are
+//! refused with [`Refusal::DefaultPassword`].
+//!
+//! | Call | What it does |
+//! |---|---|
+//! | [`Ota::status`] | Running version, board, signing key (and whether it is the development key), whether the running image is still unconfirmed, the update phase with progress, the last result, auto-update on/off and when it next checks |
+//! | [`Ota::begin_upload`]`(gate, options)` | Starts an upload; returns an [`Upload`] |
+//! | [`Upload::write`]`(chunk)` | The next bytes of the uploaded file, any size, in order. Blocks while the slot catches up (and while a call is up, up to 10 minutes) |
+//! | [`Upload::finish`] | The file has ended: verifies and, if good, makes the new image the one that boots next. Returns the new version |
+//! | [`Upload::abort`] (or drop) | Cancels; nothing boots differently |
+//! | [`Ota::fetch_latest`]`(gate, options)` | Fetches and installs the latest GitHub release for this board in the background; follow it with [`Ota::status`] |
+//! | [`Ota::restart`]`(gate)` | Restarts into the installed update (refused while a call is up) |
+//! | [`Ota::auto_update`] / [`Ota::set_auto_update`]`(gate, on)` | The daily unattended update, off by default |
+//!
+//! [`Options`] carries the admin's explicit choices: `allow_older` (the UI
+//! warned that the image is older and the admin confirmed) and
+//! `allow_unsigned` (the override: an unsigned image, or one signed with a
+//! different key). Call these from the HTTP server's task (any task with
+//! its stack in internal RAM), never from the node thread.
+//!
+//! Until the web UI exists, the one way to start an update on a board is
+//! the one-shot `ota_url` setting written over USB with `provision` (see
+//! docs/configuration.md): signed with this board's key only, never the
+//! override.
+//!
+//! ## Threads and RAM
+//!
+//! No thread runs while nothing is happening: the self-test, the one-shot
+//! trigger and the auto-update timer run from the main task's once-a-second
+//! hook ([`Ota::each_second`]). An update runs on a transient `ota` thread
+//! (core 0, priority 3, 12 KB stack in internal RAM, as flash writes
+//! require) that exits when the update ends. Image bytes are written in
+//! 4 KB pieces, one sector erase at a time, and never while a call or link
+//! is up: an erase stalls the other core (the node's 20 ms tick) for tens of
+//! milliseconds.
+
+pub mod boot;
+mod http;
+mod slot;
+
+use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use asterism_platform_esp32::sys::{self as psys, spawn, StackIn, ThreadSpec};
+use asterism_platform_esp32::StatusFeed;
+use asterism_plugin_ota::fetch::{self, RedirectPolicy};
+use asterism_plugin_ota::image::CHIP_ID_ESP32S3;
+use asterism_plugin_ota::schedule::AutoSchedule;
+use asterism_plugin_ota::selftest::{Observation, SelfTest, Verdict};
+use asterism_plugin_ota::{
+    manifest, Error, Policy, Session, Signed, Sink, SinkError, Source, Version,
+};
+pub use asterism_plugin_ota::{Gate, Options, Refusal};
+use asterism_plugin_reg_asl_http::RegState;
+use esp_idf_svc::hal::cpu::Core;
+use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs, NvsDefault};
+use log::{error, info, warn};
+
+pub use boot::BootCheck;
+use slot::Slot;
+
+/// The key this firmware accepts updates from, chosen at build time.
+pub mod key {
+    include!(concat!(env!("OUT_DIR"), "/ota_key.rs"));
+}
+
+/// NVS namespace for update settings and the last result.
+const NAMESPACE: &str = "ota";
+/// The platform's settings namespace, which holds the one-shot trigger.
+const CONFIG_NAMESPACE: &str = asterism_platform_esp32::config::NAMESPACE;
+/// Bytes per slot write (one flash sector).
+const PIECE: usize = 4096;
+/// How long a manual update waits for a call to end before giving up.
+const CALL_WAIT: Duration = Duration::from_secs(10 * 60);
+/// How long an upload may go quiet before it is abandoned.
+const UPLOAD_IDLE: Duration = Duration::from_secs(60);
+/// The sink error used when a call comes up mid-update.
+const ERR_CALL: i32 = -1;
+
+/// Where an update stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Phase {
+    /// Nothing running.
+    Idle,
+    /// Asking GitHub for the latest release.
+    Checking,
+    /// Receiving and writing. `total` is known once the manifest is in.
+    Receiving {
+        /// Bytes received.
+        received: u64,
+        /// Bytes expected.
+        total: Option<u64>,
+    },
+    /// Waiting for a call to end before writing more.
+    Paused {
+        /// Bytes received.
+        received: u64,
+    },
+    /// Installed; boots on the next restart.
+    Installed {
+        /// The new version (`None` for an image without a manifest).
+        version: Option<String>,
+    },
+    /// The last update failed or was refused.
+    Failed {
+        /// Why, in words.
+        error: String,
+    },
+}
+
+/// A snapshot for the web UI.
+#[derive(Debug, Clone)]
+pub struct Status {
+    /// This board's id (the id updates must carry).
+    pub board: String,
+    /// The running firmware's version.
+    pub running_version: &'static str,
+    /// The id of the key updates must be signed with (16 hex digits).
+    pub key_id: String,
+    /// True if that is the public development key: anyone can sign
+    /// updates this board accepts.
+    pub development_key: bool,
+    /// Built with flash encryption and encrypted settings.
+    pub hardened: bool,
+    /// The running image is new and its self-test has not passed yet
+    /// (updates are refused until it does).
+    pub unconfirmed: bool,
+    /// The current update.
+    pub phase: Phase,
+    /// The last outcome, kept across restarts ("updated to 0.2.0; self-test
+    /// passed", "... rolled back: not registered").
+    pub last_result: Option<String>,
+    /// The daily unattended update is on.
+    pub auto_update: bool,
+    /// Seconds until the next unattended check, when it is on.
+    pub next_check_in_s: Option<u64>,
+}
+
+/// Why an update call failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OtaError {
+    /// The call is not allowed (gate, call up, busy).
+    Refused(Refusal),
+    /// The running image has not passed its self-test yet; an update now
+    /// would overwrite the only known-good image.
+    Unconfirmed,
+    /// The update itself was refused or failed (see its message).
+    Update(Error),
+    /// Something on the board failed (network, flash, thread).
+    Failed(String),
+}
+
+impl std::fmt::Display for OtaError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            OtaError::Refused(r) => write!(f, "{r}"),
+            OtaError::Unconfirmed => {
+                f.write_str("the running firmware is new and still running its self-test; try again in a few minutes")
+            }
+            OtaError::Update(Error::Sink(SinkError(ERR_CALL))) => {
+                f.write_str("a call came up during the update; stopped (nothing changed)")
+            }
+            OtaError::Update(e) => write!(f, "{e}"),
+            OtaError::Failed(s) => f.write_str(s),
+        }
+    }
+}
+
+impl std::error::Error for OtaError {}
+
+/// What the board passes to [`Ota::start`].
+pub struct OtaSetup {
+    /// The board id ("esp32s3-generic", "e290"); `-hardened` is added for
+    /// hardened builds.
+    pub board: &'static str,
+    /// The default NVS partition.
+    pub nvs: EspDefaultNvsPartition,
+    /// The running node's status (calls, ticks, network, registration).
+    pub feed: StatusFeed,
+    /// From [`BootCheck::start`], first thing in `main`.
+    pub boot: BootCheck,
+}
+
+struct State {
+    phase: Phase,
+    busy: bool,
+    auto: bool,
+    schedule: AutoSchedule,
+    selftest: SelfTest,
+    trigger_checked: bool,
+    trigger: Option<(String, bool)>,
+    restart_when_quiet: bool,
+    last_result: Option<String>,
+}
+
+struct Inner {
+    board: String,
+    nvs: EspDefaultNvsPartition,
+    feed: StatusFeed,
+    boot: BootCheck,
+    state: Mutex<State>,
+}
+
+/// The update service. Cheap to clone; give a clone to the web UI.
+#[derive(Clone)]
+pub struct Ota {
+    inner: Arc<Inner>,
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn running_version() -> Version {
+    Version::parse(env!("CARGO_PKG_VERSION")).expect("the crate version is a version")
+}
+
+fn random() -> u32 {
+    psys::random_u64() as u32
+}
+
+/// True while any call, link or call setup is in progress (or before the
+/// node has published its first status).
+fn calls_up(feed: &StatusFeed) -> bool {
+    match feed.snapshot() {
+        None => true,
+        Some(s) => {
+            s.calls > 0
+                || s.pending > 0
+                || !s.connecting.is_empty()
+                || s.legs.iter().any(|l| l.peer.is_some())
+        }
+    }
+}
+
+impl Inner {
+    fn nvs(&self, ns: &str) -> Option<EspNvs<NvsDefault>> {
+        EspNvs::new(self.nvs.clone(), ns, true)
+            .map_err(|e| warn!("update: NVS namespace {ns}: {e}"))
+            .ok()
+    }
+
+    fn set_phase(&self, p: Phase) {
+        if let Ok(mut s) = self.state.lock() {
+            s.phase = p;
+        }
+    }
+
+    /// Records the outcome in the status and in NVS (survives restarts).
+    fn set_last(&self, text: &str) {
+        let text: String = text.chars().take(200).collect();
+        if let Some(n) = self.nvs(NAMESPACE) {
+            if let Err(e) = n.set_str("last", &text) {
+                warn!("update: could not save the result ({e})");
+            }
+        }
+        if let Ok(mut s) = self.state.lock() {
+            s.last_result = Some(text);
+        }
+    }
+
+    fn policy(&self, source: Source, options: Options, slot_size: u32) -> Policy {
+        Policy {
+            board: self.board.clone(),
+            chip_id: CHIP_ID_ESP32S3,
+            running: running_version(),
+            public_key: key::PUBLIC_KEY,
+            slot_size,
+            source,
+            options,
+        }
+    }
+}
+
+/// Writes image bytes to the slot in 4 KB pieces, never while a call is up.
+struct Writer<'a> {
+    slot: Slot,
+    inner: &'a Inner,
+    unattended: bool,
+    received: u64,
+    total: Option<u64>,
+}
+
+impl Writer<'_> {
+    fn wait_for_quiet(&mut self) -> Result<(), SinkError> {
+        if !calls_up(&self.inner.feed) {
+            return Ok(());
+        }
+        if self.unattended {
+            return Err(SinkError(ERR_CALL));
+        }
+        info!("update: a call is up; writing paused until it ends");
+        self.inner.set_phase(Phase::Paused {
+            received: self.received,
+        });
+        let until = Instant::now() + CALL_WAIT;
+        while calls_up(&self.inner.feed) {
+            if Instant::now() > until {
+                return Err(SinkError(ERR_CALL));
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        info!("update: calls have ended; writing again");
+        Ok(())
+    }
+}
+
+impl Sink for Writer<'_> {
+    fn write(&mut self, data: &[u8]) -> Result<(), SinkError> {
+        for piece in data.chunks(PIECE) {
+            self.wait_for_quiet()?;
+            self.slot.write(piece).map_err(SinkError)?;
+            // Let lower-priority work on core 0 run between sector writes.
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        Ok(())
+    }
+}
+
+/// One update in progress on the `ota` thread.
+struct Job<'a> {
+    inner: &'a Inner,
+    session: Session,
+    writer: Writer<'a>,
+    error: Option<Error>,
+}
+
+impl Job<'_> {
+    fn feed(&mut self, data: &[u8]) -> Result<(), Error> {
+        let r = self.session.feed(data, &mut self.writer);
+        self.writer.received = self.session.received();
+        self.writer.total = self.session.expected_total();
+        self.inner.set_phase(Phase::Receiving {
+            received: self.writer.received,
+            total: self.writer.total,
+        });
+        r
+    }
+
+    /// Verifies and activates. Returns the version installed.
+    fn finish(self) -> Result<Option<String>, OtaError> {
+        let v = self.session.finish().map_err(OtaError::Update)?;
+        self.writer
+            .slot
+            .activate()
+            .map_err(|e| OtaError::Failed(format!("ESP-IDF refused the image (error {e})")))?;
+        let version = v.accepted.version.map(|v| v.to_string());
+        let how = match v.accepted.signed {
+            Signed::OwnKey => "signed with this board's key".to_string(),
+            Signed::NotOwnKey { key_id } => {
+                format!(
+                    "OVERRIDE: not signed with this board's key (names key {})",
+                    hex(&key_id)
+                )
+            }
+            Signed::Unsigned => "OVERRIDE: unsigned".to_string(),
+        };
+        info!(
+            "update: installed {} ({how}{}, {} bytes, sha256 {}); it boots on the next restart",
+            version.as_deref().unwrap_or("an image of unknown version"),
+            if v.accepted.downgrade {
+                ", older version confirmed"
+            } else {
+                ""
+            },
+            v.size,
+            hex(&v.sha256),
+        );
+        Ok(version)
+    }
+}
+
+impl http::Body for Job<'_> {
+    fn chunk(&mut self, data: &[u8]) -> anyhow::Result<bool> {
+        match self.feed(data) {
+            Ok(()) => Ok(true),
+            Err(e) => {
+                self.error = Some(e);
+                Ok(false)
+            }
+        }
+    }
+}
+
+/// What a job reads from.
+enum Input {
+    Upload(Receiver<Msg>),
+    Fetch {
+        url: String,
+        redirects: RedirectPolicy,
+    },
+}
+
+enum Msg {
+    Data(Vec<u8>),
+    Finish(SyncSender<Result<Option<String>, OtaError>>),
+}
+
+fn run_job(inner: &Inner, source: Source, gate: Gate, options: Options, input: Input) {
+    let result = run_job_inner(inner, source, gate, options, input);
+    let restart = match &result {
+        Ok(Some(v)) => {
+            inner.set_last(&format!(
+                "pending: {} installed, waiting for its self-test",
+                v.as_deref().unwrap_or("an image")
+            ));
+            inner.set_phase(Phase::Installed { version: v.clone() });
+            matches!(source, Source::Unattended | Source::LocalTrigger)
+        }
+        Ok(None) => {
+            inner.set_phase(Phase::Idle);
+            false
+        }
+        Err(e) => {
+            warn!("update: {e}");
+            inner.set_last(&format!("update failed: {e}"));
+            inner.set_phase(Phase::Failed {
+                error: e.to_string(),
+            });
+            false
+        }
+    };
+    if let Ok(mut s) = inner.state.lock() {
+        s.busy = false;
+        s.restart_when_quiet |= restart;
+    }
+}
+
+/// `Ok(Some(version))`: installed. `Ok(None)`: nothing to do (already up
+/// to date).
+fn run_job_inner(
+    inner: &Inner,
+    source: Source,
+    gate: Gate,
+    options: Options,
+    input: Input,
+) -> Result<Option<Option<String>>, OtaError> {
+    let slot = Slot::next().map_err(|e| OtaError::Failed(e.to_string()))?;
+    let slot_size = slot.size();
+    info!(
+        "update: {source:?} into {} ({} KB), running {}",
+        slot.label(),
+        slot_size / 1024,
+        env!("CARGO_PKG_VERSION")
+    );
+    let session =
+        Session::new(inner.policy(source, options, slot_size), gate).map_err(OtaError::Update)?;
+    let mut job = Job {
+        inner,
+        session,
+        writer: Writer {
+            slot,
+            inner,
+            unattended: source == Source::Unattended,
+            received: 0,
+            total: None,
+        },
+        error: None,
+    };
+    match input {
+        Input::Upload(rx) => loop {
+            match rx.recv_timeout(UPLOAD_IDLE) {
+                Ok(Msg::Data(d)) => {
+                    if let Err(e) = job.feed(&d) {
+                        return Err(OtaError::Update(e));
+                    }
+                }
+                Ok(Msg::Finish(reply)) => {
+                    let r = job.finish();
+                    let _ = reply.send(r.clone());
+                    return r.map(Some);
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    return Err(OtaError::Failed(
+                        "the upload stopped arriving; cancelled".into(),
+                    ))
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err(OtaError::Failed("the upload was cancelled".into()))
+                }
+            }
+        },
+        Input::Fetch { url, redirects } => {
+            inner.set_phase(Phase::Checking);
+            info!("update: fetching from {}", http::host_of(&url));
+            http::get(&url, redirects, fetch::max_package_len(slot_size), &mut job)
+                .map_err(|e| OtaError::Failed(format!("{e:#}")))?;
+            match job.error.take() {
+                Some(Error::NotNewer { running, image }) => {
+                    info!("update: the latest release is {image}; running {running}: up to date");
+                    inner.set_last(&format!("checked: latest release {image}, up to date"));
+                    Ok(None)
+                }
+                Some(e) => Err(OtaError::Update(e)),
+                None => job.finish().map(Some),
+            }
+        }
+    }
+}
+
+/// An upload in progress. Dropping it cancels the update.
+pub struct Upload {
+    tx: Option<SyncSender<Msg>>,
+    inner: Arc<Inner>,
+}
+
+impl Upload {
+    fn failure(&self) -> OtaError {
+        match self.inner.state.lock().map(|s| s.phase.clone()) {
+            Ok(Phase::Failed { error }) => OtaError::Failed(error),
+            _ => OtaError::Failed("the update stopped".into()),
+        }
+    }
+
+    /// The next bytes of the file.
+    pub fn write(&mut self, chunk: &[u8]) -> Result<(), OtaError> {
+        let tx = self
+            .tx
+            .as_ref()
+            .ok_or(OtaError::Failed("upload already finished".into()))?;
+        for piece in chunk.chunks(PIECE) {
+            if tx.send(Msg::Data(piece.to_vec())).is_err() {
+                return Err(self.failure());
+            }
+        }
+        Ok(())
+    }
+
+    /// The file has ended: verify and install. Returns the new version
+    /// (`None` for an image without a manifest, installed by override).
+    pub fn finish(mut self) -> Result<Option<String>, OtaError> {
+        let tx = self
+            .tx
+            .take()
+            .ok_or(OtaError::Failed("upload already finished".into()))?;
+        let (reply_tx, reply_rx) = sync_channel(1);
+        if tx.send(Msg::Finish(reply_tx)).is_err() {
+            return Err(self.failure());
+        }
+        reply_rx
+            .recv_timeout(Duration::from_secs(120))
+            .unwrap_or_else(|_| Err(self.failure()))
+    }
+
+    /// Cancels the upload.
+    pub fn abort(self) {}
+}
+
+impl Ota {
+    /// Starts the update service after the node is running. Logs which key
+    /// updates must be signed with.
+    pub fn start(setup: OtaSetup) -> Ota {
+        let board = asterism_plugin_ota::board_id(setup.board, key::HARDENED);
+        info!(
+            "update: board {board}, accepts images signed with key {}{}",
+            hex(&manifest::key_id(&key::PUBLIC_KEY)),
+            if key::DEV_KEY {
+                " (the DEVELOPMENT key: anyone can sign images this board accepts; build with your own key, see docs/security.md)"
+            } else {
+                ""
+            }
+        );
+        let now = psys::now_ms();
+        let inner = Arc::new(Inner {
+            board,
+            nvs: setup.nvs,
+            feed: setup.feed,
+            boot: setup.boot,
+            state: Mutex::new(State {
+                phase: Phase::Idle,
+                busy: false,
+                auto: false,
+                schedule: AutoSchedule::new(now, random()),
+                selftest: SelfTest::new(boot::selftest_config()),
+                trigger_checked: false,
+                trigger: None,
+                restart_when_quiet: false,
+                last_result: None,
+            }),
+        });
+        let (auto, mut last) = match inner.nvs(NAMESPACE) {
+            Some(n) => {
+                let auto = n.get_u8("auto").ok().flatten() == Some(1);
+                let mut buf = [0u8; 256];
+                let last = n
+                    .get_str("last", &mut buf)
+                    .ok()
+                    .flatten()
+                    .map(str::to_string);
+                (auto, last)
+            }
+            None => (false, None),
+        };
+        // A "pending" result with the image not pending means the new image
+        // never confirmed itself and the bootloader went back.
+        if inner.boot.state == boot::RunningState::Normal {
+            if let Some(l) = last.as_deref() {
+                if let Some(rest) = l.strip_prefix("pending: ") {
+                    let text = format!(
+                        "rolled back: {} did not pass its self-test (it crashed, hung or restarted)",
+                        rest.split(" installed").next().unwrap_or("the update")
+                    );
+                    warn!("update: {text}");
+                    inner.set_last(&text);
+                    last = Some(text);
+                }
+            }
+        }
+        if let Ok(mut s) = inner.state.lock() {
+            s.auto = auto;
+            s.last_result = last;
+        }
+        info!(
+            "update: automatic updates {}",
+            if auto {
+                "ON (daily check of GitHub releases, never during a call)"
+            } else {
+                "off (the board contacts GitHub only when asked)"
+            }
+        );
+        Ota { inner }
+    }
+
+    /// The current state, for the web UI.
+    pub fn status(&self) -> Status {
+        let s = self.inner.state.lock();
+        let (phase, last, auto, next) = match &s {
+            Ok(s) => (
+                s.phase.clone(),
+                s.last_result.clone(),
+                s.auto,
+                s.auto
+                    .then(|| s.schedule.next_ms().saturating_sub(psys::now_ms()) / 1000),
+            ),
+            Err(_) => (Phase::Idle, None, false, None),
+        };
+        Status {
+            board: self.inner.board.clone(),
+            running_version: env!("CARGO_PKG_VERSION"),
+            key_id: hex(&manifest::key_id(&key::PUBLIC_KEY)),
+            development_key: key::DEV_KEY,
+            hardened: key::HARDENED,
+            unconfirmed: self.inner.boot.pending(),
+            phase,
+            last_result: last,
+            auto_update: auto,
+            next_check_in_s: next,
+        }
+    }
+
+    /// Claims the updater for a new job, after the common checks.
+    fn claim(&self, source: Source, gate: Gate, options: Options) -> Result<(), OtaError> {
+        asterism_plugin_ota::authorize(source, gate, options).map_err(OtaError::Refused)?;
+        if self.inner.boot.pending() {
+            return Err(OtaError::Unconfirmed);
+        }
+        if calls_up(&self.inner.feed) {
+            return Err(OtaError::Refused(Refusal::CallInProgress));
+        }
+        let mut s = self
+            .inner
+            .state
+            .lock()
+            .map_err(|_| OtaError::Failed("state lock poisoned".into()))?;
+        if s.busy {
+            return Err(OtaError::Refused(Refusal::Busy));
+        }
+        s.busy = true;
+        s.phase = Phase::Receiving {
+            received: 0,
+            total: None,
+        };
+        Ok(())
+    }
+
+    fn release(&self) {
+        if let Ok(mut s) = self.inner.state.lock() {
+            s.busy = false;
+        }
+    }
+
+    fn spawn_job(
+        &self,
+        source: Source,
+        gate: Gate,
+        options: Options,
+        input: Input,
+    ) -> Result<(), OtaError> {
+        let inner = self.inner.clone();
+        let r = spawn(
+            ThreadSpec {
+                name: c"ota",
+                core: Core::Core0,
+                priority: 3,
+                // Internal RAM: flash writes need it. TLS (mbedTLS buffers
+                // in PSRAM) and the Ed25519 check run on this stack too.
+                stack: 12 * 1024,
+                stack_in: StackIn::Internal,
+            },
+            move || run_job(&inner, source, gate, options, input),
+        );
+        r.map(|_| ()).map_err(|e| {
+            self.release();
+            OtaError::Failed(format!("could not start the update thread: {e}"))
+        })
+    }
+
+    /// Starts an upload through the web UI.
+    pub fn begin_upload(&self, gate: Gate, options: Options) -> Result<Upload, OtaError> {
+        self.claim(Source::Upload, gate, options)?;
+        let (tx, rx) = sync_channel(2);
+        self.spawn_job(Source::Upload, gate, options, Input::Upload(rx))?;
+        Ok(Upload {
+            tx: Some(tx),
+            inner: self.inner.clone(),
+        })
+    }
+
+    /// Fetches and installs the latest release for this board from GitHub,
+    /// in the background. Watch [`Ota::status`].
+    pub fn fetch_latest(&self, gate: Gate, options: Options) -> Result<(), OtaError> {
+        self.claim(Source::Fetch, gate, options)?;
+        self.spawn_job(
+            Source::Fetch,
+            gate,
+            options,
+            Input::Fetch {
+                url: fetch::latest_release_url(env!("CARGO_PKG_REPOSITORY"), &self.inner.board),
+                redirects: RedirectPolicy::GitHub,
+            },
+        )
+    }
+
+    /// Whether the daily unattended update is on.
+    pub fn auto_update(&self) -> bool {
+        self.inner.state.lock().map(|s| s.auto).unwrap_or(false)
+    }
+
+    /// Turns the daily unattended update on or off.
+    pub fn set_auto_update(&self, gate: Gate, on: bool) -> Result<(), OtaError> {
+        asterism_plugin_ota::authorize_settings(gate).map_err(OtaError::Refused)?;
+        let n = self
+            .inner
+            .nvs(NAMESPACE)
+            .ok_or(OtaError::Failed("settings storage unavailable".into()))?;
+        n.set_u8("auto", u8::from(on))
+            .map_err(|e| OtaError::Failed(format!("could not save the setting: {e}")))?;
+        if let Ok(mut s) = self.inner.state.lock() {
+            s.auto = on;
+            s.schedule = AutoSchedule::new(psys::now_ms(), random());
+        }
+        info!(
+            "update: automatic updates turned {}",
+            if on { "on" } else { "off" }
+        );
+        Ok(())
+    }
+
+    /// Restarts into the installed update. Refused while a call is up.
+    pub fn restart(&self, gate: Gate) -> Result<(), OtaError> {
+        asterism_plugin_ota::authorize_settings(gate).map_err(OtaError::Refused)?;
+        if calls_up(&self.inner.feed) {
+            return Err(OtaError::Refused(Refusal::CallInProgress));
+        }
+        info!("update: restarting into the new firmware");
+        esp_idf_svc::hal::reset::restart();
+    }
+
+    /// Call about once a second from the main task: runs the self-test of
+    /// a new image, the one-shot USB trigger, the unattended schedule, and
+    /// the restart after an unattended install.
+    pub fn each_second(&self) {
+        let now = psys::now_ms();
+        if self.inner.boot.pending() {
+            self.self_test(now);
+            return;
+        }
+        let quiet = !calls_up(&self.inner.feed);
+        let Ok(mut s) = self.inner.state.lock() else {
+            return;
+        };
+        if s.restart_when_quiet && quiet {
+            drop(s);
+            info!("update: restarting into the new firmware (no call is up)");
+            esp_idf_svc::hal::reset::restart();
+        }
+        if !s.trigger_checked {
+            s.trigger_checked = true;
+            s.trigger = self.read_trigger();
+        }
+        if s.busy {
+            return;
+        }
+        if s.trigger.is_some() && quiet {
+            let (url, older) = s.trigger.take().unwrap_or_default();
+            drop(s);
+            let options = Options {
+                allow_older: older,
+                allow_unsigned: false,
+            };
+            info!("update: starting the update requested over USB (ota_url)");
+            let input = Input::Fetch {
+                url,
+                redirects: RedirectPolicy::HttpsOnly,
+            };
+            if let Err(e) = self
+                .claim(Source::LocalTrigger, Gate::default(), options)
+                .and_then(|()| {
+                    self.spawn_job(Source::LocalTrigger, Gate::default(), options, input)
+                })
+            {
+                warn!("update: the USB-requested update did not start: {e}");
+                self.inner.set_last(&format!("update failed: {e}"));
+            }
+            return;
+        }
+        if s.auto && s.schedule.due(now) {
+            if !quiet {
+                s.schedule.busy(now, random());
+                return;
+            }
+            s.schedule.checked(now, random());
+            drop(s);
+            info!("update: daily check for a new release");
+            let input = Input::Fetch {
+                url: fetch::latest_release_url(env!("CARGO_PKG_REPOSITORY"), &self.inner.board),
+                redirects: RedirectPolicy::GitHub,
+            };
+            if let Err(e) = self
+                .claim(Source::Unattended, Gate::default(), Options::default())
+                .and_then(|()| {
+                    self.spawn_job(
+                        Source::Unattended,
+                        Gate::default(),
+                        Options::default(),
+                        input,
+                    )
+                })
+            {
+                warn!("update: the daily check did not start: {e}");
+                if let Ok(mut s) = self.inner.state.lock() {
+                    s.schedule.failed(now, random());
+                }
+            }
+        }
+    }
+
+    /// Reads and clears the one-shot `ota_url` / `ota_older` settings.
+    fn read_trigger(&self) -> Option<(String, bool)> {
+        let n = self.inner.nvs(CONFIG_NAMESPACE)?;
+        let mut buf = [0u8; 512];
+        let url = n.get_str("ota_url", &mut buf).ok().flatten()?.to_string();
+        let older = n.get_u8("ota_older").ok().flatten() == Some(1);
+        // Cleared before anything else, so a bad URL can never loop.
+        let _ = n.remove("ota_url");
+        let _ = n.remove("ota_older");
+        if fetch::parse(&url).is_err() {
+            warn!("update: ota_url is not an http(s) URL; ignored and cleared");
+            return None;
+        }
+        info!(
+            "update: one-shot ota_url found (host {}); cleared from settings",
+            http::host_of(&url)
+        );
+        Some((url, older))
+    }
+
+    fn self_test(&self, now: u64) {
+        let feed = &self.inner.feed;
+        let obs = Observation {
+            now_ms: now,
+            network_up: feed.ip().is_some(),
+            registered: feed
+                .registration()
+                .map(|r| matches!(r, RegState::Registered(_))),
+            ticks: Some(feed.ticks()),
+        };
+        let verdict = match self.inner.state.lock() {
+            Ok(mut s) => s.selftest.observe(obs),
+            Err(_) => return,
+        };
+        match verdict {
+            Verdict::Pending => {}
+            Verdict::Pass => {
+                if boot::mark_valid() {
+                    self.inner.boot.confirm();
+                    let text = format!(
+                        "updated to {}: self-test passed (network, registration, node tick)",
+                        env!("CARGO_PKG_VERSION")
+                    );
+                    info!("update: {text}; this image is now confirmed");
+                    self.inner.set_last(&text);
+                } else {
+                    error!("update: could not confirm this image");
+                }
+            }
+            Verdict::Fail(missing) => {
+                let text = format!(
+                    "rolled back: {} failed its self-test ({missing})",
+                    env!("CARGO_PKG_VERSION")
+                );
+                error!("update: {text}; restarting into the previous firmware");
+                self.inner.set_last(&text);
+                boot::roll_back();
+            }
+        }
+    }
+}

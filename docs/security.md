@@ -13,7 +13,9 @@ purpose. To report a vulnerability, see [SECURITY.md](../SECURITY.md).
   come from a private or link-local address. There is no shell and no other
   remote management.
 - **Outbound only:** HTTPS to the AllStarLink registration and app-auth
-  services, and DNS.
+  services, and DNS. GitHub (HTTPS, `github.com` and
+  `*.githubusercontent.com`) only when an update is asked for, or daily if
+  you turn automatic updates on (off by default). See [Updates](updates.md).
 
 ## Who can connect
 
@@ -95,13 +97,39 @@ purpose. To report a vulnerability, see [SECURITY.md](../SECURITY.md).
   address AllStarLink sees, links, counters). If you do not trust your LAN,
   turn the web UI off.
 
+## Updates
+
+- **Signed.** A board installs an update only if its manifest is signed
+  with the Ed25519 key the running firmware was built with, names this
+  board, fits, and its image matches the manifest's SHA-256. A bad image is
+  rolled back by itself after a failed self-test. Details:
+  [Updates](updates.md).
+- **Not Secure Boot.** The signature is checked by the application before
+  it switches slots. No eFuses are burned, and anyone with the board and a
+  USB cable can still flash any firmware.
+- **The development key is public.** A board you build yourself without
+  setting `ASTERISM_OTA_PUBKEY_FILE` accepts updates signed with
+  `firmware/keys/ota-dev-DO-NOT-USE.pem`, which anyone can use; it warns at
+  boot. Build with your own key ([how](updates.md#your-own-key)). Release
+  builds embed the release key, and the release workflow fails if an image
+  holds the development key.
+- **The release key** is a GitHub Actions secret in the `release-signing`
+  environment, which needs the maintainer's approval for each run. Only the
+  signing job can read it; that job runs OpenSSL and one short script, and
+  the key is never printed.
+- **The override** lets a logged-in admin (password changed) install an
+  unsigned or differently signed image. It trusts the file instead of a
+  key: use it only for your own builds. Unattended updates never use it.
+- **Locked while the password is the default.** No update from the web UI,
+  signed or not, while its admin password is the default.
+- **No anti-rollback.** An admin can install an older signed release after
+  confirming; nothing stops that, by design (no eFuses).
+
 ## What is not protected yet
 
 - **Stored settings are not encrypted.** Anyone holding the board can read
   its Wi-Fi passphrase and node password out of flash. Erase a board before
   you give it away. See [#15](https://github.com/pid1/asterism/issues/15).
-- **No signed updates.** Firmware is installed over USB only. See
-  [#14](https://github.com/pid1/asterism/issues/14).
 - **No security review.** Nobody independent has audited this code.
 
 Passwords are never printed by the firmware or the tools, and release images

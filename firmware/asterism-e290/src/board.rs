@@ -11,6 +11,9 @@ use esp_idf_svc::hal::spi::SPI2;
 
 pub const NAME: &str = "Heltec Vision Master E290";
 
+/// The board id update packages must carry.
+pub const OTA_ID: &str = "e290";
+
 /// The board's parts used by this firmware.
 pub struct Parts {
     /// The white LED on GPIO45.
