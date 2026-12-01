@@ -19,8 +19,11 @@
 //!   every 20 ms (3 KB stack in PSRAM: it never touches flash) and starts
 //!   the `onboard` thread when a long press opens a window.
 //!
-//! A long press opens a window only while no call, link or call setup is
-//! up; during one it is refused with a log line. Outside a window
+//! A window holds the board's maintenance lock from opening to closing: a
+//! long press opens one only while no call, link or call setup is up and
+//! no firmware update or web UI save is running (otherwise it is refused
+//! with a log line saying which), and while it is open the node refuses
+//! new calls and links. Outside a window
 //! Bluetooth is not initialised at all: no controller, no host, no heap,
 //! and no internal-RAM stack. The heap before and after is logged when a
 //! window opens and closes.
@@ -41,6 +44,7 @@ use asterism_ble_onboard::button::{Button, Press};
 use asterism_ble_onboard::machine::{Action, BootFacts, Onboarding};
 use asterism_ble_onboard::wire::{NodeFacts, Registration, Wifi};
 use asterism_ble_onboard::{BoardCaps, Pairing, Policy};
+use asterism_platform_esp32::maintenance::{self, Activity, Busy, Guard};
 use asterism_platform_esp32::sys::{self, now_ms, spawn, StackIn, ThreadSpec};
 use asterism_platform_esp32::StatusFeed;
 use asterism_plugin_reg_asl_http::{FailReason, RegState};
@@ -137,19 +141,28 @@ struct Ctx {
     has_password: bool,
 }
 
-/// True while any call, link or call setup is up (as far as the node's
-/// last status shows; no node yet means none).
-fn calls_up(feed: &Mutex<Option<StatusFeed>>) -> bool {
-    let snap = feed
-        .lock()
-        .ok()
-        .and_then(|f| f.as_ref().and_then(StatusFeed::snapshot));
-    snap.is_some_and(|s| {
-        s.calls > 0
-            || s.pending > 0
-            || !s.connecting.is_empty()
-            || s.legs.iter().any(|l| l.peer.is_some())
-    })
+/// The maintenance lock, held from a window's opening to its closing:
+/// the node refuses new calls and links meanwhile, and no firmware update
+/// or web UI save runs.
+static WINDOW: Mutex<Option<Guard<'static>>> = Mutex::new(None);
+
+/// Takes the maintenance lock for a window that is about to open. Call
+/// without [`SHARED`] locked: it may wait up to about a second for the
+/// node thread.
+fn claim_window() -> Result<(), Busy> {
+    let mut w = WINDOW.lock().unwrap_or_else(|e| e.into_inner());
+    if w.is_none() {
+        *w = Some(maintenance::begin(Activity::Onboarding)?);
+    }
+    Ok(())
+}
+
+/// Lets the lock go once the window has closed.
+fn release_window() {
+    let had = WINDOW.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if had.is_some() {
+        info!("onboard: window closed; new calls and links are accepted again");
+    }
 }
 
 /// Claims the worker slot if the machine needs a thread and none runs.
@@ -286,6 +299,13 @@ impl Onboard {
         });
         // A window that opens at boot (not set up, after an apply, or
         // ble_boot_window) gets its thread now.
+        if with_shared(|s| s.machine.is_open()).unwrap_or(false) {
+            // Before the node starts there is nothing to wait for; the node
+            // refuses new calls from its first tick until the window closes.
+            if let Err(b) = claim_window() {
+                warn!("onboard: the boot window holds no maintenance lock: {b}");
+            }
+        }
         if with_shared(|s| needs_worker(s)).unwrap_or(false) {
             spawn_worker(ctx.clone());
         }
@@ -348,15 +368,26 @@ impl Sampler {
             let now = now_ms();
             let press = self.button.sample(now, (self.read)());
             if let Some(press) = press {
+                // A long press that would open a window needs the
+                // maintenance lock: an idle node, no update or save running.
+                let opening =
+                    press == Press::Long && !with_shared(|s| s.machine.is_open()).unwrap_or(true);
+                let idle = if opening {
+                    match claim_window() {
+                        Ok(()) => true,
+                        Err(b) => {
+                            info!("onboard: long press refused: {b}");
+                            false
+                        }
+                    }
+                } else {
+                    true
+                };
                 let start = with_shared(|s| {
                     match press {
                         Press::Long => {
-                            if s.machine.long_press_if_idle(now, !calls_up(&self.ctx.feed)) {
+                            if s.machine.long_press_if_idle(now, idle) {
                                 info!("onboard: long press");
-                            } else {
-                                info!(
-                                    "onboard: long press refused: a call or link is up; Bluetooth onboarding opens only while the node is idle"
-                                );
                             }
                         }
                         Press::Short => {
@@ -419,6 +450,7 @@ impl Worker {
                 self.carry_out(a);
             }
             if done {
+                release_window();
                 return;
             }
             std::thread::sleep(TICK);

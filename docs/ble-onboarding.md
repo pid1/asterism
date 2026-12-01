@@ -43,10 +43,22 @@ Bluetooth is off, not initialised and holding no memory, except during an
 
 The window's 5 minutes run from when it opened; a long press during it
 starts them again. A long press while a call or link is up opens nothing:
-the board logs `onboard: long press refused: a call or link is up ...`
-(the E290's screen shows nothing new; a message scene would need new
-display work). Hang up, then press again. First-time setup is unaffected: a
-board that is not set up has no calls, and its window is open from boot. `ble_boot_window` is for boards with no usable button (a
+the board logs `onboard: long press refused: a call or link is up; try
+again when the node is idle` (the E290's screen shows nothing new; a message
+scene would need new display work). Hang up, then press again. The same
+goes while a firmware update or a web UI save is running. First-time setup
+is unaffected: a board that is not set up has no calls, and its window is
+open from boot.
+
+**While a window is open the node refuses new calls and links** (a caller
+gets a REJECT saying maintenance is in progress; `*3` and `*2` fail), so an
+onboarding session is never cut short and Bluetooth's memory never comes
+out of a call. The status line says `maintenance: a Bluetooth onboarding
+window in progress; new calls and links refused`, and the board logs
+`window closed; new calls and links are accepted again` when it ends. A
+window opened at power-on (`ble_boot_window`, or after an apply) does the
+same for its 5 minutes. No firmware update and no web UI settings save
+runs during a window. `ble_boot_window` is for boards with no usable button (a
 generic board with no `button_gpio`).
 
 Buttons: the Heltec E290 uses its second built-in button, **GPIO21** (not
