@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""Writes the committed seed corpus for the fuzz targets (fuzz/seeds/<target>/).
+
+Seeds for parse_frame and parse_ies are the frames of a real session:
+
+* every UDP payload in the committed capture
+  conformance/captures/asterism-dut/asl3-ignores-calltoken-src0.pcap, and
+* the frames of the ASL3 link and client captures, rebuilt with the
+  conformance harness's encoder from their decoded IEs (the summaries in
+  conformance/captures/asl3/ keep every IE of every signalling frame, but
+  not the raw bytes): NEW with and without a call token, CALLTOKEN, ACCEPT,
+  AUTHREQ/AUTHREP, ANSWER, ACK, PING/PONG, LAGRQ/LAGRP, TEXT, KEY/UNKEY,
+  HANGUP, REJECT, a DTMF begin/end pair and a mini voice frame.
+
+parse_ies gets the IE payload of every IAX-type frame. dns_wire gets replies
+shaped like the unit tests' (crates/asterism-plugin-lookup-asl-dns/src/
+wire.rs) for the example node 123456. Private test identities only: nodes
+1996-1999 and made-up clients.
+
+Run from anywhere: `fuzz/make-seeds`. Writes are deterministic (file name =
+SHA-1 of the content, libFuzzer's convention) and the directories are
+replaced, so rerunning without changes leaves git clean.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import shutil
+import struct
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "conformance"))
+
+from asterism_conformance.iax2 import (  # noqa: E402
+    IE,
+    ControlSubclass,
+    FrameType,
+    FullFrame,
+    IaxSubclass,
+    InfoElements,
+    MiniFrame,
+)
+
+PCAPS = [ROOT / "conformance/captures/asterism-dut/asl3-ignores-calltoken-src0.pcap"]
+SEEDS = ROOT / "fuzz/seeds"
+
+
+# Link-layer header length by pcap link type: Ethernet, Linux cooked (SLL
+# and SLL2), BSD loopback, raw IP.
+LINK_LEN = {1: 14, 113: 16, 276: 20, 0: 4, 101: 0}
+
+
+def udp_payload(pkt: bytes, link_len: int) -> bytes | None:
+    ip = pkt[link_len:]
+    if len(ip) < 20 or ip[0] >> 4 != 4 or ip[9] != 17:
+        return None
+    udp = ip[(ip[0] & 0x0F) * 4 :]
+    if len(udp) < 8:
+        return None
+    return bytes(udp[8 : struct.unpack("!H", udp[4:6])[0]])
+
+
+def pcap_udp_payloads(path: Path) -> list[bytes]:
+    """UDP-over-IPv4 payloads of a pcap or pcapng file."""
+    data = path.read_bytes()
+    packets: list[tuple[bytes, int]] = []
+    if data[:4] == b"\x0a\x0d\x0d\x0a":  # pcapng
+        e = "<" if data[8:12] == b"\x4d\x3c\x2b\x1a" else ">"
+        links: list[int] = []
+        off = 0
+        while off + 12 <= len(data):
+            btype, blen = struct.unpack(e + "II", data[off : off + 8])
+            body = data[off + 8 : off + blen - 4]
+            if btype == 1:  # interface description
+                links.append(struct.unpack(e + "H", body[:2])[0])
+            elif btype == 6:  # enhanced packet
+                iface, _, _, caplen = struct.unpack(e + "IIII", body[:16])
+                packets.append((body[20 : 20 + caplen], links[iface]))
+            off += blen
+    elif data[:4] in (b"\xd4\xc3\xb2\xa1", b"\xa1\xb2\xc3\xd4"):
+        e = "<" if data[0] == 0xD4 else ">"
+        link = struct.unpack(e + "I", data[20:24])[0]
+        off = 24
+        while off + 16 <= len(data):
+            incl = struct.unpack(e + "I", data[off + 8 : off + 12])[0]
+            packets.append((data[off + 16 : off + 16 + incl], link))
+            off += 16 + incl
+    else:
+        raise SystemExit(f"{path}: not a pcap or pcapng file")
+    out = []
+    for pkt, link in packets:
+        if link not in LINK_LEN:
+            raise SystemExit(f"{path}: unsupported link type {link}")
+        p = udp_payload(pkt, LINK_LEN[link])
+        if p is not None:
+            out.append(p)
+    return out
+
+
+def iax(src, dst, ts, oseq, iseq, sub, ies: InfoElements | None = None, retransmit=False):
+    payload = ies.encode() if ies is not None else b""
+    return FullFrame(src, dst, ts, oseq, iseq, FrameType.IAX, sub, payload, retransmit)
+
+
+def new_ies(called: str, calling: str, token: bytes | None) -> InfoElements:
+    # IE order and values as in the ASL3 captures' NEW frames.
+    ies = (
+        InfoElements()
+        .add_u16(IE.VERSION, 2)
+        .add_str(IE.CALLED_NUMBER, called)
+        .add_str(IE.CODEC_PREFS, "DGC")
+        .add_str(IE.CALLING_NUMBER, calling)
+        .add_u8(IE.CALLINGPRES, 0)
+        .add_u8(IE.CALLINGTON, 0)
+        .add_u16(IE.CALLINGTNS, 0)
+        .add_u16(IE.SAMPLINGRATE, 8000)
+        .add_str(IE.CALLING_NAME, calling)
+        .add_str(IE.LANGUAGE, "en")
+        .add_str(IE.USERNAME, called)
+        .add_u32(IE.FORMAT, 4)
+        .add_u32(IE.CAPABILITY, 0x0000F6EF)
+        .add(IE.FORMAT2, b"\x00" + (4).to_bytes(8, "big"))
+        .add(IE.CAPABILITY2, b"\x00" + (0x0000F6EF).to_bytes(8, "big"))
+        .add_u16(IE.ADSICPE, 2)
+        .add_u32(IE.DATETIME, 0x5A2C8E21)
+    )
+    if token is not None:
+        ies.add(IE.CALLTOKEN, token)
+    return ies
+
+
+def frames() -> list[FullFrame | MiniFrame]:
+    token = b"1796039129?2b8f2cd1c4cd6f5c31e2b4e0e5a07a9f0c1e9d11"
+    a, b = 1261, 13114
+    out: list[FullFrame | MiniFrame] = [
+        iax(a, 0, 19, 0, 0, IaxSubclass.NEW, new_ies("1999", "1998", b"")),
+        iax(1, a, 19, 0, 1, IaxSubclass.CALLTOKEN, InfoElements().add(IE.CALLTOKEN, token)),
+        iax(a, 0, 22, 0, 0, IaxSubclass.NEW, new_ies("1999", "1998", token)),
+        iax(b, a, 22, 0, 1, IaxSubclass.ACK),
+        iax(b, a, 20, 0, 1, IaxSubclass.ACCEPT, InfoElements().add_u32(IE.FORMAT, 4).add(IE.FORMAT2, b"\x00" + (4).to_bytes(8, "big"))),
+        FullFrame(b, a, 23, 1, 1, FrameType.CONTROL, ControlSubclass.ANSWER),
+        FullFrame(b, a, 26, 2, 1, FrameType.CONTROL, 20),  # "stop sounds"
+        FullFrame(a, b, 25, 1, 3, FrameType.TEXT, 0, b"!NEWKEY1!\x00"),
+        FullFrame(a, b, 28, 2, 3, FrameType.TEXT, 0, b"T 1998 COMPLETE\x00"),
+        FullFrame(a, b, 34, 4, 3, FrameType.TEXT, 0, b"T 1998 CONNECTED,1998,1999\x00"),
+        FullFrame(a, b, 40, 5, 3, FrameType.TEXT, 0, b"L R1997,T1999\x00"),
+        FullFrame(a, b, 500, 6, 3, FrameType.CONTROL, ControlSubclass.KEY),
+        FullFrame(a, b, 900, 7, 3, FrameType.CONTROL, ControlSubclass.UNKEY),
+        FullFrame(a, b, 1000, 8, 3, FrameType.VOICE, 4, b"\xff" * 160),
+        FullFrame(a, b, 1100, 9, 3, FrameType.DTMF_BEGIN, ord("*")),
+        FullFrame(a, b, 1180, 10, 3, FrameType.DTMF, ord("*")),
+        iax(a, b, 2000, 11, 3, IaxSubclass.PING),
+        iax(b, a, 2001, 3, 12, IaxSubclass.PONG, InfoElements().add_u32(IE.RR_JITTER, 0).add_u32(IE.RR_LOSS, 0).add_u32(IE.RR_PKTS, 120).add_u16(IE.RR_DELAY, 40).add_u32(IE.RR_DROPPED, 0).add_u32(IE.RR_OOO, 0)),
+        iax(a, b, 2010, 12, 4, IaxSubclass.LAGRQ),
+        iax(b, a, 2010, 4, 13, IaxSubclass.LAGRP),
+        iax(a, b, 2010, 12, 4, IaxSubclass.LAGRQ, retransmit=True),
+        iax(b, a, 3000, 5, 13, IaxSubclass.HANGUP, InfoElements().add_str(IE.CAUSE, "Normal Clearing").add_u8(IE.CAUSECODE, 16)),
+        iax(b, a, 3001, 5, 13, IaxSubclass.INVAL),
+        iax(b, a, 3002, 0, 1, IaxSubclass.REJECT, InfoElements().add_str(IE.CAUSE, "Too many legs").add_u8(IE.CAUSECODE, 34)),
+        # Client login (md5), as in the client captures.
+        iax(9615, 0, 17, 0, 0, IaxSubclass.NEW, new_ies("1998", "0", token)),
+        iax(2, 9615, 18, 0, 1, IaxSubclass.AUTHREQ, InfoElements().add_u16(IE.AUTHMETHODS, 2).add_str(IE.CHALLENGE, "214748364").add_str(IE.USERNAME, "exampleclient")),
+        iax(9615, 2, 30, 1, 1, IaxSubclass.AUTHREP, InfoElements().add_str(IE.MD5_RESULT, "0123456789abcdef0123456789abcdef")),
+        iax(9615, 0, 40, 0, 0, IaxSubclass.REGREQ, InfoElements().add_str(IE.USERNAME, "123456").add_u16(IE.REFRESH, 60)),
+        MiniFrame(a, 1020, b"\xff" * 160),
+        MiniFrame(b, 0xFFEC, b"\x7f" * 160),
+    ]
+    return out
+
+
+def dns_replies() -> list[bytes]:
+    name = b"".join(bytes([len(p)]) + p for p in b"123456.nodes.allstarlink.org".split(b".")) + b"\x00"
+    question = name + struct.pack("!HH", 16, 1)
+
+    def msg(id_, flags, answers):
+        m = struct.pack("!HHHHHH", id_, flags, 1, len(answers), 0, 0) + question
+        for rtype, ttl, rdata in answers:
+            m += b"\xc0\x0c" + struct.pack("!HHIH", rtype, 1, ttl, len(rdata)) + rdata
+        return m
+
+    def txt(*strings):
+        return b"".join(bytes([len(s)]) + s for s in strings)
+
+    record = txt(b"NN=123456", b"RT=2026-11-01 00:00:00", b"RB=0", b"IP=192.0.2.10", b"PIP=0", b"PT=4569")
+    alias = b"\x05alias\xc0\x0c"
+    out = [
+        msg(0x1234, 0x8180, [(16, 300, record)]),
+        msg(0x1234, 0x8180, []),
+        msg(0x1234, 0x8183, []),  # NXDOMAIN
+        msg(0x1234, 0x8182, []),  # SERVFAIL
+        msg(0x1234, 0x8380, []),  # TC
+        msg(0x1234, 0x8180, [(5, 60, alias), (16, 120, record)]),
+        msg(0x1234, 0x8180, [(16, 300, txt(b"garbage")), (16, 300, record)]),
+    ]
+    looped = bytearray(msg(0x1234, 0x8180, [(16, 300, record)]))
+    owner = 12 + len(question)
+    looped[owner : owner + 2] = bytes([0xC0, owner])
+    out.append(bytes(looped))
+    return out
+
+
+def write(target: str, seeds: list[bytes]) -> None:
+    d = SEEDS / target
+    if d.exists():
+        shutil.rmtree(d)
+    d.mkdir(parents=True)
+    for s in dict.fromkeys(seeds):
+        (d / hashlib.sha1(s).hexdigest()).write_bytes(s)
+    print(f"{d.relative_to(ROOT)}: {len(list(d.iterdir()))} seeds")
+
+
+def main() -> None:
+    datagrams = [p for pcap in PCAPS for p in pcap_udp_payloads(pcap)]
+    built = frames()
+    datagrams += [f.encode() for f in built]
+    ie_payloads = [f.payload for f in built if isinstance(f, FullFrame) and f.frametype == FrameType.IAX and f.payload]
+    ie_payloads += [d[12:] for d in datagrams if len(d) > 12 and d[0] & 0x80 and d[10] == FrameType.IAX]
+    write("parse_frame", datagrams)
+    write("parse_ies", ie_payloads)
+    write("dns_wire", dns_replies())
+
+
+if __name__ == "__main__":
+    main()

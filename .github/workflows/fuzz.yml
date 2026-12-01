@@ -1,0 +1,97 @@
+name: Fuzz
+
+# FUZZ-01: the parsers that take untrusted bytes (IAX2 frames and IEs from any
+# UDP peer, DNS replies) under cargo-fuzz. Three minutes per target on every
+# pull request and push to main, thirty on the weekly run. The corpus each
+# run finds is cached and seeds the next one; the committed seeds
+# (fuzz/seeds/, written by fuzz/make-seeds) are always included.
+on:
+  pull_request:
+  push:
+    branches: ["main"]
+  schedule:
+    - cron: "17 5 * * 1" # Mondays 05:17 UTC
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Seconds per target
+        default: "600"
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: fuzz (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [parse_frame, parse_ies, dns_wire]
+    env:
+      FUZZ_SECONDS: ${{ inputs.seconds || (github.event_name == 'schedule' && '1800') || '180' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+
+      - name: Install devenv
+        run: nix profile install nixpkgs#devenv
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.rustup
+            ~/.cargo/registry
+            ~/.cargo/git
+            fuzz/target
+          key: fuzz-build-${{ runner.os }}-${{ hashFiles('fuzz/rust-toolchain.toml', 'fuzz/Cargo.lock') }}
+          restore-keys: fuzz-build-${{ runner.os }}-
+
+      # The newest corpus for this target: from this branch, else from main.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+
+      - name: Corpus before the run
+        run: |
+          mkdir -p "fuzz/corpus/${{ matrix.target }}"
+          echo "cached corpus: $(ls "fuzz/corpus/${{ matrix.target }}" | wc -l) inputs; committed seeds: $(ls "fuzz/seeds/${{ matrix.target }}" | wc -l)"
+
+      - name: fuzz ${{ matrix.target }} for ${{ env.FUZZ_SECONDS }} s
+        id: fuzz
+        run: devenv shell -- fuzz "${{ matrix.target }}" "$FUZZ_SECONDS"
+
+      # Keep only inputs that add coverage, so the cache stays small.
+      - name: Minimise the corpus
+        if: success()
+        run: devenv shell -- bash -c 'cd fuzz && cargo fuzz cmin "${{ matrix.target }}" "corpus/${{ matrix.target }}"' 2>&1 | tail -n 3
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: success()
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+
+      # The input that crashed the target (libFuzzer's crash-<sha1>, or
+      # timeout-/oom-). Reproduce with
+      # `devenv shell -- bash -c 'cd fuzz && cargo fuzz run <target> <file>'`.
+      - name: Show the reproducer
+        if: failure() && steps.fuzz.outcome == 'failure'
+        run: |
+          for f in fuzz/artifacts/${{ matrix.target }}/*; do
+            [ -f "$f" ] || continue
+            echo "== $f ($(stat -c %s "$f") bytes)"
+            xxd "$f" | head -n 40
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() && steps.fuzz.outcome == 'failure'
+        with:
+          name: fuzz-crash-${{ matrix.target }}-${{ github.run_attempt }}
+          path: fuzz/artifacts/${{ matrix.target }}
+          if-no-files-found: warn
+          retention-days: 90

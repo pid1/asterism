@@ -11,6 +11,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 asterism-core = { path = "../crates/asterism-core" }
+asterism-plugin-lookup-asl-dns = { path = "../crates/asterism-plugin-lookup-asl-dns" }
 
 # cargo-fuzz's own workspace; the root workspace excludes this directory.
 [workspace]
@@ -19,6 +20,20 @@ members = ["."]
 [[bin]]
 name = "parse_frame"
 path = "fuzz_targets/parse_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_ies"
+path = "fuzz_targets/parse_ies.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dns_wire"
+path = "fuzz_targets/dns_wire.rs"
 test = false
 doc = false
 bench = false

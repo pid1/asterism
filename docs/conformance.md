@@ -91,7 +91,7 @@ here. "VM" marks scenarios that need the ASL3 reference peer. Status is
 | TOT-01 | Time-out timer | PTT drops at 180 s ± 0.5 s | | Planned |
 | ID-01 | CW ID cadence | An ID within every 600 s of transmit activity | | Planned |
 | AUD-01 | Loopback audio quality | Speech and a 1 kHz tone looped through the DUT: μ-law loopback MOS ≥ 3.8 on the host build, SNR and THD on the tone, one-way latency ≤ 250 ms on Ethernet hardware (first targets, to be tuned) | yes | Planned |
-| FUZZ-01 | Frame parser fuzzing, time-boxed | No panics | | Partly: the target `fuzz/fuzz_targets/parse_frame.rs` exists; not yet run in CI |
+| FUZZ-01 | Frame parser fuzzing, time-boxed | No panics | | Implemented: `parse_frame`, `parse_ies` and `dns_wire` run 3 minutes each on every pull request and 30 minutes weekly (`.github/workflows/fuzz.yml`, `fuzz` command); a crash fails the job and uploads the reproducer. See [Development](development.md#fuzzing) |
 | HAR-CALL-01 | Harness smoke test: client call | Connect, 2 s tone, PING/LAGRQ answered, clean HANGUP (skips with `ASTERISM_DUT_AUTH=none` or no credentials) | | Implemented |
 
 LNK-02, LNK-03, LNK-05 and the same-NAT rule have also been run by hand
