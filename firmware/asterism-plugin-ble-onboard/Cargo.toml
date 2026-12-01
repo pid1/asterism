@@ -17,4 +17,5 @@ log.workspace = true
 anyhow.workspace = true
 asterism-platform-esp32.workspace = true
 asterism-ble-onboard.workspace = true
+asterism-plugin-webui-esp32.workspace = true
 asterism-plugin-reg-asl-http.workspace = true
