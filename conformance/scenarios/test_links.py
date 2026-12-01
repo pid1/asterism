@@ -775,6 +775,7 @@ async def test_REL_01_loss_and_jitter(make_dut, make_peer, details):
     assert not call.outstanding, "frames still unacknowledged after settling (desync)"
     st = await dut.status()
     assert len(st["legs"]) == 1
+    details["dut_jitter"] = st["legs"][0]["jitter"]
     assert await call.hangup(timeout=8)
 
 

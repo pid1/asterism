@@ -98,8 +98,13 @@ and node links may not command.
 A node number ends after 6 digits, or after a 1.5 s pause once it has at
 least 4; `#` or a 3 s pause cancels. The board logs each command and its
 result (`command *3123456 from leg…: connecting 123456 at …`), and the
-60-second status lines list every link with its direction, mode and the
-other node's own link list.
+60-second status lines list every link with its direction, mode, the
+other node's own link list and its jitter buffer counters: frames received,
+late (after their playout time, duplicates or overflow), lost, concealed,
+the depth held, the current target playout delay (it starts at 60 ms and
+adapts between 40 and 300 ms) and frames dropped to shorten that delay. A
+transmission that ends with an UNKEY is not concealed; one that just stops
+fades out over 60 ms of concealment.
 
 ### The static node table
 
