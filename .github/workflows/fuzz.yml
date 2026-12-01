@@ -59,7 +59,7 @@ jobs:
       - name: Corpus before the run
         run: |
           mkdir -p "fuzz/corpus/${{ matrix.target }}"
-          echo "cached corpus: $(ls "fuzz/corpus/${{ matrix.target }}" | wc -l) inputs; committed seeds: $(ls "fuzz/seeds/${{ matrix.target }}" | wc -l)"
+          echo "cached corpus: $(find "fuzz/corpus/${{ matrix.target }}" -type f | wc -l) inputs; committed seeds: $(find "fuzz/seeds/${{ matrix.target }}" -type f | wc -l)"
 
       - name: fuzz ${{ matrix.target }} for ${{ env.FUZZ_SECONDS }} s
         id: fuzz
