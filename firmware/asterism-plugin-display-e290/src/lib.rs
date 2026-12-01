@@ -11,6 +11,13 @@
 //!   newest, and refreshes the panel when the refresh policy says so. The
 //!   20 ms node thread on core 1 never touches the panel or waits for it.
 //!
+//! Memory: everything the display thread allocates (the rendered frames,
+//! the two panel images, the scene text) comes from PSRAM, through
+//! [`PsramForChosenThreads`], the global allocator this crate installs:
+//! about 25 KiB of internal RAM at peak before (issue #76). Only the
+//! 64-byte buffer each SPI transfer is copied through stays internal; see
+//! [`ssd1680`].
+//!
 //! Driven on hardware (refresh timing, frames identical to the host render,
 //! no late ticks); what the panel shows has not been checked by eye yet. See
 //! the bring-up results on the platform page (docs/platforms/heltec-e290.md).
@@ -21,9 +28,9 @@ use std::net::Ipv4Addr;
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::time::Duration;
 
-use asterism_platform_esp32::sys::{self, spawn, StackIn, ThreadSpec};
+use asterism_platform_esp32::sys::{self, spawn, PsramForChosenThreads, StackIn, ThreadSpec};
 use asterism_platform_esp32::StatusFeed;
-use asterism_plugin_display_status::{Framebuffer, Leg, RefreshKind, Registration, StatusDisplay};
+use asterism_plugin_display_status::{Leg, RefreshKind, Registration, StatusDisplay};
 pub use asterism_plugin_display_status::{State, Status};
 use asterism_plugin_reg_asl_http::{FailReason, RegState};
 use esp_idf_svc::hal::cpu::Core;
@@ -34,6 +41,11 @@ use esp_idf_svc::hal::units::Hertz;
 use log::{info, warn};
 
 use crate::ssd1680::Panel;
+
+/// The display thread's heap allocations go to PSRAM; every other
+/// thread's are served as before. Linked only with the `display` feature.
+#[global_allocator]
+static ALLOCATOR: PsramForChosenThreads = PsramForChosenThreads;
 
 /// Statuses queued for the display thread; older ones are dropped.
 const QUEUE: usize = 2;
@@ -127,9 +139,17 @@ impl Display {
 }
 
 fn run(mut panel: Panel, rx: Receiver<Status>) {
+    if !sys::prefer_psram_for_this_thread() {
+        warn!("display: frames stay in internal RAM (no PSRAM thread slot left)");
+    }
     let mut display = StatusDisplay::new();
     let mut latest: Option<Status> = None;
-    let mut previous: Option<Framebuffer> = None;
+    // The panel images, in the controller's layout: what to show, and what
+    // the panel shows now (for a partial refresh). Allocated here, so in
+    // PSRAM; reused for every refresh.
+    let mut new = vec![0u8; ssd1680::RAM_BYTES];
+    let mut shown = vec![0u8; ssd1680::RAM_BYTES];
+    let mut have_shown = false;
     let mut counts = (0u32, 0u32);
     loop {
         match rx.recv_timeout(Duration::from_secs(1)) {
@@ -145,12 +165,14 @@ fn run(mut panel: Panel, rx: Receiver<Status>) {
         let Some((kind, frame)) = display.update(sys::now_ms(), status) else {
             continue;
         };
-        let frame = frame.clone();
+        ssd1680::to_panel_into(frame, &mut new);
+        let frame_checksum = frame.checksum();
         // What was drawn, so the frame can be checked against a host render
         // of the same scene (`--example frame-checksum` in
         // asterism-plugin-display-status) without seeing the panel.
         let scene = asterism_plugin_display_status::scene::describe(status, display.last_heard());
-        match panel.update(kind, &frame, previous.as_ref()) {
+        let previous = have_shown.then_some(&shown[..]);
+        match panel.update(kind, &new, previous) {
             Ok(t) => {
                 match kind {
                     RefreshKind::Full => counts.0 += 1,
@@ -171,15 +193,16 @@ fn run(mut panel: Panel, rx: Receiver<Status>) {
                 );
                 info!(
                     "display: frame fnv1a 0x{:08x} (panel RAM fnv1a 0x{:08x}); scene {scene}",
-                    frame.checksum(),
-                    asterism_plugin_display_status::framebuffer::fnv1a32(&ssd1680::to_panel(
-                        &frame
-                    )),
+                    frame_checksum,
+                    asterism_plugin_display_status::framebuffer::fnv1a32(&new),
                 );
             }
             Err(e) => warn!("display: refresh failed: {e:#}"),
         }
-        previous = Some(frame);
+        // As before: after a failed refresh the next partial one still
+        // starts from this frame.
+        core::mem::swap(&mut new, &mut shown);
+        have_shown = true;
     }
 }
 

@@ -285,6 +285,27 @@ it on it is 17.4 KiB over**: the display adds 9.8 KiB of static RAM (the SPI
 driver's interrupt code in IRAM) and about 25 KiB of heap at peak (frame
 buffers under 16 KiB each, which ESP-IDF serves from internal RAM first).
 
+**Display frames in PSRAM (issue #76; not yet measured on hardware).**
+Everything the `display` thread allocates now comes from PSRAM: the
+rendered frames, the two panel images (reused, no longer allocated per
+refresh) and the scene text. A global allocator in the display crate
+(`sys::PsramForChosenThreads`) does this for the threads that opt in, and
+only the display thread does; every other thread is served exactly as
+before. What stays internal, and why:
+
+- the SPI driver's interrupt code (IRAM, static, unchanged);
+- a 64-byte copy buffer, allocated by the main task: every command byte,
+  parameter and RAM byte is copied through it before it reaches the SPI
+  driver, because the driver's interrupt handler can run while the flash
+  cache is off (an NVS or update write), when PSRAM cannot be read. The
+  panel runs without DMA, so no DMA-capable buffer is needed.
+
+Static RAM is unchanged (120.4 KiB with the display). The expected peak
+with the display on is the display-off figure plus its 9.8 KiB of static
+RAM and a few hundred bytes of heap: about 273 KiB instead of 297.4 KiB,
+under the budget. That needs a display-on soak to confirm (the bring-up
+checklist below); until then the measured row above stands.
+
 The one received retransmission (third display-off run) was a full frame a
 peer re-sent once mid-run, not a call-setup frame; the board sent none, and
 no tick was late. The worst lateness of each run came in the minute the link
