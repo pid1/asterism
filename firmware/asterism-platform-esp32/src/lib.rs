@@ -337,7 +337,7 @@ impl Running {
                     _ => "local",
                 };
                 info!(
-                    "status: {} {} {kind} id={} {:?} may_command={} remote links [{}] rx_keyed={} tx_keyed={} jitter received {} late {} lost {} concealed {} depth {} target {} ms",
+                    "status: {} {} {kind} id={} {:?} may_command={} remote links [{}] rx_keyed={} tx_keyed={} jitter received {} late {} lost {} concealed {} depth {} target {} ms dropped {}",
                     l.leg,
                     l.peer.map_or_else(|| "local".to_string(), |p| p.to_string()),
                     l.id,
@@ -352,6 +352,7 @@ impl Running {
                     l.jitter.concealed,
                     l.jitter.depth,
                     l.jitter.target_ms,
+                    l.jitter.dropped,
                 );
             }
         }

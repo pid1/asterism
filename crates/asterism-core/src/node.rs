@@ -1174,6 +1174,8 @@ impl<A: Auth> Node<A> {
                     ControlSubclass::Unkey => {
                         leg.key.keyed_by_control = false;
                         leg.key.last_voice_ms = None;
+                        // An intended end of transmission: no concealment.
+                        leg.jitter.end_spurt(ts);
                     }
                     _ => {}
                 }

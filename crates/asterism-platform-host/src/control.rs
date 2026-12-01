@@ -83,7 +83,7 @@ fn json_str(s: &str) -> String {
 /// "send":true,"receive":true,"outbound":true,"peer":"127.0.0.1:4569",
 /// "rx_keyed":false,"tx_keyed":false,"may_command":false,
 /// "remote_links":["T1999"],"jitter":{"received":0,"late":0,"lost":0,
-/// "concealed":0,"depth":0,"target_ms":60}}],
+/// "concealed":0,"depth":0,"target_ms":60,"dropped":0}}],
 /// "connecting":[{"leg":5,"node":"1999"}],"calls":1}`.
 pub fn status_json(s: &StatusSnapshot) -> String {
     let legs: Vec<String> = s
@@ -102,7 +102,7 @@ pub fn status_json(s: &StatusSnapshot) -> String {
             let links: Vec<String> = l.remote_links.iter().map(|r| json_str(r)).collect();
             let j = &l.jitter;
             format!(
-                "{{\"leg\":{},\"id\":{},\"kind\":\"{kind}\",\"role\":\"{role}\",\"send\":{},\"receive\":{},\"outbound\":{},\"peer\":{},\"rx_keyed\":{},\"tx_keyed\":{},\"may_command\":{},\"remote_links\":[{}],\"jitter\":{{\"received\":{},\"late\":{},\"lost\":{},\"concealed\":{},\"depth\":{},\"target_ms\":{}}}}}",
+                "{{\"leg\":{},\"id\":{},\"kind\":\"{kind}\",\"role\":\"{role}\",\"send\":{},\"receive\":{},\"outbound\":{},\"peer\":{},\"rx_keyed\":{},\"tx_keyed\":{},\"may_command\":{},\"remote_links\":[{}],\"jitter\":{{\"received\":{},\"late\":{},\"lost\":{},\"concealed\":{},\"depth\":{},\"target_ms\":{},\"dropped\":{}}}}}",
                 l.leg.0,
                 json_str(&l.id),
                 l.mode.send,
@@ -118,7 +118,8 @@ pub fn status_json(s: &StatusSnapshot) -> String {
                 j.lost,
                 j.concealed,
                 j.depth,
-                j.target_ms
+                j.target_ms,
+                j.dropped
             )
         })
         .collect();

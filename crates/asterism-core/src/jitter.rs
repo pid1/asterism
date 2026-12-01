@@ -76,9 +76,18 @@
 //!
 //! # Cost
 //!
-//! Memory is fixed when the buffer is created and nothing is allocated per
-//! frame: [`MAX_FRAMES`] μ-law slots and the concealment history, about
-//! 4.4 KB per leg in two heap blocks (see `per_leg_memory_is_bounded`).
+//! Nothing is allocated per frame. The first [`JitterBuffer::push`]
+//! allocates [`MAX_FRAMES`] μ-law slots and the concealment history, about
+//! 4.4 KB in two heap blocks (see `per_leg_memory_is_bounded`); they are
+//! freed with the buffer, so only legs that exist and have received audio
+//! hold any.
+//!
+//! # End of transmission
+//!
+//! [`JitterBuffer::end_spurt`] (the node calls it on CONTROL UNKEY) marks an
+//! intended end: when the buffer runs dry it plays out the delayed tail and
+//! goes idle with no synthetic audio. Without it, running dry is treated as
+//! a possible loss: concealed, then decayed to silence.
 
 use alloc::boxed::Box;
 use alloc::vec;
@@ -143,7 +152,10 @@ pub struct JitterStats {
     /// Frames dropped because they arrived after their playout time, were
     /// duplicates, or overflowed the buffer.
     pub late: u32,
-    /// Playout slots given up with no frame while later frames were waiting.
+    /// Playout slots given up with no frame while later frames were waiting,
+    /// and slots skipped when audio resumed after the buffer ran dry. The
+    /// second kind cannot tell a burst loss longer than the buffer from a
+    /// talk spurt that restarts within 80 ms without an UNKEY: both count.
     pub lost: u32,
     /// Frames of synthetic audio played by loss concealment (losses, delay
     /// increases and the tail after an underrun).
@@ -152,6 +164,8 @@ pub struct JitterStats {
     pub depth: u32,
     /// Current target playout delay in milliseconds.
     pub target_ms: u32,
+    /// Frames discarded (with a cross-fade) to shorten the playout delay.
+    pub dropped: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -282,7 +296,7 @@ struct Cursor {
 }
 
 impl Cursor {
-    fn next(&mut self, hist: &[i16; HIST_LEN]) -> i32 {
+    fn next(&mut self, hist: &[i16]) -> i32 {
         let v = i32::from(hist[self.start + self.off]);
         self.off += 1;
         if self.off == self.len {
@@ -295,8 +309,9 @@ impl Cursor {
 /// Concealment state: history, the output delay line and the erasure.
 #[derive(Clone)]
 struct Plc {
-    /// Most recent input samples, newest last. Frozen during an erasure.
-    hist: [i16; HIST_LEN],
+    /// Most recent input samples ([`HIST_LEN`]), newest last. Frozen during
+    /// an erasure. Empty until the first frame (see `alloc`).
+    hist: Box<[i16]>,
     /// Delayed output: the last [`PLC_DELAY`] input samples, not played yet.
     pend: [i16; PLC_DELAY],
     /// Something has played since the last reset.
@@ -318,7 +333,7 @@ struct Plc {
 impl Plc {
     fn new() -> Self {
         Plc {
-            hist: [0; HIST_LEN],
+            hist: Box::default(),
             pend: [0; PLC_DELAY],
             running: false,
             erasing: false,
@@ -341,13 +356,20 @@ impl Plc {
     }
 
     fn reset(&mut self) {
-        self.hist = [0; HIST_LEN];
+        self.hist.fill(0);
         self.pend = [0; PLC_DELAY];
         self.running = false;
         self.erasing = false;
         self.erased = 0;
         self.conceal_frames = 0;
         self.fade_left = 0;
+    }
+
+    /// Allocates the history (once, with the first frame).
+    fn alloc(&mut self) {
+        if self.hist.is_empty() {
+            self.hist = vec![0; HIST_LEN].into_boxed_slice();
+        }
     }
 
     fn ola_len(&self) -> usize {
@@ -541,6 +563,20 @@ impl Plc {
         self.play(b)
     }
 
+    /// The end of a talk spurt: the delayed tail, faded out, then silence.
+    /// `None` if nothing is pending.
+    fn finish(&mut self) -> Option<Pcm> {
+        if !self.running || self.pend.iter().all(|v| *v == 0) {
+            return None;
+        }
+        let mut out = [0; FRAME_SAMPLES];
+        let n = PLC_DELAY as i32;
+        for (i, (o, p)) in out.iter_mut().zip(self.pend.iter()).enumerate() {
+            *o = (i32::from(*p) * (n - i as i32) / n) as i16;
+        }
+        Some(out)
+    }
+
     /// A synthetic frame. Returns it and whether it holds any non-silent
     /// synthetic audio.
     fn conceal(&mut self) -> (Pcm, bool) {
@@ -577,8 +613,14 @@ pub struct JitterBuffer {
     resume_from: Option<u32>,
     /// Pops since the last inserted or dropped frame.
     since_adjust: u32,
+    /// Timestamp of the sender's UNKEY for the current talk spurt: once
+    /// the buffer runs dry the spurt ends without concealment, and frames
+    /// of that spurt arriving afterwards are late.
+    end_ts: Option<u32>,
+    /// The ended spurt has finished playing.
+    ended: bool,
     est: Estimator,
-    plc: Box<Plc>,
+    plc: Plc,
     stats: JitterStats,
 }
 
@@ -609,26 +651,35 @@ impl JitterBuffer {
     pub fn new(target_ms: u32) -> Self {
         let est = Estimator::new(target_ms);
         JitterBuffer {
-            slots: vec![EMPTY_SLOT; MAX_FRAMES].into_boxed_slice(),
+            slots: Box::default(),
             held: 0,
             clock: 0,
             playout: None,
             underrun: false,
             resume_from: None,
             since_adjust: 0,
+            end_ts: None,
+            ended: false,
             stats: JitterStats {
                 target_ms: est.target_ms(),
                 ..JitterStats::default()
             },
             est,
-            plc: Box::new(Plc::new()),
+            plc: Plc::new(),
         }
     }
 
     /// Adds μ-law media with the sender's 32-bit timestamp. Payloads longer
     /// than one frame are split into 20 ms frames; a partial tail is padded
     /// with silence.
+    ///
+    /// The buffer's memory is allocated by the first push (a leg that never
+    /// receives audio holds none) and freed with the buffer.
     pub fn push(&mut self, ts: u32, payload: &[u8]) {
+        if self.slots.is_empty() {
+            self.slots = vec![EMPTY_SLOT; MAX_FRAMES].into_boxed_slice();
+            self.plc.alloc();
+        }
         for (i, chunk) in payload.chunks(FRAME_SAMPLES).enumerate() {
             let mut frame = [ulaw::encode(0); FRAME_SAMPLES];
             frame[..chunk.len()].copy_from_slice(chunk);
@@ -639,7 +690,31 @@ impl JitterBuffer {
         self.stats.target_ms = self.est.target_ms();
     }
 
+    /// The sender unkeyed (CONTROL UNKEY) at its timestamp `ts`: the talk
+    /// spurt ends after the frames before `ts`. When the buffer runs dry
+    /// it plays out the delayed tail (3.75 ms, faded) and goes idle with no
+    /// synthetic audio, and nothing counts as concealed or lost. A spurt
+    /// that stops without an UNKEY is concealed and decays as for a loss.
+    pub fn end_spurt(&mut self, ts: u32) {
+        if self.end_ts != Some(ts) {
+            self.end_ts = Some(ts);
+            self.ended = false;
+        }
+    }
+
     fn push_frame(&mut self, ts: u32, frame: &[u8; FRAME_SAMPLES]) {
+        if let Some(e) = self.end_ts {
+            let d = diff(ts, e);
+            if !(-RESTART_BEHIND_MS..0).contains(&d) {
+                // A new spurt (or a new timeline).
+                self.end_ts = None;
+                self.ended = false;
+            } else if self.ended {
+                // A straggler of the spurt that already ended.
+                self.stats.late += 1;
+                return;
+            }
+        }
         if let Some(p) = self.playout {
             let ahead = diff(ts, p);
             if !(-RESTART_BEHIND_MS..RESTART_AHEAD_MS).contains(&ahead) {
@@ -816,6 +891,7 @@ impl JitterBuffer {
                     if let Some(j) = self.find(next, HALF_MS) {
                         let (_, a) = self.take(i);
                         let (ts_b, b) = self.take(j);
+                        self.stats.dropped += 1;
                         self.since_adjust = 0;
                         self.underrun = false;
                         self.playout = Some(ts_b.wrapping_add(FRAME_MS));
@@ -827,6 +903,16 @@ impl JitterBuffer {
             self.underrun = false;
             self.playout = Some(ts.wrapping_add(FRAME_MS));
             return Some(self.plc.play(pcm));
+        }
+        if self.held == 0 && self.end_ts.is_some() {
+            // The sender unkeyed and everything before it has played.
+            self.ended = true;
+            self.playout = None;
+            self.underrun = false;
+            self.resume_from = None;
+            let tail = self.plc.finish();
+            self.plc.reset();
+            return tail;
         }
         if self.held == 0 {
             // Underrun: hold the playout point (absorbs a delay spike) and
@@ -1368,6 +1454,7 @@ mod tests {
     fn pitch_estimate_finds_the_period() {
         for period in [40usize, 58, 73, 100, 120] {
             let mut plc = Plc::new();
+            plc.alloc();
             for (i, s) in plc.hist.iter_mut().enumerate() {
                 let ph = 2.0 * PI * i as f64 / period as f64;
                 *s = (5000.0 * sin(ph) + 2000.0 * sin(2.0 * ph + 1.0)) as i16;
@@ -1377,19 +1464,101 @@ mod tests {
         }
         // Full scale (no overflow): a square wave with an 80-sample period.
         let mut plc = Plc::new();
+        plc.alloc();
         for (i, s) in plc.hist.iter_mut().enumerate() {
             *s = if i % 80 < 40 { i16::MAX } else { i16::MIN };
         }
         assert_eq!(plc.estimate_pitch(), 80);
         // Silence: no correlation, longest period.
-        assert_eq!(Plc::new().estimate_pitch(), PITCH_MAX);
+        let mut plc = Plc::new();
+        plc.alloc();
+        assert_eq!(plc.estimate_pitch(), PITCH_MAX);
     }
 
     #[test]
     fn per_leg_memory_is_bounded() {
         let total = core::mem::size_of::<JitterBuffer>()
             + MAX_FRAMES * core::mem::size_of::<Slot>()
-            + core::mem::size_of::<Plc>();
+            + HIST_LEN * core::mem::size_of::<i16>();
         assert!(total <= 4500, "{total} bytes per leg");
+        // Nothing is allocated until the first frame.
+        let mut jb = JitterBuffer::default();
+        assert!(jb.slots.is_empty() && jb.plc.hist.is_empty());
+        assert_eq!(jb.pop(), None);
+        jb.push(0, &[0xff; FRAME_SAMPLES]);
+        assert_eq!((jb.slots.len(), jb.plc.hist.len()), (MAX_FRAMES, HIST_LEN));
+    }
+
+    /// Pushes `pkts` and, at `unkey_at` ms, an UNKEY with timestamp
+    /// `unkey_ts`; pops every 20 ms while active.
+    fn run_unkey(
+        pkts: &[Pkt],
+        unkey_at: u32,
+        unkey_ts: u32,
+        ticks: u32,
+    ) -> (JitterBuffer, Vec<Option<Pcm>>) {
+        let mut jb = JitterBuffer::default();
+        let mut pkts = pkts.to_vec();
+        pkts.sort_by_key(|p| p.arrive);
+        let mut out = Vec::new();
+        let mut k = 0;
+        let mut unkeyed = false;
+        for t in 0..ticks {
+            let now = t * FRAME_MS;
+            while k < pkts.len() && pkts[k].arrive <= now {
+                jb.push(pkts[k].ts, &pkts[k].data);
+                k += 1;
+            }
+            if !unkeyed && unkey_at <= now {
+                jb.end_spurt(unkey_ts);
+                unkeyed = true;
+            }
+            out.push(if jb.is_active() { jb.pop() } else { None });
+        }
+        (jb, out)
+    }
+
+    #[test]
+    fn unkey_ends_the_spurt_without_concealment() {
+        // 20 frames (ts 0..=380), UNKEY at ts 400 right after the last.
+        let pkts = send(20, 0, 0, voice, |_| Some(1));
+        let (jb, out) = run_unkey(&pkts, 390, 400, 40);
+        let s = jb.stats();
+        assert_eq!((s.concealed, s.lost, s.late), (0, 0, 0), "{s:?}");
+        let first = out.iter().position(Option::is_some).unwrap();
+        let last = out.iter().rposition(Option::is_some).unwrap();
+        // The 20 frames, then one frame with the faded 3.75 ms tail.
+        assert_eq!(last - first + 1, 21);
+        let tail = out[last].unwrap();
+        assert!(
+            tail[PLC_DELAY..].iter().all(|v| *v == 0),
+            "silence after the tail"
+        );
+        assert!(!jb.is_active());
+        assert!(worst_step(&out) <= 2 * natural_step(voice));
+        // The same spurt without UNKEY is concealed and decays.
+        let (jb, _) = run_unkey(&pkts, u32::MAX, 0, 40);
+        assert_eq!(jb.stats().concealed, 3);
+    }
+
+    #[test]
+    fn unkey_still_conceals_a_loss_before_it_and_drops_stragglers() {
+        // Frame 10 lost mid-spurt; frame 19 overtaken by the UNKEY and
+        // arriving after the spurt has ended.
+        let pkts = send(20, 0, 0, voice, |k| match k {
+            10 => None,
+            19 => Some(200),
+            _ => Some(1),
+        });
+        let (jb, out) = run_unkey(&pkts, 375, 400, 40);
+        let s = jb.stats();
+        assert_eq!((s.concealed, s.lost, s.late), (1, 1, 1), "{s:?}");
+        assert!(!jb.is_active());
+        // A new spurt after the UNKEY plays normally.
+        let mut pkts2 = pkts.clone();
+        pkts2.extend(send(20, 2000, 2000, voice, |_| Some(1)));
+        let (jb, out2) = run_unkey(&pkts2, 375, 400, 140);
+        assert_eq!(jb.stats().received, 18 + 20);
+        assert!(out2.iter().flatten().count() > out.iter().flatten().count() + 19);
     }
 }

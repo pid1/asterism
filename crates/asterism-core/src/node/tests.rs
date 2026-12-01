@@ -1848,3 +1848,35 @@ fn talker_gets_no_stray_frame_when_it_unkeys() {
         "stray UNKEY to the talker"
     );
 }
+
+/// CONTROL UNKEY ends the talker's jitter buffer without concealment: an
+/// intended end of transmission is neither concealed nor lost. A spurt
+/// that just stops (no UNKEY) is concealed and decays.
+#[test]
+fn unkey_ends_the_jitter_buffer_without_concealment() {
+    for unkey in [true, false] {
+        let mut n = node(TestAuth::default());
+        n.auth.mode.set(1);
+        let mut rec = Rec::default();
+        let mut a = Client::new(addr(1, 4569), 1);
+        connect(&mut n, &mut a, &mut rec, T0);
+        talk(&mut n, &mut a, &mut rec, T0 + 20, 20, 25, 3000);
+        if unkey {
+            let d = a.full(ctl(ControlSubclass::Unkey), 520, &[]);
+            n.handle_datagram(T0 + 520, a.addr, &d, &mut rec);
+        }
+        for i in 0..60 {
+            n.tick(T0 + 540 + i * 20, &mut rec);
+        }
+        let snap = n.snapshot();
+        let leg = snap.legs.iter().find(|l| l.peer == Some(a.addr)).unwrap();
+        let j = leg.jitter;
+        assert_eq!((j.received, j.lost, j.late), (25, 0, 0), "{j:?}");
+        assert_eq!(
+            j.concealed,
+            if unkey { 0 } else { 3 },
+            "unkey={unkey}: {j:?}"
+        );
+        assert!(!leg.rx_keyed);
+    }
+}
