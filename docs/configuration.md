@@ -44,6 +44,8 @@ printed by the firmware, by `provision` or by `build-firmware`.
 | `announce_mode` | `announce_mode` | no | Who hears them: `local` (default) or `all`. See [Announcements](#announcements) |
 | `webui` | `webui` (u8) | no | Default `true`. The [web UI](#the-web-ui) on port 80 of the board's LAN address. `false` turns it off (the web UI can do that too); only `provision` turns it back on |
 | `web_admin_password` | `webui_admin` | no | The web UI's admin password, 8 to 128 characters, not the default. Stored only as a salted hash (see [The admin password record](#the-admin-password-record)), never as text. Unset: the board keeps the admin password it has |
+| `ota_url` | `ota_url` | no | One-shot update: after it starts, the board fetches this `http://` or `https://` URL once, installs the package only if it is signed with the board's key, for this board and not older, clears the setting and restarts into the update when no call is up. See [Updates](updates.md#today-ota_url-over-usb) |
+| `ota_allow_older` | `ota_older` (u8) | no | With `ota_url`: `true` also installs an older version. Default `false` |
 
 NVS keys are limited to 15 characters, hence the shorter names for the
 client accounts and the link settings. `provision` refuses a node list
@@ -366,6 +368,13 @@ and Ctrl+C.
 
 Re-provisioning replaces the whole NVS partition, including the Wi-Fi
 driver's cached state; the board rebuilds that on its next connection.
+
+## Update settings
+
+Automatic updates are off by default; the web UI will turn them on (it
+writes `auto` in the NVS namespace `ota`, which also holds the last update
+result). `provision` replaces the whole NVS partition, so re-provisioning
+turns automatic updates off again. See [Updates](updates.md).
 
 ## Changing a setting
 

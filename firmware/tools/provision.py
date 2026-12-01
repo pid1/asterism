@@ -107,6 +107,11 @@ KEYS: dict[str, tuple[str, str, bool]] = {
     "announce_mode": ("announce_mode", "string", False),
     # The LAN web UI (on when unset); see docs/configuration.md.
     "webui": ("webui", "u8", False),
+    # One-shot update request (asterism-plugin-ota-esp32): the board fetches
+    # this URL once after it starts, installs the package only if it is
+    # signed with the board's key, then clears both keys.
+    "ota_url": ("ota_url", "string", False),
+    "ota_allow_older": ("ota_older", "u8", False),
 }
 # The web UI's admin password. `web_admin_password` in secrets.toml is never
 # written as text: provision stores the same salted record the firmware's web
@@ -380,7 +385,7 @@ def read_nvs(offset: int, size: int, port: str | None, flasher: str, out: Path) 
 
 
 # u8 keys written as 1 or 0 from true/false.
-BOOL_KEYS = ("echo_test", "test_may_command", "allow_same_nat", "announce", "webui")
+BOOL_KEYS = ("echo_test", "test_may_command", "allow_same_nat", "announce", "webui", "ota_allow_older")
 BOOL_WORDS = ("1", "0", "true", "false", "yes", "no", "on", "off")
 # Most entries in `nodes` (MAX_NODE_TABLE in the firmware's config.rs).
 MAX_NODE_TABLE = 16
@@ -750,6 +755,12 @@ def validate(values: dict[str, str]) -> list[str]:
             nodes = split_list(values[k])
             if not nodes or not all(n.isascii() and n.isdigit() and 1 <= len(n) <= 10 for n in nodes):
                 errs.append(f"{k} must be comma-separated node numbers")
+    if "ota_url" in values:
+        u = values["ota_url"].strip()
+        if not (u.startswith("http://") or u.startswith("https://")) or len(u) > 500 or " " in u:
+            errs.append("ota_url must be an http:// or https:// URL (at most 500 characters)")
+    if "ota_allow_older" in values and "ota_url" not in values:
+        errs.append("ota_allow_older goes with ota_url")
     if "status_led_gpio" in values:
         g = values["status_led_gpio"].strip()
         if not (g.isascii() and g.isdigit() and int(g) in LED_GPIOS):

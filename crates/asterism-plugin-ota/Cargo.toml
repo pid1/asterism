@@ -1,0 +1,29 @@
+[package]
+name = "asterism-plugin-ota"
+version.workspace = true
+description = "Asterism over-the-air updates without the I/O: signed manifest, Ed25519 verification, version rules, the update session, the post-boot self-test and the auto-update schedule"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+# ed25519-dalek 3.0 needs 1.85.
+rust-version = "1.85"
+categories = ["embedded", "no-std", "cryptography"]
+keywords = ["allstarlink", "ota", "ed25519", "ham-radio", "no-std"]
+
+[features]
+default = []
+# Manifest signing (the release tooling and tests; the firmware only verifies).
+sign = []
+
+[dependencies]
+# Ed25519 signature checks: BSD-3-Clause, no_std, no allocator needed.
+# 3.0: curve25519-dalek 5.1, clear of RUSTSEC-2026-0620. Its sha2 0.11 is
+# internal to it; image hashes use sha2 0.10, shared with asterism-core.
+ed25519-dalek = { version = "=3.0.0", default-features = false }
+sha2 = { version = "0.10", default-features = false }
+
+[dev-dependencies]
+# The integration tests sign packages.
+asterism-plugin-ota = { path = ".", features = ["sign"] }
+proptest = "1"
+sha2 = { version = "0.10", default-features = false }

@@ -14,6 +14,7 @@ builds for `wasm32v1-none` as well as the host and the ESP32.
 | `asterism-plugin-display-status` | (none; a status snapshot in, a framebuffer out) | The status screen for a 296 × 128 1-bit panel and the e-ink refresh policy |
 | `asterism-plugin-announce` | `announce::Voice` | Announcement audio: speech from a phrase bank, tones and CW without one |
 | `asterism-plugin-webui` | (none; an HTTP request in, a response out, through its own `Backend` trait) | The LAN web UI without the HTTP server: LAN-only and Host checks, sessions, CSRF, admin password hashing, settings schema, export and import, HTML pages |
+| `asterism-plugin-ota` | (none; bytes in, a verdict out) | Updates without the I/O: the signed manifest, Ed25519 verification, versions, the update session, the post-boot self-test and the auto-update schedule. See [Updates](updates.md) |
 
 With no `Auth` plugin the core's `DenyAll` rejects every inbound call.
 
@@ -23,6 +24,10 @@ Board-specific plugins live in the firmware workspace and use ESP-IDF:
 |---|---|---|
 | `firmware/asterism-plugin-display-e290` | Heltec Vision Master E290 | Drives the e-ink panel (SSD1680) with `asterism-plugin-display-status`; behind the `display` feature of `asterism-e290`, off by default, not yet verified on hardware |
 | `firmware/asterism-plugin-webui-esp32` | every board | Serves `asterism-plugin-webui` with ESP-IDF's `esp_http_server` on port 80; stores settings in NVS as `provision` does; on unless `webui = "false"`; not yet verified on hardware |
+| `firmware/asterism-plugin-ota-esp32` | Any ESP32-S3 board (both builds link it) | Writes updates into the inactive app slot, runs the self-test and rollback, fetches releases, and the opt-in daily update; the API the web UI calls. Not yet verified on hardware |
+
+The host tool `crates/asterism-ota-tool` makes keys, signs packages and runs
+a board's exact checks on a package (`verify`).
 
 ## webui: the LAN web UI
 
@@ -65,6 +70,24 @@ On a board, `asterism-plugin-webui-esp32` runs the server task at priority
 buffers in PSRAM; NVS writes run on a short-lived thread with an
 internal-RAM stack, as flash writes require. `asterism-host` serves the same
 pages with `[webui] enable = true`.
+
+## ota: updates
+
+`asterism-plugin-ota` decides; `asterism-plugin-ota-esp32` moves bytes.
+The session takes an update in chunks of any size and hands image bytes to
+a `Sink` (the slot) only after the manifest is accepted: right board, fits
+the slot, signed with the board's key (or the admin's override), and newer
+(or the same, or older with confirmation). The admin gate is a parameter:
+the web UI passes `Gate { admin_logged_in, admin_password_is_default }` and
+`Options { allow_older, allow_unsigned }`, and the crate refuses every web
+UI update while the password is the default.
+
+The board-side API for the web UI (`Ota`): `status()`,
+`begin_upload(gate, options)` then `Upload::write(chunk)` /
+`Upload::finish()`, `fetch_latest(gate, options)`, `restart(gate)`,
+`auto_update()` / `set_auto_update(gate, on)`, and `each_second()` for the
+board's main loop. The crate docs list what each returns. How updates
+behave, from a user's side: [Updates](updates.md).
 
 ## display-status: the status screen
 

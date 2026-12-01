@@ -115,3 +115,9 @@ CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT=n
 # headers and cookies (default 1024 bytes). The buffer is allocated per
 # request at the headers' actual size, so the limit costs nothing idle.
 CONFIG_HTTPD_MAX_REQ_HDR_LEN=2048
+
+# Updates (asterism-plugin-ota-esp32): a new app image boots once as
+# "pending verify" and is reverted by the bootloader unless the app
+# confirms it after its self-test. Uses otadata only; burns no eFuses
+# (no anti-rollback: CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK stays off).
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y

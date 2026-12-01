@@ -15,6 +15,9 @@ use asterism_platform_esp32::config::NAMESPACE;
 
 pub const NAME: &str = "generic ESP32-S3 (16 MB flash, 8 MB octal PSRAM)";
 
+/// The board id update packages must carry.
+pub const OTA_ID: &str = "esp32s3-generic";
+
 /// NVS key (u8) for the status LED's GPIO number.
 const LED_KEY: &str = "status_led_gpio";
 

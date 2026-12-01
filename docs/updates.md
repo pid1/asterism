@@ -1,0 +1,220 @@
+# Updates
+
+A board can replace its own firmware over the network: it writes the new
+image into its second app slot, checks it, boots it, and goes back to the
+old one by itself if the new one does not pass a self-test. Updates are
+signed, and only happen when you ask (or when you turn on automatic
+updates, which are off by default).
+
+**Status:** built and tested on a laptop (every check below has a unit
+test); **not yet run on a board.** The web page that uploads an update and
+turns on automatic updates is part of the web UI
+([#13](https://github.com/pid1/asterism/issues/13)), which is not merged
+yet. Until it is, the only way to start an update on a board is the
+one-shot `ota_url` setting below.
+
+## The two app slots
+
+The flash has two 3 MB app slots, `ota_0` and `ota_1`
+([flash layout](development.md#flash-layout)). The board runs from one and
+an update is written into the other. Nothing about the running slot changes
+until the new image has been completely received and checked.
+
+## Starting an update
+
+| How | Who can | Signed with this board's key? | Older version? |
+|---|---|---|---|
+| Upload a file in the web UI *(when #13 lands)* | A logged-in admin whose password is not the default | Required, unless the admin uses the override | Only after the UI warns and the admin confirms |
+| "Fetch the latest release" in the web UI *(when #13 lands)* | Same | Same | Same |
+| Automatic updates (daily), off by default | The board, after an admin turned it on | Required, no override | Never: only newer releases |
+| `ota_url` written with `provision` over USB | Whoever holds the board and its USB cable | Required, no override | Only with `ota_allow_older = "true"` |
+
+While the web UI's admin password is still the default, every update from
+the web UI, signed or not, and the override are refused. Change the
+password first.
+
+### Today: `ota_url` over USB
+
+Put the update package (`asterism-<board>-ota.bin`) where the board can
+fetch it, for example on a computer on the same network:
+
+```sh
+python3 -m http.server 8000      # in the directory holding the package
+```
+
+then add to `firmware/secrets.toml` and provision:
+
+```toml
+ota_url = "http://192.0.2.10:8000/asterism-esp32s3-generic-ota.bin"
+```
+
+```sh
+provision
+```
+
+The board restarts, starts the node, and then fetches the URL once. It
+clears `ota_url` from its settings before it starts, so a bad URL can not
+make it loop; remove the line from `secrets.toml` too. Plain HTTP is
+acceptable here because the package's signature, not the transport, is what
+the board trusts; redirects are followed only to `https://`. The log says
+what happened (`update: installed 0.2.0 (signed with this board's key,
+...)`) and the board restarts into the new image when no call is up.
+
+## What the board checks
+
+Before it writes a single byte of the image, from the package's first 184
+bytes (the manifest):
+
+1. it is an Asterism update manifest and is well formed;
+2. it names this board (`esp32s3-generic`, `e290`, or either with
+   `-hardened`; a hardened board and a normal one never take each other's
+   images);
+3. the image fits the slot;
+4. the manifest is signed with the key the **running** firmware was built
+   with (unless an admin used the override);
+5. the version is newer than the running one; the same version is allowed
+   as a reinstall from the web UI or USB; an older one needs the downgrade
+   confirmation; unattended updates take only newer ones.
+
+Then, as the image streams in: its header must be an ESP32-S3 app; it must
+not run past the size in the manifest; and at the end its SHA-256 must equal
+the manifest's. ESP-IDF then checks the image itself (segments, checksum,
+its own appended hash). Only after all of that is the new slot marked as
+the one to boot. Any failure leaves the running firmware as it was.
+
+The board never holds the image in RAM: it hashes and writes it in 4 KB
+pieces.
+
+## Calls are never disturbed
+
+Erasing a flash sector stalls the chip's other core, where the node's 20 ms
+audio tick runs, for tens of milliseconds. So:
+
+- an update does not start while any call, link or call setup is up;
+- if a call comes up during an update, writing pauses (a manual update
+  waits up to 10 minutes for the call to end, then gives up; an automatic
+  one stops at once);
+- the restart into a new image waits until no call is up.
+
+The board learns about new calls from a status snapshot taken once a
+second, so a call that starts in the middle of a write can see up to a
+second of it.
+
+## Rollback
+
+A new image boots once as "pending verify". Within 5 minutes of boot it
+must pass a self-test:
+
+- the network is up (the board has an address);
+- registration with AllStarLink succeeded, if a node password is set;
+- the node's 20 ms tick is running (250 ticks seen).
+
+If it passes, the board marks the image valid and logs `update: updated to
+0.2.0: self-test passed`. If it fails, the board logs what was missing,
+marks the image invalid and restarts into the previous one. If the new image
+crashes, hangs (the task watchdog restarts it) or never gets as far as the
+self-test, the bootloader reverts it on the next restart, and a timer
+reverts it after 6 minutes regardless. After a rollback the board logs and
+remembers `rolled back: ...`, which the web UI shows.
+
+A new image that has not passed its self-test yet refuses further updates,
+so the only known-good image in the other slot is never overwritten.
+
+Rollback needs the bootloader built with
+`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`, which boards get from a USB flash
+of this version or later (an update replaces the app, never the
+bootloader). A board flashed before then warns at boot after its first
+update: `the bootloader has no rollback support`. Flash it once over USB
+with the merged image.
+
+No anti-rollback eFuses are burned: an admin can always go back to an older
+version, after confirming.
+
+## Signing
+
+Each update package is the signed manifest followed by the app image. The
+manifest carries the board id, version, image size, the image's SHA-256 and
+the signer's key id, and is signed with Ed25519. The board's firmware has
+one public key compiled in, and accepts only packages signed with it.
+
+This is a check the firmware makes before it switches slots. It is **not**
+Secure Boot: it burns no eFuses, and someone with the board and a USB
+cable can still flash anything (see [Security](security.md)).
+
+| Build | Key compiled in | Who can sign updates it accepts |
+|---|---|---|
+| Release images | The project's release key (`firmware/keys/ota-release.pub.pem`) | The maintainer, through the release workflow |
+| Your own build, default | The development key (`firmware/keys/ota-dev-DO-NOT-USE.pub.pem`) | **Anyone**: its private half is in the repository. The board warns at boot |
+| Your own build with your key | Yours | You |
+
+### Your own key
+
+```sh
+cargo run -p asterism-ota-tool -- keygen --private ~/asterism-ota.pem --public ~/asterism-ota.pub.pem
+ASTERISM_OTA_PUBKEY_FILE=~/asterism-ota.pub.pem build-firmware generic
+cargo run -p asterism-ota-tool -- sign --key ~/asterism-ota.pem --board esp32s3-generic \
+    --version 0.2.0 --image firmware/target/xtensa-esp32s3-espidf/release/asterism-esp32s3-generic.bin \
+    --manifest out.manifest --package asterism-esp32s3-generic-ota.bin
+```
+
+Flash that build over USB once; from then on the board accepts updates you
+sign. (`openssl genpkey -algorithm ed25519` makes a key the tool accepts
+too.) Keep the private key off the board and out of any repository. A board
+built with your key refuses the project's releases unless an admin uses the
+override, and the other way round.
+
+Check a package against a key on your computer, with exactly the checks a
+board runs:
+
+```sh
+cargo run -p asterism-ota-tool -- verify --public ~/asterism-ota.pub.pem \
+    --board esp32s3-generic --running 0.1.0 --package asterism-esp32s3-generic-ota.bin
+```
+
+## The override
+
+A logged-in admin (password changed) can tick "install anyway" in the web
+UI to install an image that is unsigned (a bare `app.bin`) or signed with a
+different key. The board still checks the board id (when there is a
+manifest), the chip, the size and the hash, and the self-test and rollback
+still apply; a bare image has no version, so it also needs the downgrade
+confirmation.
+
+The risk: with the override you are trusting the file, not a key. Anyone who
+can get you to upload a file, or who has your admin password, can run their
+own code on the board, with your Wi-Fi passphrase and node password. Use it
+only for images you built yourself. Unattended updates and `ota_url` never
+use it.
+
+## Automatic updates (off by default)
+
+With automatic updates on, the board checks once a day (first 15 to 75
+minutes after it starts, then every 23 to 25 hours, at a random time so
+boards do not all ask at once). It installs a release only if it is newer,
+signed with the board's key and for this board, and only when no call is
+up; it restarts into it when no call is up, and the self-test and rollback
+apply as always.
+
+What it contacts: `https://github.com/pid1/asterism/releases/latest/download/asterism-<board>-ota.bin`,
+which redirects to GitHub's file host (`*.githubusercontent.com`). Only
+`https://`, only those hosts, certificates checked against ESP-IDF's CA
+bundle. It downloads the manifest first and stops after 184 bytes if the
+release is not newer.
+
+With automatic updates off (the default), the board never contacts GitHub
+on its own: only when an admin presses "fetch the latest release". The
+setting lives in the board's NVS (`ota` namespace) and is reset to off when
+you re-provision.
+
+## Memory
+
+Static internal RAM grows by 280 bytes (131 312 to 131 592 bytes for the
+generic build: IRAM, DRAM data and BSS); the app image by about 140 KB
+(1.35 to 1.50 MB of the 3 MB slot).
+Nothing runs between updates. During an update a transient `ota` thread
+holds a 12 KB stack in internal RAM (flash writes need it there) and about
+10 to 12 KB of buffers (4 KB pieces in flight; for a fetch, the HTTP
+client's 4 KB receive and 2 KB request buffers); a fetch adds a TLS session whose mbedTLS buffers (about
+40 to 50 KB) are in PSRAM (`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC`). All of it
+is freed when the update ends. These run-time figures are estimates; they
+have not been measured on a board yet.
