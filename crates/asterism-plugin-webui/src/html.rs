@@ -343,6 +343,7 @@ pub fn settings_page(
     notice: SettingsNotice<'_>,
     restart_needed: bool,
     can_restart: bool,
+    updates_unlocked: bool,
 ) {
     let csrf = c.csrf.unwrap_or("");
     page(out, c, false, |out| {
@@ -379,7 +380,7 @@ A wrong Wi-Fi setting takes the node off the network, and then only <code>provis
             out.push_str(section.title());
             out.push_str("</legend>");
             for f in FIELDS.iter().filter(|f| f.section == section) {
-                field_html(out, f, s);
+                field_html(out, f, s, updates_unlocked);
             }
             out.push_str("</fieldset>");
         }
@@ -407,12 +408,68 @@ A wrong Wi-Fi setting takes the node off the network, and then only <code>provis
     });
 }
 
-fn field_html(out: &mut String, f: &Field, s: &Settings) {
+fn field_html(out: &mut String, f: &Field, s: &Settings, updates_unlocked: bool) {
     let id = |out: &mut String| {
         out.push_str("f-");
         out.push_str(f.name);
     };
     match f.kind {
+        Kind::AutoUpdate => {
+            // Only where the platform has an update service.
+            if s.get(f.name).is_none() {
+                return;
+            }
+            if !updates_unlocked {
+                out.push_str("<p class=\"stored\"><strong>");
+                out.push_str(f.label);
+                out.push_str(":</strong> ");
+                state(out, "muted", "\u{25cb}", "Off");
+                out.push_str(". It can be turned on once the <a href=\"/password\">admin password</a> has been changed.</p>");
+                return;
+            }
+            out.push_str("<label class=\"check\" for=\"");
+            id(out);
+            out.push_str("\"><input type=\"checkbox\" id=\"");
+            id(out);
+            out.push_str("\" name=\"");
+            out.push_str(f.name);
+            out.push('"');
+            if s.flag(f.name) {
+                out.push_str(" checked");
+            }
+            out.push('>');
+            out.push_str(f.label);
+            out.push_str("</label>");
+        }
+        Kind::Choice(values) => {
+            out.push_str("<label for=\"");
+            id(out);
+            out.push_str("\">");
+            out.push_str(f.label);
+            out.push_str("</label><select id=\"");
+            id(out);
+            out.push_str("\" name=\"");
+            out.push_str(f.name);
+            out.push_str("\">");
+            let current = s.text(f.name).unwrap_or("");
+            out.push_str("<option value=\"\"");
+            if current.is_empty() {
+                out.push_str(" selected");
+            }
+            out.push_str(">Default</option>");
+            for v in values {
+                out.push_str("<option value=\"");
+                out.push_str(v);
+                out.push('"');
+                if *v == current {
+                    out.push_str(" selected");
+                }
+                out.push('>');
+                out.push_str(v);
+                out.push_str("</option>");
+            }
+            out.push_str("</select>");
+        }
         Kind::Flag { .. } => {
             out.push_str("<label class=\"check\" for=\"");
             id(out);

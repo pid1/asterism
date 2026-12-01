@@ -259,7 +259,8 @@ fn load(nvs: &EspDefaultNvsPartition) -> anyhow::Result<Stored> {
     let mut buf = vec![0u8; 1024];
     for f in FIELDS {
         let v = match f.kind {
-            Kind::Text => store
+            Kind::AutoUpdate => None,
+            Kind::Text | Kind::Choice(_) => store
                 .get_str(f.nvs, &mut buf)?
                 .filter(|s| !s.is_empty())
                 .map(|s| Value::Text(s.to_owned())),
