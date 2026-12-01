@@ -134,10 +134,10 @@ pub fn spawn_thread(setup: NodeSetup) -> anyhow::Result<()> {
             name: c"node",
             core: Core::Core1,
             priority: PRIORITY,
-            // Measured on the E290: 7.0 KB used at most (a node link, two
-            // clients and DTMF commands over a 10-minute soak; 6.9 KB with
-            // DNS lookups in an earlier one); 10 KB keeps about 1.45x of
-            // that. Stays in internal RAM: this is the audio thread.
+            // Measured on the E290: 7.3 KB used at most (a node link, two
+            // clients and DTMF commands over three 10-minute soaks); 10 KB
+            // keeps about 1.4x of that. Stays in internal RAM: this is the
+            // audio thread.
             stack: 10 * 1024,
             stack_in: StackIn::Internal,
         },

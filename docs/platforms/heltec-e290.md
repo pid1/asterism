@@ -255,47 +255,48 @@ fit later. Internal RAM in use is **static** (IRAM code and DRAM data, from
 the ELF; `build-firmware` prints it) plus the **internal heap used at peak**
 (the status line's `used at peak`).
 
-Measured 2026-11-30 on this board, firmware 0.1.0 with #54's links, under
-the standard load: a node link (the board linked out to the ASL3 reference
-VM's node 1998 through its static node table) and two LAN clients, a 2 s
-1 kHz tone every 30 s, for 10 minutes. "Before" is that firmware with only
-the measurement changes below. "Measured" adds every setting tried,
-including two that were then left out (FreeRTOS and heap functions in
-flash, see below). "Shipped" is what `sdkconfig.defaults` now holds: its
-static figures are from the ELF; its heap use is the measured build's,
-since the two options left out move code only (**not yet re-measured on
-the board**).
+Measured on this board under the standard load: a node link (the board
+linked out to the ASL3 reference VM's node 1998 through its static node
+table) and two LAN clients, a 2 s 1 kHz tone every 30 s, for 10 minutes.
+"Before" (2026-11-30) is the firmware with only the measurement changes
+below. "Tried" added every setting tried, including two that are not
+shipped (FreeRTOS and heap functions in flash). "Shipped" is what
+`sdkconfig.defaults` holds, measured 2026-12-01 in three soaks with the
+display feature off and one with it on (the harness client with the #58
+fix; console read without restarting the board).
 
-| | Before | Measured | Shipped |
-|---|---|---|---|
-| Static IRAM | 88.0 KiB | 54.5 KiB | 70.2 KiB |
-| Static DRAM (data + bss) | 40.5 KiB (22 821 + 18 632 B) | 39.5 KiB (21 965 + 18 464 B) | 40.3 KiB (22 805 + 18 464 B) |
-| Internal heap available | 339 KiB | 373 KiB | about 356 KiB |
-| Internal heap used at peak | 165 KiB | 153 KiB | 153 KiB (expected) |
-| **Internal RAM in use at peak** | **293.5 KiB** | **247.5 KiB** | **about 263.6 KiB** |
-| Registered node with two clients, no link | 294.5 KiB | not completed (see below) | |
-| 20 ms ticks later than 5 ms | 0 of 33 000 | 0 of 33 000, in each of two runs | not measured |
-| Worst tick lateness | 3.8 ms | 4.6 ms, 2.6 ms (see below) | not measured |
-| Retransmissions, node to peers / peers to node | 0 / 0 | 0 / 0 | not measured |
-| Least free stack: node thread, main task | 5.2 KB of 12 KB, 4.6 KB of 8 KB | 3.2 KB of 10 KB, 2.6 KB of 6 KB | same stacks |
+| | Before | Tried | Shipped, display off | Shipped, display on |
+|---|---|---|---|---|
+| Static IRAM | 88.0 KiB | 54.5 KiB | 70.2 KiB | 79.2 KiB |
+| Static DRAM (data + bss) | 40.5 KiB | 39.5 KiB | 40.3 KiB | 41.2 KiB |
+| Internal heap available | 339 KiB | 373 KiB | 356 KiB | 347 KiB |
+| Internal heap used at peak | 165 KiB | 153 KiB | 152 KiB (all three runs) | 177 KiB |
+| **Internal RAM in use at peak** | **293.5 KiB** | **247.5 KiB** | **262.6 KiB** | **297.4 KiB** |
+| 20 ms ticks later than 5 ms | 0 of 33 000 | 0 of 33 000 (two runs) | 0 of 33 000 in each run | 0 of 33 000 |
+| Worst tick lateness | 3.8 ms | 4.6 ms, 2.6 ms | 2.1, 2.7, 2.7 ms | 2.5 ms |
+| Retransmissions, node to peers / peers to node | 0 / 0 | 0 / 0 | 0 / 0, 0 / 0, 0 / 1 | 0 / 0 |
+| Failed calls | 0 | 0 of 3 completed starts (2 failed, see below) | 0 | 0 |
+| Least free stack: node thread, main task | 5.2 KB of 12 KB, 4.6 KB of 8 KB | 3.2 KB of 10 KB, 2.6 KB of 6 KB | 2.9 KB of 10 KB, 2.6 KB of 6 KB | same; display thread 4.9 KB of 8 KB (PSRAM) |
 
-The worst lateness is reached in the minute the link and the clients are set
-up; in the steady state every minute's worst was 1.4 to 2.6 ms with the
-measured build (the status line now reports the worst of the last minute
-too). Its first run's 4.6 ms was in its set-up minute; a later run, set up
-the same way, peaked at 2.6 ms. No tick was ever later than 5 ms.
+**With the display feature off the node is under the 280 KiB budget; with
+it on it is 17.4 KiB over**: the display adds 9.8 KiB of static RAM (the SPI
+driver's interrupt code in IRAM) and about 25 KiB of heap at peak (frame
+buffers under 16 KiB each, which ESP-IDF serves from internal RAM first).
 
-**Why two settings were left out.** With the measured build, two of five
-soak starts failed at the very first client call (the board logged `auth
-rejected`, the harness saw INVAL after AUTHREQ; neither reproduced in seven
-targeted attempts), and after one restart by `monitor` the board kept
-running on the network but its USB console stopped answering, so it could
-no longer be reset or flashed over USB. Neither was seen with the "before"
-firmware in this session, although a first call through NAT loopback had
-also failed once, unexplained, with the original firmware. The cause is not
-known. `CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH` and
-`CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH` change the most low-level code of
-the settings tried, so they were dropped; the budget is met without them.
+The one received retransmission (third display-off run) was a full frame a
+peer re-sent once mid-run, not a call-setup frame; the board sent none, and
+no tick was late. The worst lateness of each run came in the minute the link
+and clients were set up or torn down; in the steady state each minute's
+worst was 1.2 to 2.1 ms.
+
+**The two settings not shipped.** `CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH`
+and `CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH` move another 16.6 KiB out of
+IRAM. They were left out after the "Tried" runs saw two first-call failures
+and a USB console hang. Both were later traced elsewhere: the call failures
+to the harness client (#58), the USB hang to the old `monitor`'s DTR/RTS
+restart (#62). So the reason no longer holds, but the settings have not been
+soaked again; they are the next step if the display build must fit (297.4 −
+16.6 = 280.8 KiB, still just over).
 
 The earlier figure of "about 330 KB" added the status line's old "used at
 peak", which counted ESP-IDF's internal DMA reserve twice: with PSRAM in the
@@ -312,7 +313,7 @@ What changed (`firmware/sdkconfig.defaults`):
 | Wi-Fi's hot paths run from flash: `CONFIG_ESP_WIFI_IRAM_OPT=n`, `CONFIG_ESP_WIFI_RX_IRAM_OPT=n` | 17.8 KiB of IRAM |
 | (Measured, then left out: FreeRTOS and heap functions in flash, `CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH`, `CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH`) | (16.6 KiB of IRAM) |
 | Unused Wi-Fi features off: access point, WPA2-Enterprise | about 1 KiB of DRAM (and flash) |
-| Task stacks sized from measured high-water marks, at least 1.45x the most used: main 8 → 6 KB, idle tasks 4 → 1.5 KB each, system event task 4 → 3 KB, esp_timer task 3.5 → 2 KB, node thread 12 → 10 KB | about 11.5 KiB of heap |
+| Task stacks sized from measured high-water marks, at least 1.4x the most used: main 8 → 6 KB, idle tasks 4 → 1.5 KB each, system event task 4 → 3 KB, esp_timer task 3.5 → 2 KB, node thread 12 → 10 KB | about 11.5 KiB of heap |
 
 Not changed: the static Wi-Fi buffers stay at 10 RX and 10 TX (about 32 KiB;
 fewer could cost packets at eight legs, which BR-03 (#25) will show);

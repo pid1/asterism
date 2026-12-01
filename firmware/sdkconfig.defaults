@@ -97,8 +97,8 @@ CONFIG_ESP_WIFI_IRAM_OPT=n
 CONFIG_ESP_WIFI_RX_IRAM_OPT=n
 # Not done: CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH and
 # CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH would move another 16.6 KiB out of
-# IRAM, but the hardware runs with them showed two unexplained client-call
-# failures and one USB console hang; see docs/platforms/heltec-e290.md.
+# IRAM; not soaked since the failures first blamed on them were traced
+# elsewhere (#58, #62). See docs/platforms/heltec-e290.md.
 # Wi-Fi features the node does not use: access-point mode and
 # WPA2-Enterprise.
 CONFIG_ESP_WIFI_SOFTAP_SUPPORT=n
