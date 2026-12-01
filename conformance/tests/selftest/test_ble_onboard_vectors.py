@@ -49,6 +49,9 @@ def provision():
 @pytest.mark.parametrize("values, expect", load_cases())
 def test_vector(provision, values, expect):
     errs = provision.validate(values)
+    # provision checks client accounts (the old test_client_* keys among
+    # them) apart from the other settings, when it collects them.
+    errs += provision.client_problems(provision.clients_from(values, []))[0]
     if expect == "ok":
         assert errs == []
     else:
