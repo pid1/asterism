@@ -46,6 +46,19 @@ fn before_the_node_runs_the_node_is_idle() {
 }
 
 #[test]
+fn calls_up_follows_the_node_report() {
+    let lock = Lock::new();
+    assert!(!lock.calls_up(), "no node thread yet: idle");
+    lock.node_sync(|_| 1);
+    assert!(lock.calls_up());
+    lock.node_sync(|_| 0);
+    assert!(!lock.calls_up());
+    lock.node_sync(|_| 2);
+    lock.node_stopped();
+    assert!(!lock.calls_up());
+}
+
+#[test]
 fn a_save_does_not_refuse_calls_or_need_an_idle_node() {
     let lock = Lock::new();
     lock.node_sync(|_| 2);
