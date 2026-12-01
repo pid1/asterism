@@ -78,10 +78,15 @@ Planned:
 
 ## What it looks like
 
-The E290's 2.9" e-ink status screen, 296 × 128 pixels, shown here at three
-times its size. These are **host renders**: rendered from the same code that
-drives the panel, on a laptop. Photographs of the panel are pending hardware
-verification.
+The E290's 2.9" e-ink status screen, 296 × 128 pixels.
+
+<p align="center">
+  <img src="docs/images/display/e290-photo.jpg" width="700" alt="Photograph of a Heltec Vision Master E290 running Asterism. The e-ink screen shows the node number in large type, a tick and the word Registered, the board's local network address, and one connected client marked T with a two-way arrow."><br>
+  <em>Photograph: the maintainer's own node, registered, with one test client connected.</em>
+</p>
+
+The images below are **host renders**: drawn on a laptop by the same code
+that drives the panel, shown at three times its size, with example data.
 
 <p align="center">
   <img src="docs/images/display/three-legs@3x.png" width="444" alt="Host render of the status screen: callsign N0CALL and node number 123456 in large type; a tick and the word Registered with the address 192.0.2.10; three links, R 1998, T 1999 and T N0CALL-P, each with a mode symbol; and Last heard N0CALL-P."><br>
