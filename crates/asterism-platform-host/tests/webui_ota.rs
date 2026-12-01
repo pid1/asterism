@@ -1,0 +1,313 @@
+//! The firmware page's upload route over real HTTP on asterism-host, with
+//! the update stand-in running the real update session: signed packages
+//! accepted, others refused, the override, oversize, a wrong CSRF token,
+//! the default-password gate, never while logged out, and an upload cut off
+//! mid-way.
+
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::sync::{Arc, Mutex};
+
+use asterism_platform_host::webui::{spawn, WebUiSettings};
+use asterism_platform_host::webui_ota::BOARD;
+use asterism_plugin_ota::image::CHIP_ID_ESP32S3;
+use asterism_plugin_ota::manifest::{public_key_for, Manifest};
+use asterism_plugin_ota::Version;
+use sha2::{Digest, Sha256};
+
+const SEED: [u8; 32] = [0x5a; 32];
+const OTHER: [u8; 32] = [0x6b; 32];
+const NEW_ADMIN: &str = "example-admin-pass-42";
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn app_image(len: usize) -> Vec<u8> {
+    let mut img: Vec<u8> = (0..len).map(|i| (i * 31 % 251) as u8).collect();
+    img[0] = 0xE9;
+    img[1] = 5;
+    img[12..14].copy_from_slice(&CHIP_ID_ESP32S3.to_le_bytes());
+    img
+}
+
+fn package(seed: &[u8; 32], version: &str, image: &[u8]) -> Vec<u8> {
+    let sha: [u8; 32] = Sha256::digest(image).into();
+    let m = Manifest::new(
+        BOARD,
+        &Version::parse(version).unwrap(),
+        image.len() as u32,
+        &sha,
+        &public_key_for(seed),
+    )
+    .unwrap()
+    .sign(seed);
+    let mut p = m.as_bytes().to_vec();
+    p.extend_from_slice(image);
+    p
+}
+
+struct Client {
+    addr: SocketAddr,
+    cookies: Vec<(String, String)>,
+}
+
+struct Reply {
+    status: u16,
+    body: String,
+}
+
+impl Client {
+    fn new(addr: SocketAddr) -> Self {
+        Client {
+            addr,
+            cookies: vec![],
+        }
+    }
+
+    fn request(
+        &mut self,
+        method: &str,
+        path: &str,
+        extra: &[(&str, String)],
+        body: &[u8],
+        cut_after: Option<usize>,
+    ) -> Option<Reply> {
+        let mut s = TcpStream::connect(self.addr).unwrap();
+        let mut head = format!(
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nContent-Length: {}\r\n",
+            self.addr,
+            body.len()
+        );
+        if !self.cookies.is_empty() {
+            let c: Vec<String> = self
+                .cookies
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect();
+            head.push_str(&format!("Cookie: {}\r\n", c.join("; ")));
+        }
+        for (k, v) in extra {
+            head.push_str(&format!("{k}: {v}\r\n"));
+        }
+        head.push_str("\r\n");
+        s.write_all(head.as_bytes()).unwrap();
+        let n = cut_after.unwrap_or(body.len()).min(body.len());
+        // The server may answer (and close) before the body is sent.
+        let _ = s.write_all(&body[..n]);
+        if cut_after.is_some() {
+            let _ = s.shutdown(std::net::Shutdown::Write);
+        }
+        let mut out = Vec::new();
+        let _ = s.read_to_end(&mut out);
+        let text = String::from_utf8_lossy(&out).into_owned();
+        let (h, b) = text.split_once("\r\n\r\n")?;
+        let status = h.split_whitespace().nth(1)?.parse().ok()?;
+        for line in h
+            .lines()
+            .filter(|l| l.to_ascii_lowercase().starts_with("set-cookie:"))
+        {
+            let v = line.split_once(':').unwrap().1.trim();
+            let (kv, attrs) = v.split_once(';').unwrap();
+            let (k, val) = kv.split_once('=').unwrap();
+            self.cookies.retain(|(n, _)| n != k);
+            if !attrs.contains("Max-Age=0") {
+                self.cookies.push((k.into(), val.into()));
+            }
+        }
+        Some(Reply {
+            status,
+            body: b.to_string(),
+        })
+    }
+
+    fn get(&mut self, path: &str) -> Reply {
+        self.request("GET", path, &[], b"", None).unwrap()
+    }
+
+    fn post(&mut self, path: &str, form: &str) -> Reply {
+        self.request(
+            "POST",
+            path,
+            &[("Content-Type", "application/x-www-form-urlencoded".into())],
+            form.as_bytes(),
+            None,
+        )
+        .unwrap()
+    }
+
+    fn csrf(&mut self) -> String {
+        let r = self.get("/firmware");
+        let i = r.body.find("name=\"csrf\" value=\"").expect("csrf") + 19;
+        r.body[i..i + 32].to_string()
+    }
+
+    fn login(&mut self, pw: &str) {
+        self.get("/login");
+        let t = self
+            .cookies
+            .iter()
+            .find(|(k, _)| k == "login_csrf")
+            .unwrap()
+            .1
+            .clone();
+        assert_eq!(
+            self.post("/login", &format!("csrf={t}&password={pw}"))
+                .status,
+            303
+        );
+    }
+
+    fn change_password(&mut self) {
+        let c = self.csrf();
+        let r = self.post(
+            "/password",
+            &format!("csrf={c}&current=asterism&new={NEW_ADMIN}&confirm={NEW_ADMIN}"),
+        );
+        assert_eq!(r.status, 200);
+    }
+
+    fn upload(
+        &mut self,
+        query: &str,
+        csrf: Option<&str>,
+        body: &[u8],
+        cut: Option<usize>,
+    ) -> Option<Reply> {
+        let mut extra = vec![("Content-Type", "application/octet-stream".to_string())];
+        if let Some(c) = csrf {
+            extra.push(("X-CSRF-Token", c.to_string()));
+        }
+        self.request(
+            "POST",
+            &format!("/firmware/upload{query}"),
+            &extra,
+            body,
+            cut,
+        )
+    }
+}
+
+fn server() -> SocketAddr {
+    let w = WebUiSettings {
+        enable: true,
+        port: 0,
+        ota_public_key: Some(hex(&public_key_for(&SEED))),
+        ..WebUiSettings::default()
+    };
+    spawn(&w, 123456, 4570, Arc::new(Mutex::new(None)), false).unwrap()
+}
+
+#[test]
+fn signed_packages_install_and_others_are_refused() {
+    let addr = server();
+    let mut c = Client::new(addr);
+    c.login("asterism");
+    c.change_password();
+    let csrf = c.csrf();
+    let img = app_image(40_000);
+
+    let r = c
+        .upload("", Some(&csrf), &package(&SEED, "9.9.9", &img), None)
+        .unwrap();
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(r.body.contains("\"ok\":true") && r.body.contains("9.9.9"));
+    let page = c.get("/firmware").body;
+    assert!(
+        page.contains("Installed"),
+        "progress ends in the installed state"
+    );
+
+    // Another key: refused, the override is offered.
+    let r = c
+        .upload("", Some(&csrf), &package(&OTHER, "9.9.9", &img), None)
+        .unwrap();
+    assert_eq!(r.status, 409);
+    assert!(r.body.contains("\"needs\":\"unsigned\""), "{}", r.body);
+    // Older: refused, the downgrade confirmation is offered, then accepted.
+    let r = c
+        .upload("", Some(&csrf), &package(&SEED, "0.0.1", &img), None)
+        .unwrap();
+    assert!(r.body.contains("\"needs\":\"older\""), "{}", r.body);
+    let r = c
+        .upload(
+            "?older=1",
+            Some(&csrf),
+            &package(&SEED, "0.0.1", &img),
+            None,
+        )
+        .unwrap();
+    assert_eq!(r.status, 200, "{}", r.body);
+    // A bare image with the override (and the downgrade confirmation, since
+    // its version is unknown).
+    let r = c
+        .upload(
+            "?older=1&unsigned=1&confirm_unsigned=1",
+            Some(&csrf),
+            &img,
+            None,
+        )
+        .unwrap();
+    assert_eq!(r.status, 200, "{}", r.body);
+    // Not an update at all.
+    let r = c.upload("", Some(&csrf), &vec![0u8; 5000], None).unwrap();
+    assert_eq!(r.status, 409);
+}
+
+#[test]
+fn refused_before_the_body_is_read() {
+    let addr = server();
+    let img = app_image(40_000);
+    let pkg = package(&SEED, "9.9.9", &img);
+    // Logged out.
+    let mut anon = Client::new(addr);
+    let r = anon
+        .upload("?csrf=0123456789abcdef0123456789abcdef", None, &pkg, None)
+        .unwrap();
+    assert_eq!(r.status, 403);
+    // Logged in, default password.
+    let mut c = Client::new(addr);
+    c.login("asterism");
+    let csrf = c.csrf();
+    let r = c.upload("", Some(&csrf), &pkg, None).unwrap();
+    assert_eq!(r.status, 403);
+    assert!(r.body.contains("default"), "{}", r.body);
+    c.change_password();
+    // Wrong token.
+    let r = c
+        .upload("", Some("0123456789abcdef0123456789abcdef"), &pkg, None)
+        .unwrap();
+    assert_eq!(r.status, 403);
+    // Oversize: refused from the declared length alone.
+    let csrf = c.csrf();
+    let mut s = TcpStream::connect(addr).unwrap();
+    let cookies: Vec<String> = c.cookies.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    write!(
+        s,
+        "POST /firmware/upload HTTP/1.1\r\nHost: {addr}\r\nCookie: {}\r\nX-CSRF-Token: {csrf}\r\nContent-Length: 999999999\r\n\r\n",
+        cookies.join("; ")
+    )
+    .unwrap();
+    let mut out = String::new();
+    let _ = s.read_to_string(&mut out);
+    assert!(out.starts_with("HTTP/1.1 413"), "{out}");
+}
+
+#[test]
+fn an_upload_cut_off_midway_installs_nothing() {
+    let addr = server();
+    let mut c = Client::new(addr);
+    c.login("asterism");
+    c.change_password();
+    let csrf = c.csrf();
+    let pkg = package(&SEED, "9.9.9", &app_image(60_000));
+    let r = c.upload("", Some(&csrf), &pkg, Some(20_000));
+    if let Some(r) = r {
+        assert_ne!(r.status, 200);
+    }
+    let page = c.get("/firmware/live").body;
+    assert!(!page.contains("Installed"), "{page}");
+    // The service is free again.
+    let r = c.upload("", Some(&csrf), &pkg, None).unwrap();
+    assert_eq!(r.status, 200, "{}", r.body);
+}

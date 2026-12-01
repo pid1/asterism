@@ -56,3 +56,4 @@ enable = false
 # port = 8080
 # allow_loopback = true   # a board never serves loopback
 # import = "asterism-config.json"   # start from a config export
+# ota_public_key = "<64 hex digits>"  # update stand-in: accept packages signed with this key
