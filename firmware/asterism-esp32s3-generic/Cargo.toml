@@ -21,6 +21,7 @@ announce = ["asterism-platform-esp32/announce"]
 [dependencies]
 esp-idf-svc = { workspace = true, features = ["std", "binstart"] }
 asterism-platform-esp32.workspace = true
+asterism-plugin-ble-onboard.workspace = true
 asterism-plugin-ota-esp32.workspace = true
 asterism-plugin-webui-esp32.workspace = true
 log.workspace = true

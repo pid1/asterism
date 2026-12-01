@@ -90,6 +90,14 @@ Built but not yet verified on hardware:
   registration, address, links and who was last heard), off by default
   behind the firmware's `display` feature until it has run on a board. See
   [What it looks like](#what-it-looks-like).
+- **Onboarding over Bluetooth LE** from a phone or laptop: a
+  [setup page](docs/setup/index.html) (Web Bluetooth, so Chrome and Edge;
+  not Safari on iPhone) or a Python client writes Wi-Fi and node settings,
+  checked by the board with the same rules as USB provisioning. Bluetooth
+  runs only during a short onboarding window (a new board, or a long press
+  on its button); the E290 with its screen pairs by passkey. Unit-tested
+  and run against a simulated board, not yet on a real radio. See
+  [Bluetooth LE onboarding](docs/ble-onboarding.md).
 
 Planned:
 
@@ -97,7 +105,8 @@ Planned:
   list and tools exist; the voice clips do not yet).
 - **Encrypted settings storage**, flash encryption and Secure Boot for
   release builds.
-- **Onboards from your phone** over Bluetooth.
+- **A native onboarding app** for iPhone (Bluetooth onboarding works
+  from Chrome or Edge and `ble_onboard.py` today).
 
 ## What it looks like
 
@@ -187,6 +196,7 @@ See [Installation](docs/installation.md) for the full steps and
 | [Installation](docs/installation.md) | Flashing and provisioning a development build |
 | [Install with your AI agent](docs/agent-install.md) | Step-by-step instructions written for an AI coding agent |
 | [Configuration](docs/configuration.md) | Settings, provisioning, and the current security level |
+| [Bluetooth LE onboarding](docs/ble-onboarding.md) | The GATT profile, pairing, the setup page and the reference client |
 | [Networking](docs/networking.md) | Port forwarding, NAT and what works without it |
 | [Security](docs/security.md) | What the node exposes and what it does not protect yet |
 | [Updates](docs/updates.md) | Signed updates, rollback, your own signing key, automatic updates |

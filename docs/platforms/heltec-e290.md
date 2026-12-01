@@ -41,7 +41,8 @@ The reference board for Asterism's first version. Firmware crate:
 | LAN web UI (`webui`: status page, settings, admin password, export and import) | Verified on hardware 2026-12-01: pages served on the LAN, status polled every 2 s during the soak (figures in the memory section), browsing every page adds about 2 KiB of internal heap and a save plus two password changes about 4 KiB more; admin password hash on the SHA accelerator (20 000 iterations in 1336 ms, so new passwords use 5 000), no watchdog reset; saves refused during calls; 54 of 54 saves accepted while the panel refreshed. Plain HTTP only: **HTTPS is not offered** |
 | Signed updates with rollback (`asterism-plugin-ota-esp32`), from the web UI's firmware page or `ota_url` | Verified on hardware 2026-12: a signed update uploaded from the firmware page, restarted and passed its self-test; rollback after a crashing image, including an install replaced by a second one before the restart; a second install refused while one waits for a restart; the one-shot `ota_url`; no reset with uploads arriving at the same time; a stalled upload dropped by the receive timeout after about 12 s; the check before an upload agreed with the upload in every case tried; 270.1 KiB of internal RAM at the peak of an upload with the display on (`ota` stack 6804 of 12288 B least free); a 1.8 MB upload in about 37 s, during which ticks ran up to 49 ms late (updates run only on an idle node). **Not yet run on hardware:** the automatic-update schedule and fetching a release; that `ota_url` never replaces a pending update (host tests only); the firmware page in a real browser (its requests were driven by a script); the release signing key and release workflow |
 | Web UI client accounts page | Verified on hardware 2026-12 (add with a generated or typed secret, DTMF permission, revoke; changes apply at the next restart) |
-| BLE onboarding, encrypted NVS | Planned |
+| Bluetooth LE onboarding (`asterism-plugin-ble-onboard`): window on the GPIO21 button, passkey on the e-ink screen with `display`, button press without | Built and clippy-clean in both variants; **not yet run on hardware** ([profile](../ble-onboarding.md)) |
+| Encrypted NVS | Planned |
 
 ## Verified on hardware
 
@@ -547,14 +548,15 @@ on the host they are scenarios LNK-03 and LNK-06.
 ## Pins
 
 From the board's published variant files (Meshtastic's `variant.h` and
-arduino-esp32's `pins_arduino.h`). Default builds use only the LED; the
-`display` feature also uses the e-ink pins and Vext.
+arduino-esp32's `pins_arduino.h`). Default builds use the LED and the second
+button (Bluetooth onboarding); the `display` feature also uses the e-ink
+pins and Vext.
 
 | Function | GPIO |
 |---|---|
 | LED (white; not fitted on the earliest board revision) | 45 |
 | BOOT button | 0 |
-| Second button | 21 |
+| Second button: Bluetooth onboarding (long press opens a window, short press admits a client); read with the internal pull-up, low when pressed (not yet checked on the board) | 21 |
 | E-ink power (Vext, high = on) | 18 |
 | E-ink SPI: MOSI, SCK, CS, DC, RST, BUSY | 1, 2, 3, 4, 5, 6 |
 | SX1262: CS, SCK, MOSI, MISO, RST, BUSY, DIO1 | 8, 9, 10, 11, 12, 13, 14 |

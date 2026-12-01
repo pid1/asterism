@@ -17,6 +17,10 @@
 //! leg is `name:` then `T` (transceive) or `R` (monitor), then `r` if it is
 //! talking and `t` if we are sending to it.
 //!
+//! A pairing screen is written `state=passkey` without its digits, so it
+//! cannot be rendered again from the line (and the device logs no
+//! checksum for it: one would give the passkey away).
+//!
 //! [`Framebuffer::checksum`]: crate::Framebuffer::checksum
 
 use alloc::format;
@@ -44,6 +48,7 @@ pub fn describe(status: &Status, last_heard: Option<&str>) -> String {
         State::Starting => out.push_str(" state=starting"),
         State::NotProvisioned => out.push_str(" state=not-provisioned"),
         State::NoWifi => out.push_str(" state=no-wifi"),
+        State::Passkey(_) => out.push_str(" state=passkey"),
         State::Online {
             registration,
             address,
@@ -190,6 +195,18 @@ mod tests {
             },
         };
         assert_eq!(parse(&describe(&idle, None)), Some((idle, None)));
+        let pairing = Status {
+            callsign: None,
+            node_number: None,
+            state: State::Passkey(crate::Passkey::new(123_456)),
+        };
+        let line = describe(&pairing, None);
+        assert_eq!(line, "callsign=- node=- state=passkey heard=-");
+        assert_eq!(parse(&line), None);
+        assert!(
+            !alloc::format!("{pairing:?}").contains("123456"),
+            "Debug must hide the passkey"
+        );
         assert_eq!(parse("state=online"), None);
         assert_eq!(parse("nonsense"), None);
     }

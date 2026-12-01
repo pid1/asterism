@@ -99,6 +99,21 @@ size and 3x), and look at every PNG before committing:
 cargo run -p asterism-plugin-display-status --example render-scenes
 ```
 
+### Bluetooth onboarding without a board
+
+`crates/asterism-ble-onboard` holds the onboarding profile, validation and
+state machine and is tested with `tests`. Its `fake-peripheral` example runs
+that state machine behind a pipe; the conformance self-tests drive the
+reference client (`firmware/tools/ble_onboard.py`) against it, and
+`python3 firmware/tools/ble_fake_peripheral.py [--button]` serves the setup
+page (`docs/setup/index.html`) with a stand-in for Web Bluetooth backed by
+it, on http://localhost:8732/. Neither involves a radio. See
+[Bluetooth LE onboarding](ble-onboarding.md).
+
+Validation cases shared by the firmware and `provision.py` are in
+`crates/asterism-ble-onboard/tests/validation-vectors.txt`; add a case
+there when either changes.
+
 ## The host node (`asterism-host`)
 
 `crates/asterism-platform-host` runs the core on a laptop: one thread, one
@@ -253,8 +268,9 @@ reads no secrets, and `build-firmware` checks every image for the values in
 `firmware/asterism-e290` is the thin board binary for the E290 (pins, boot
 report, LED), and `firmware/asterism-esp32s3-generic` the one for any
 ESP32-S3 with 16 MB flash and 8 MB octal PSRAM (no fixed pins; an optional
-status LED from `status_led_gpio`; it shares the E290's boot report). The
-generic one is what releases ship.
+status LED from `status_led_gpio` and onboarding button from `button_gpio`;
+it shares the E290's boot report). The generic one is what releases ship.
+Both link `firmware/asterism-plugin-ble-onboard`.
 
 | Thread | Core, priority | What it does |
 |---|---|---|
@@ -263,6 +279,7 @@ generic one is what releases ship.
 | `asl-validate` | core 0, 5 | HTTPS token checks for `allstar-public` logins (5 s deadline); bounded channels to `node` |
 | `asl-register` | core 0, 4 | HTTPS registration with `register.allstarlink.org`, only with a node password |
 | `display` (only with `--features display`) | core 0, 2 | Renders the status screen and drives the e-ink panel over SPI; statuses arrive over a bounded channel, the newest wins |
+| `onboard` | core 0, 3 | Bluetooth LE onboarding: samples the button every 20 ms, runs the window clock, starts and stops NimBLE, writes applied settings to NVS (6 KB stack in internal RAM, as it writes flash). NimBLE's host and controller tasks run only while a window is open, pinned to core 0 |
 | main task | core 0, 1 | Formats and logs node events and call-setup trace records (one line each, received over a bounded channel; the node and sender threads do not format them), a status and heap line every 60 s; keeps Wi-Fi up; LED; once a second, the update self-test and schedule (`Ota::each_second`) |
 | `ota` (only during an update) | core 0, 3 | Receives or fetches an update and writes it to the inactive slot (12 KB stack in internal RAM, which flash writes need; least free stack on the status line as `ota`; the manifest's signature check runs on a short-lived `ota-verify` thread with a PSRAM stack); exits when the update ends. Holds the maintenance lock: starts only with no call or link up, and the node refuses new ones until it ends (15 minutes at most) |
 
@@ -298,6 +315,7 @@ reserve once.
 | ed25519-dalek (update signatures) | 3.0.0 | `crates/asterism-plugin-ota/Cargo.toml` |
 | esp-idf-nvs-partition-gen (used by `provision`) | 0.1.9 | ESP-IDF v5.5.5's Python environment in `firmware/.embuild`; `firmware/tools/requirements-provision.txt` for use without devenv |
 | esptool (flashing and provisioning without devenv) | 5.6.0 | `firmware/tools/requirements-provision.txt` |
+| bleak (the Bluetooth onboarding reference client, `firmware/tools/ble_onboard.py`) | 0.22.3 | `firmware/tools/requirements-ble.txt` |
 | GitHub Actions | by full commit SHA, version in a comment | `.github/workflows/*.yml` |
 | nixpkgs | nixpkgs-unstable, locked in `devenv.lock` | `devenv.yaml` |
 | espflash | 4.7.0 | nixpkgs |

@@ -3,11 +3,11 @@
 //! console on the chip's own USB Serial/JTAG port. No display, no radio, no
 //! fixed pins.
 //!
-//! The only pin it may drive is an optional status LED, chosen at
-//! provisioning time with `status_led_gpio` and off (not driven at all)
-//! unless that is set.
+//! The only pins it may use are an optional status LED (`status_led_gpio`)
+//! and an optional onboarding button (`button_gpio`), chosen at
+//! provisioning time and left alone unless set.
 
-use esp_idf_svc::hal::gpio::{AnyOutputPin, Output, PinDriver};
+use esp_idf_svc::hal::gpio::{AnyIOPin, AnyOutputPin, Input, Output, PinDriver, Pull};
 use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs, NvsDefault};
 use log::{info, warn};
 
@@ -26,6 +26,42 @@ const LED_KEY: &str = "status_led_gpio";
 /// (43, 44), and numbers the ESP32-S3 does not have (22 to 25).
 pub fn led_gpio_allowed(gpio: u8) -> bool {
     matches!(gpio, 1 | 2 | 4..=18 | 21 | 38..=42 | 47 | 48)
+}
+
+/// NVS key (u8) for the onboarding button's GPIO.
+const BUTTON_KEY: &str = "button_gpio";
+
+/// GPIOs a button may be on: the LED's, plus GPIO0 (the BOOT button on
+/// most boards; a strapping pin only while the chip resets).
+pub fn button_gpio_allowed(gpio: u8) -> bool {
+    gpio == 0 || led_gpio_allowed(gpio)
+}
+
+/// The onboarding button, if `button_gpio` is provisioned, allowed and not
+/// the LED's pin: an input with the internal pull-up, pressed when low
+/// (a button to ground, as BOOT buttons are). Without one, a configured
+/// board opens an onboarding window only with `ble_boot_window`.
+pub fn button(nvs: &EspDefaultNvsPartition) -> Option<PinDriver<'static, Input>> {
+    let n = EspNvs::<NvsDefault>::new(nvs.clone(), NAMESPACE, false).ok()?;
+    let gpio = n.get_u8(BUTTON_KEY).ok()??;
+    if !button_gpio_allowed(gpio) || n.get_u8(LED_KEY).ok().flatten() == Some(gpio) {
+        warn!("button: GPIO{gpio} is not allowed on this build (or is the LED's); no button");
+        return None;
+    }
+    // SAFETY: the board crate drives no other pin than the LED (checked
+    // above to be another one), and the platform crate takes only the
+    // modem, so nothing else owns this GPIO.
+    let pin = unsafe { AnyIOPin::steal(gpio) };
+    match PinDriver::input(pin, Pull::Up) {
+        Ok(b) => {
+            info!("button: GPIO{gpio} (onboarding)");
+            Some(b)
+        }
+        Err(e) => {
+            warn!("button: GPIO{gpio} could not be set up ({e}); no button");
+            None
+        }
+    }
 }
 
 /// The status LED, if `status_led_gpio` is provisioned and allowed. A plain

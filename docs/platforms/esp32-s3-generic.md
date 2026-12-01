@@ -51,7 +51,8 @@ needed for this board).
 | Node links | Same code as the E290 build, where they are verified; **not run with this image** |
 | Optional status LED (`status_led_gpio`) | Not run on hardware (the E290's LED is on GPIO 45, which this build does not allow) |
 | Conformance (TOK-02, CLI-01, HAR-CALL-01) | Pass on E290 hardware; **not run on a plain dev kit** |
-| BLE onboarding, web UI, OTA | Planned |
+| Bluetooth LE onboarding: pairing by button press; optional button (`button_gpio`), optional window after every power-on (`ble_boot_window`) | Built; **not yet run on hardware** ([profile](../ble-onboarding.md)) |
+| Web UI, OTA | Planned |
 
 ## What it runs
 
@@ -64,7 +65,14 @@ It drives no pins. A plain LED (lit when the pin is high) on a free GPIO can
 be turned on as a heartbeat with `status_led_gpio` (allowed: 1, 2, 4 to 18,
 21, 38 to 42, 47, 48). The addressable RGB LED on Espressif's DevKitC boards
 is not supported (it needs a data protocol, not a level). Without
-`status_led_gpio` the firmware never touches a GPIO.
+`status_led_gpio` and `button_gpio` the firmware never touches a GPIO.
+
+A button to ground on `button_gpio` (GPIO0, the BOOT button on most boards,
+or any GPIO allowed for the LED) opens a Bluetooth onboarding window with a
+3-second press and admits a client with a short one. Without a button, a
+configured board listens on Bluetooth only with `ble_boot_window = "true"`
+(5 minutes after each power-on); a board with no settings always does. See
+[Bluetooth LE onboarding](../ble-onboarding.md).
 
 ## Installing
 

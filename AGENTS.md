@@ -36,6 +36,8 @@ checks behavior against a real ASL3 reference peer (`reference/asl3`).
 | `crates/asterism-ota-tool` | Host tool: update keys, signing, `verify` (a board's exact checks on a file) |
 | `firmware/asterism-plugin-ota-esp32` | Updates on the board: slot writes, self-test and rollback, fetcher, the web UI's API |
 | `firmware/keys` | Update public keys; `ota-dev-DO-NOT-USE.pem` is the public development key, the only private key allowed in the repo |
+| `firmware/asterism-plugin-ble-onboard` | Bluetooth LE onboarding on NimBLE (both builds); profile, validation and state machine in `crates/asterism-ble-onboard` ([docs/ble-onboarding.md](docs/ble-onboarding.md)) |
+| `docs/setup/index.html` | The Web Bluetooth setup page (one static file, no dependencies) |
 | `conformance/` | pytest harness and packet captures |
 | `reference/asl3` | The ASL3 reference peer (QEMU VM) |
 | `fuzz/` | cargo-fuzz targets (own workspace, nightly) |

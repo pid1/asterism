@@ -1,0 +1,330 @@
+# Bluetooth LE onboarding
+
+A board can be set up from a phone or laptop over Bluetooth LE instead of
+USB: the client writes the same settings `provision` writes (Wi-Fi, node
+number, node password and so on), the board checks them with the same rules,
+stores them in NVS and restarts, and the client then reads back whether Wi-Fi
+joined and whether AllStarLink registration worked.
+
+This page is the profile: enough for anyone to write a client. Three clients
+exist today:
+
+- the **setup page**, [`docs/setup/index.html`](setup/index.html): one static
+  page using Web Bluetooth, for Chrome and Edge on Android, Windows, macOS,
+  Linux and ChromeOS;
+- the **reference client**, `firmware/tools/ble_onboard.py` (Python, bleak),
+  for testing;
+- `crates/asterism-ble-onboard`'s `fake-peripheral` example, the firmware's
+  own state machine behind a pipe, for testing clients without a board.
+
+**iPhone and iPad:** Safari has no Web Bluetooth, so the setup page cannot
+work there. Use a native app (Pocket Shack's onboarding is planned) or
+provision over USB ([installation](installation.md)).
+
+Status: implemented in both firmware builds (`asterism-plugin-ble-onboard`
+on NimBLE). **Not yet run on a board**: the profile, validation and state
+machine are unit-tested on the host, and the reference client and setup page
+were run against the fake peripheral, but no Bluetooth radio has been
+involved yet. The hardware checklist is in the pull request that added it.
+
+## When the board listens
+
+Bluetooth is off, not initialised and holding no memory, except during an
+**onboarding window**:
+
+| Situation | Window |
+|---|---|
+| No usable settings (a new or erased board) | From boot until it is set up |
+| A configured board, after a **long press** (3 s) on its button | 5 minutes |
+| `ble_boot_window = "true"` (off by default), after every power-on | 5 minutes |
+| After settings were applied (the board restarts) | 5 minutes, to read the result |
+| Five failed pairings in one window | The window closes |
+| Client sends Close (on a configured board) | The window closes |
+
+The window's 5 minutes run from when it opened; a long press during it
+starts them again. `ble_boot_window` is for boards with no usable button (a
+generic board with no `button_gpio`).
+
+Buttons: the Heltec E290 uses its second built-in button, **GPIO21** (not
+BOOT). The generic build has no button unless `button_gpio` is provisioned
+(any GPIO allowed for the status LED, or GPIO0, the BOOT button on most
+boards; wired to ground, read with the internal pull-up).
+
+## Pairing
+
+LE Secure Connections only, no legacy pairing, **no bonds kept**: every
+connection pairs again, and nothing about a client is stored on the board.
+One connection at a time.
+
+- **Boards with a display** (the E290 built with `--features display`): the
+  board shows a **6-digit passkey** on its screen and the user types it into
+  the client (passkey entry, MITM-protected). A new random passkey is drawn
+  for every pairing attempt. Only an authenticated link may write settings
+  or read the full status.
+
+  ![The passkey screen](images/display/passkey@3x.png)
+
+- **Boards without a display** (the generic build, the E290 without the
+  display feature): pairing is "Just Works", which **any device in radio
+  range can also complete**. A paired link may write settings only after a
+  **physical button press admitted it**: the long press that opened the
+  window, or a short press on the button while the window is open. One
+  press admits one client; once it disconnects, the next needs another
+  press. A board without a button counts the power-on (or the restart after
+  an apply) that opened its window as that press, so the first client to
+  pair after it is admitted.
+
+  **This is weaker than the passkey.** Just Works has no protection against
+  an attacker in radio range during the window: someone nearby who connects
+  before you, or who sits in the middle of your connection, can read what
+  you send (including the Wi-Fi passphrase and node password) or write their
+  own settings. The press narrows the time to the moment you are standing
+  at the board; it does not authenticate your phone. Open windows only
+  where nobody you do not trust is within Bluetooth range (tens of metres),
+  and check the result.
+
+## The GATT profile
+
+One primary service. All UUIDs share the base
+`4937xxxx-a708-4ebb-a954-3b93f46381c4`:
+
+| Name | UUID | Properties | Security |
+|---|---|---|---|
+| Service | `49370001-a708-4ebb-a954-3b93f46381c4` | | |
+| Info | `49370002-a708-4ebb-a954-3b93f46381c4` | read | none: readable before pairing |
+| Setting | `49370003-a708-4ebb-a954-3b93f46381c4` | write (with response) | encrypted; authenticated on passkey boards |
+| Control | `49370004-a708-4ebb-a954-3b93f46381c4` | write (with response) | encrypted; authenticated on passkey boards |
+| Status | `49370005-a708-4ebb-a954-3b93f46381c4` | read, notify | encrypted; authenticated on passkey boards |
+
+The board advertises the service UUID, with the name `Asterism-XXXX` (the
+last two bytes of its Bluetooth address) in the scan response. On connect it
+asks the client to pair; a client that reads Status or writes before pairing
+gets ATT error 0x05 (Insufficient Authentication), which makes most stacks
+pair.
+
+The preferred ATT MTU is 185. Values longer than one write are sent in
+pieces (see Setting), so any MTU works.
+
+### Records (Info, Status)
+
+Info and Status are lists of TLV records: one byte **tag**, one byte
+**length**, then that many bytes. **Clients must skip tags they do not
+know**; new records get new tags and do not change the version. A record
+that runs past the end of the value ends the list (a notification may be cut
+to the MTU: read the characteristic for the whole value).
+
+### Info (read, no pairing needed)
+
+| Tag | Value |
+|---|---|
+| 0x01 | u8: **profile version**, 1 |
+| 0x02 | UTF-8: firmware version |
+| 0x03 | UTF-8: board name |
+| 0x04 | u8: pairing, 1 passkey on the display, 2 button press |
+| 0x05 | u8: 1 if the board has a working configuration |
+| 0x06 | field ids this board accepts, one byte each |
+
+The **version** changes only for an incompatible change. A client must stop
+and ask for an update when it sees a version it does not know; it must not
+refuse a known version because of unknown tags or fields.
+
+### Setting (write only)
+
+`[field id][op][value…]`, one field per write:
+
+- op 0 **set**: replace the staged value;
+- op 1 **append**: add to the staged value (for values longer than one
+  write: send a set, then appends; clients use pieces of 180 bytes or less);
+- op 2 **clear**: remove the key when applied (back to its default; no value
+  bytes). Required fields cannot be cleared.
+
+Values are UTF-8 text exactly as written in `firmware/secrets.toml`: `4569`
+for a port, `true` or `false` for a switch, `1999,2000` for a list.
+
+| Id | Field (`secrets.toml` key) | NVS key | Notes |
+|---|---|---|---|
+| 0x01 | `wifi_ssid` | `wifi_ssid` | required; at most 32 bytes |
+| 0x02 | `wifi_pass` | `wifi_pass` | required (`""` for an open network); 8 to 64 bytes; **secret** |
+| 0x03 | `node_number` | `node_number` | required; 1 to 10 digits |
+| 0x04 | `node_password` | `node_password` | **secret** |
+| 0x05 | `iax_port` | `iax_port` (u16) | 1 to 65535 |
+| 0x06 | `callsign` | `callsign` | |
+| 0x07 | `web_admin_password` | `web_admin_pass` | the LAN web page's admin password (the web page is planned); 12 to 128 bytes; **secret** |
+| 0x10 | `link_allowlist` | `link_allow` | comma-separated node numbers |
+| 0x11 | `nodes` | `nodes` | static node table, `node=ip:port`, at most 16 |
+| 0x12 | `dns_domain` | `dns_domain` | |
+| 0x13 | `allow_same_nat` | `same_nat` (u8) | `true`/`false` |
+| 0x20 | `status_led_gpio` | `status_led_gpio` (u8) | generic build only |
+| 0x21 | `button_gpio` | `button_gpio` (u8) | generic build only |
+| 0x22 | `ble_boot_window` | `ble_boot_window` (u8) | `true`/`false` |
+
+Not exposed over Bluetooth (USB `provision` only): the test client
+(`test_client_user`, `test_client_secret`, `test_may_command`) and
+`echo_test`.
+
+Secrets are write-only: no characteristic ever returns them, they are never
+notified and never logged; Status says only whether each field is set. The
+firmware zeroes its copy of each write buffer after use.
+
+Writes are **staged in RAM** and checked only for what can be checked alone
+(known field, this board takes it, at most 1000 bytes per value and 4096
+staged in all, one line, UTF-8). Nothing is stored until Apply. If the
+connection drops, everything staged is discarded.
+
+### Control (write only)
+
+One byte:
+
+| Command | Effect |
+|---|---|
+| 1 **Apply** | Merge the staged fields into the stored configuration, validate the result as a whole with the rules of `firmware/tools/provision.py`, and only if it passes write it to NVS; the board restarts 2 s later and opens a 5-minute window |
+| 2 **Discard** | Drop the staged fields |
+| 3 **Close** | End the window: Bluetooth off (on a board that is not provisioned, only this connection ends) |
+
+Apply is atomic as far as NVS allows. NVS has no multi-key transactions, so
+the board first erases `wifi_ssid`, writes the changed keys, and writes
+`wifi_ssid` last. If power fails part-way, the board finds no `wifi_ssid` at
+the next boot, treats itself as not provisioned and opens a window, instead
+of running on a mix of old and new settings.
+
+### Status (read, notify)
+
+Readable once paired. A link that is paired but not admitted (a button
+board before the press) sees only tags 0x10 to 0x15.
+
+| Tag | Value |
+|---|---|
+| 0x10 | u8 session: 0 waiting for a button press, 1 ready, 2 applying, 3 applied (restarting) |
+| 0x11 | `[code, field id]`: the last refused write or apply (field 0: none) |
+| 0x12 | UTF-8: that refusal for people, e.g. `wifi_pass must be empty or 8 to 64 bytes` (names keys, never values) |
+| 0x13 | field ids staged and not yet applied |
+| 0x14 | field ids the stored configuration has (secrets too: only that they are set) |
+| 0x15 | u16 LE: seconds until the window closes; 0xFFFF until set up |
+| 0x20 | u8 Wi-Fi: 0 not configured, 1 joining, 2 connected, 3 failed |
+| 0x21 | u16 LE: ESP-IDF's reason for the last failed join (`wifi_err_reason_t`; 15, 202 and 204 usually mean a wrong passphrase, 201 that the network was not found) |
+| 0x22 | 4 bytes: the board's IPv4 address on the LAN |
+| 0x30 | u8 registration: 0 off (no node password), 1 pending, 2 registered, 3 failed |
+| 0x31 | u8: registration failure, 1 server unreachable, 2 refused |
+| 0x32 | 4 or 16 bytes: the address the registration server saw |
+| 0x33 | u16 LE: the port the registration server saw |
+
+A notification means Status changed; its payload is the new value (cut to
+the MTU if longer). Subscribe and read, or poll.
+
+### Errors
+
+A refused write returns ATT error **0x80 + code**, and Status 0x11 and 0x12
+say which field and why:
+
+| Code | Meaning |
+|---|---|
+| 1 | missing |
+| 2 | too long |
+| 3 | length out of range |
+| 4 | bad format |
+| 5 | out of range (number, GPIO) |
+| 6 | needs its partner key |
+| 7 | reserved name |
+| 8 | more than one line |
+| 9 | not on this board |
+| 10 | required, cannot be cleared |
+| 11 | unknown field id |
+| 12 | conflict (button and LED on one GPIO) |
+| 13 | writing to flash failed (Status only; apply again) |
+| 14 | malformed write |
+| 15 | nothing to apply |
+| 16 | this link may not change settings (no passkey pairing, or no button press yet) |
+| 17 | busy: applied, restarting |
+
+Web Bluetooth does not report ATT error codes to the page, so the setup
+page reads Status after a refused write.
+
+### A session
+
+1. Scan for the service UUID; connect; read Info; check the version.
+2. Pair (passkey from the board's screen, or press its button when Status
+   says 0x10 = 0).
+3. Write each setting; send Apply.
+4. On a refusal, read Status 0x11/0x12, fix the field, write it again and
+   Apply again (the other staged fields are kept).
+5. After "applied", the board restarts. Reconnect (pair again: no bonds are
+   kept) and read Status until Wi-Fi is connected or failed and
+   registration is no longer pending.
+
+## The setup page
+
+[`docs/setup/index.html`](setup/index.html) is one file with no external
+fonts, scripts or analytics; it talks only to the board. Web Bluetooth needs
+a secure context, so it must be served over https (or opened from
+localhost). The suggested home is **GitHub Pages from this repository's
+`docs/` folder** (the page would then be at `/setup/` under the project's
+Pages address). Pages is not enabled: that is the maintainer's decision.
+
+To try it without a board:
+
+```sh
+cargo build -p asterism-ble-onboard --example fake-peripheral
+python3 firmware/tools/ble_fake_peripheral.py --button   # then open http://localhost:8732/
+```
+
+## The reference client
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -r firmware/tools/requirements-ble.txt
+.venv/bin/python firmware/tools/ble_onboard.py scan
+.venv/bin/python firmware/tools/ble_onboard.py setup [--address A] [--secrets firmware/secrets.toml]
+.venv/bin/python firmware/tools/ble_onboard.py status
+.venv/bin/python firmware/tools/ble_onboard.py close
+```
+
+Settings come from the secrets file and, for required ones missing on a new
+board, from prompts (secrets hidden); never from the command line. Pairing
+is left to the operating system: on macOS and Windows it shows a dialog for
+the passkey; on Linux run `bluetoothctl` (with its default agent) in another
+terminal to answer it.
+
+## Radio and memory
+
+- **Coexistence.** Wi-Fi and Bluetooth share one radio; ESP-IDF's software
+  coexistence (`CONFIG_ESP_COEX_SW_COEXIST_ENABLE`) splits air time between
+  them while both run. To keep the node's 20 ms audio intact: Bluetooth runs
+  only during a window; the board advertises every 200 to 250 ms rather than
+  the usual 20 to 100 ms; once connected it asks for a 50 to 100 ms
+  connection interval; the Bluetooth controller and host tasks are pinned to
+  core 0 (with Wi-Fi), never core 1 where the node thread runs; and a
+  session moves only a few hundred bytes. Whether audio stays clean with a
+  call up during a window has **not been measured yet** (see the checklist).
+- **No power saving**: Bluetooth modem sleep is off
+  (`CONFIG_BT_CTRL_MODEM_SLEEP=n`), as Wi-Fi's is.
+- **NimBLE minimal**: peripheral only, one connection, no GATT client, no
+  scanning, no direct test mode, small buffers (MTU 185, 8+8 mbufs),
+  security manager with Secure Connections only; the host's allocations in
+  PSRAM (`CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL`).
+- **Controller code in flash** (`CONFIG_BT_CTRL_RUN_IN_FLASH_ONLY`): saves
+  about 19 KiB of IRAM, which on the ESP32-S3 is internal heap. The cost: a
+  Bluetooth link may stall or drop while flash is being erased (an NVS
+  write), which during onboarding means a reconnect.
+- **Static RAM** (from `ram_report.py` on the release ELF): the generic
+  build goes from 128.2 KiB to 132.9 KiB (+4.7 KiB: IRAM +2.4, DRAM +2.2).
+- **Heap while a window is open**: estimated 20 to 35 KiB internal
+  (controller state and buffers, its task stack, NimBLE's 4 KiB host task
+  stack) and 10 to 20 KiB PSRAM (NimBLE's pools and GATT tables). Not yet
+  measured: the board logs `heap onboard: before Bluetooth`, `… Bluetooth
+  on` and `… Bluetooth off` lines to measure it.
+- **After the window**: `nimble_port_stop` and `nimble_port_deinit` free the
+  host and controller heap; the `onboard` thread (6 KiB stack in internal
+  RAM, because it writes NVS) stays to watch the button. The static part
+  cannot be released without giving up later windows
+  (`esp_bt_controller_mem_release` is one-way).
+
+## Code
+
+| Path | What |
+|---|---|
+| `crates/asterism-ble-onboard` | UUIDs, encodings, validation, staging and the plan, the window and pairing state machine, button debouncing; host-tested |
+| `firmware/asterism-plugin-ble-onboard` | NimBLE glue (GATT table, GAP events), NVS read and commit, the `onboard` thread |
+| `crates/asterism-ble-onboard/tests/validation-vectors.txt` | Cases run through both the Rust validator and `provision.py` |
+| `firmware/tools/ble_onboard.py` | Reference client |
+| `firmware/tools/ble_fake_peripheral.py` | The setup page against the fake peripheral |
+| `docs/setup/index.html` | The setup page |

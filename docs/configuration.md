@@ -3,10 +3,10 @@
 The firmware image holds no credentials and no node settings, so the same
 image works for everyone. Each board keeps its settings in its own flash, in
 the NVS partition (namespace `asterism`), and reads them at boot. You put them
-there at flash time with `flash` (which ends by provisioning) or later with
-`provision` alone, and change them later from the [web UI](#the-web-ui)
-on your local network. Onboarding from Pocket Shack over Bluetooth is
-planned.
+there at flash time with `flash` (which ends by provisioning), later with
+`provision` alone, over Bluetooth LE from a phone or laptop
+([Bluetooth onboarding](#bluetooth-onboarding); not yet run on a board),
+or from the [web UI](#the-web-ui) on your local network.
 
 ## Security today: read this
 
@@ -46,6 +46,8 @@ printed by the firmware, by `provision` or by `build-firmware`.
 | `web_admin_password` | `webui_admin` | no | The web UI's admin password, 8 to 128 characters, not the default. Stored only as a salted hash (see [The admin password record](#the-admin-password-record)), never as text. Unset: the board keeps the admin password it has |
 | `ota_url` | `ota_url` | no | One-shot update: after it starts, the board fetches this `http://` or `https://` URL once, installs the package only if it is signed with the board's key, for this board and not older, clears the setting and restarts into the update when no call is up. See [Updates](updates.md#today-ota_url-over-usb) |
 | `ota_allow_older` | `ota_older` (u8) | no | With `ota_url`: `true` also installs an older version. Default `false` |
+| `button_gpio` | `button_gpio` (u8) | no | Generic ESP32-S3 build only: the GPIO of a button to ground (read with the internal pull-up) that opens a [Bluetooth onboarding](#bluetooth-onboarding) window. 0 (BOOT on most boards) or any GPIO allowed for `status_led_gpio`, not the LED's. Unset: no button. The E290 uses its own (GPIO21) |
+| `ble_boot_window` | `ble_boot_window` (u8) | no | Default `false`. `true` opens a 5-minute Bluetooth onboarding window after every power-on, for boards without a usable button |
 
 NVS keys are limited to 15 characters, hence the shorter names for the
 client accounts and the link settings. `provision` refuses a node list
@@ -378,8 +380,9 @@ turns automatic updates off again. See [Updates](updates.md).
 
 ## Changing a setting
 
-Edit `firmware/secrets.toml` and run `provision`, or use the
-[web UI](#the-web-ui). No rebuild is needed either way.
+Edit `firmware/secrets.toml` and run `provision`, use the
+[web UI](#the-web-ui), or change it over Bluetooth (below). No rebuild is
+needed in any case.
 
 ## The web UI
 
@@ -535,6 +538,36 @@ when it starts. Until then a revoked client can still log in, and a
 connected one stays connected; dropping it at once would need the running
 node to reload its accounts, which it does not do today.
 
+## Bluetooth onboarding
+
+Both firmware builds can take their settings over Bluetooth LE. The full
+profile, the pairing rules and their limits are in
+[Bluetooth LE onboarding](ble-onboarding.md); in short:
+
+- **A new or erased board** advertises from boot until it is set up.
+- **A configured board** listens only after a 3-second press on its button
+  (E290: GPIO21; generic: `button_gpio`), for 5 minutes, or for 5 minutes
+  after every power-on with `ble_boot_window = "true"`. Outside a window
+  Bluetooth is off and holds no memory.
+- **Pairing**: an E290 with its display shows a 6-digit passkey to type into
+  the client. Boards without a display accept a client only after a button
+  press, which is weaker (see [Security](security.md#bluetooth-onboarding)).
+- **Clients**: the [setup page](setup/index.html) (Chrome or Edge with Web
+  Bluetooth; not Safari, so not iPhone or iPad) and
+  `firmware/tools/ble_onboard.py`.
+- **What can be set**: `wifi_ssid`, `wifi_pass`, `node_number`,
+  `node_password`, `iax_port`, `callsign`, `web_admin_password`,
+  `link_allowlist`, `nodes`, `dns_domain`, `allow_same_nat`,
+  `ble_boot_window`, and on the generic build `status_led_gpio` and
+  `button_gpio`. The test client and `echo_test` stay USB-only.
+- The board checks the whole resulting configuration with the same rules as
+  `provision` (both are run against one set of test cases) and stores
+  nothing unless it passes; then it restarts and opens a 5-minute window so
+  the client can read whether Wi-Fi joined and registration worked.
+
+Settings written over Bluetooth go into the same NVS keys as `provision`'s.
+A later `provision` replaces the whole partition, Bluetooth-written settings
+included.
 
 ## Checking an image is credential-free
 
@@ -656,8 +689,8 @@ checked against ESP-IDF's CA bundle.
 
 ## Planned
 
-- **Onboarding from Pocket Shack over Bluetooth**: Wi-Fi, callsign, node
-  number and node password, written to NVS.
+- **Onboarding from Pocket Shack** (a native app, for iPhone users) over the
+  Bluetooth profile above.
 - **Encrypted NVS, flash encryption and Secure Boot** for release builds.
 - **HTTPS** for the web UI on boards with the resources for it.
 - **Spoken announcements**: the voice clips for the phrase bank (the
