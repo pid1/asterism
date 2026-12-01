@@ -9,14 +9,21 @@
 //!
 //! - [`nimble`]: the GATT server and GAP events;
 //! - [`store`]: reading the configuration from NVS and committing a plan;
-//! - an `onboard` thread (core 0, low priority) that samples the button,
+//! - an `onboard` thread (core 0, low priority, 6 KB stack in internal RAM
+//!   because it writes flash) that runs only while a window is open: it
 //!   runs the state machine's clock, follows Wi-Fi and registration for
 //!   the Status characteristic, and carries out the machine's actions:
 //!   start and stop Bluetooth, show the passkey, write to flash, restart.
+//!   It exits when the window closes, returning its stack;
+//! - on boards with a button, a small `onboard-btn` thread that samples it
+//!   every 20 ms (3 KB stack in PSRAM: it never touches flash) and starts
+//!   the `onboard` thread when a long press opens a window.
 //!
-//! Outside a window Bluetooth is not initialised at all: no controller, no
-//! host, no heap. The heap before and after is logged when a window opens
-//! and closes.
+//! A long press opens a window only while no call, link or call setup is
+//! up; during one it is refused with a log line. Outside a window
+//! Bluetooth is not initialised at all: no controller, no host, no heap,
+//! and no internal-RAM stack. The heap before and after is logged when a
+//! window opens and closes.
 //!
 //! Never logged: setting values, the passkey, anything a client writes.
 
@@ -115,6 +122,63 @@ struct WifiSeen {
     wifi: Wifi,
 }
 
+/// True while an `onboard` thread is running (changed with [`SHARED`]
+/// locked, so a window never ends up without one, or with two).
+static WORKER_RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// What every `onboard` thread works with.
+struct Ctx {
+    nvs: EspDefaultNvsPartition,
+    passkey: Mutex<Option<PasskeySink>>,
+    pairing: Pairing,
+    wifi: Arc<Mutex<WifiSeen>>,
+    feed: Arc<Mutex<Option<StatusFeed>>>,
+    open: Arc<AtomicBool>,
+    has_password: bool,
+}
+
+/// True while any call, link or call setup is up (as far as the node's
+/// last status shows; no node yet means none).
+fn calls_up(feed: &Mutex<Option<StatusFeed>>) -> bool {
+    let snap = feed
+        .lock()
+        .ok()
+        .and_then(|f| f.as_ref().and_then(StatusFeed::snapshot));
+    snap.is_some_and(|s| {
+        s.calls > 0
+            || s.pending > 0
+            || !s.connecting.is_empty()
+            || s.legs.iter().any(|l| l.peer.is_some())
+    })
+}
+
+/// Claims the worker slot if the machine needs a thread and none runs.
+/// Call with [`SHARED`] locked.
+fn needs_worker(s: &Shared) -> bool {
+    s.machine.is_open() && !WORKER_RUNNING.swap(true, Ordering::AcqRel)
+}
+
+/// Starts an `onboard` thread for an open window.
+fn spawn_worker(ctx: Arc<Ctx>) {
+    let r = spawn(
+        ThreadSpec {
+            name: c"onboard",
+            core: Core::Core0,
+            priority: 3,
+            // Internal RAM: this thread writes NVS (flash), which a task
+            // with its stack in PSRAM must not do. It also runs
+            // nimble_port_init and _deinit. Only while a window is open.
+            stack: 6 * 1024,
+            stack_in: StackIn::Internal,
+        },
+        move || Worker { ctx, last_facts: 0 }.run(),
+    );
+    if let Err(e) = r {
+        warn!("onboard: could not start the onboarding thread: {e:#}");
+        WORKER_RUNNING.store(false, Ordering::Release);
+    }
+}
+
 /// The running onboarding: keep it alive for as long as the firmware runs.
 pub struct Onboard {
     open: Arc<AtomicBool>,
@@ -123,9 +187,10 @@ pub struct Onboard {
 }
 
 impl Onboard {
-    /// Reads the flags from NVS, decides whether a window opens now, and
-    /// starts the `onboard` thread. `provisioned`: the stored
-    /// configuration passed the firmware's check.
+    /// Reads the flags from NVS, decides whether a window opens now (then
+    /// starts the `onboard` thread), and starts sampling the button.
+    /// `provisioned`: the stored configuration passed the firmware's
+    /// check.
     pub fn start(
         setup: Setup,
         nvs: EspDefaultNvsPartition,
@@ -210,30 +275,38 @@ impl Onboard {
 
         let open = Arc::new(AtomicBool::new(false));
         let feed: Arc<Mutex<Option<StatusFeed>>> = Arc::new(Mutex::new(None));
-        let worker = Worker {
+        let ctx = Arc::new(Ctx {
             nvs,
-            button: setup.button.map(|r| (r, Button::new())),
-            passkey: setup.passkey,
+            passkey: Mutex::new(setup.passkey),
             pairing,
             wifi,
             feed: feed.clone(),
             open: open.clone(),
             has_password,
-            last_facts: 0,
-        };
-        spawn(
-            ThreadSpec {
-                name: c"onboard",
-                core: Core::Core0,
-                priority: 3,
-                // Internal RAM: this thread writes NVS (flash), which a
-                // task with its stack in PSRAM must not do. It also runs
-                // nimble_port_init and _deinit.
-                stack: 6 * 1024,
-                stack_in: StackIn::Internal,
-            },
-            move || worker.run(),
-        )?;
+        });
+        // A window that opens at boot (not set up, after an apply, or
+        // ble_boot_window) gets its thread now.
+        if with_shared(|s| needs_worker(s)).unwrap_or(false) {
+            spawn_worker(ctx.clone());
+        }
+        if let Some(read) = setup.button {
+            let sampler = Sampler {
+                read,
+                button: Button::new(),
+                ctx,
+            };
+            spawn(
+                ThreadSpec {
+                    name: c"onboard-btn",
+                    core: Core::Core0,
+                    priority: 3,
+                    // Reads a GPIO and the shared state; never flash.
+                    stack: 3 * 1024,
+                    stack_in: StackIn::Psram,
+                },
+                move || sampler.run(),
+            )?;
+        }
         Ok(Onboard {
             open,
             feed,
@@ -262,15 +335,51 @@ impl Onboard {
     }
 }
 
+/// Samples the button every 20 ms for as long as the firmware runs.
+struct Sampler {
+    read: ButtonReader,
+    button: Button,
+    ctx: Arc<Ctx>,
+}
+
+impl Sampler {
+    fn run(mut self) {
+        loop {
+            let now = now_ms();
+            let press = self.button.sample(now, (self.read)());
+            if let Some(press) = press {
+                let start = with_shared(|s| {
+                    match press {
+                        Press::Long => {
+                            if s.machine.long_press_if_idle(now, !calls_up(&self.ctx.feed)) {
+                                info!("onboard: long press");
+                            } else {
+                                info!(
+                                    "onboard: long press refused: a call or link is up; Bluetooth onboarding opens only while the node is idle"
+                                );
+                            }
+                        }
+                        Press::Short => {
+                            info!("onboard: short press");
+                            s.machine.short_press(now);
+                        }
+                    }
+                    needs_worker(s)
+                })
+                .unwrap_or(false);
+                if start {
+                    spawn_worker(self.ctx.clone());
+                }
+            }
+            std::thread::sleep(TICK);
+        }
+    }
+}
+
+/// Runs a window: from the first action after it opens until it has
+/// closed and every action is done. Then the thread exits.
 struct Worker {
-    nvs: EspDefaultNvsPartition,
-    button: Option<(ButtonReader, Button)>,
-    passkey: Option<PasskeySink>,
-    pairing: Pairing,
-    wifi: Arc<Mutex<WifiSeen>>,
-    feed: Arc<Mutex<Option<StatusFeed>>>,
-    open: Arc<AtomicBool>,
-    has_password: bool,
+    ctx: Arc<Ctx>,
     last_facts: u64,
 }
 
@@ -278,26 +387,11 @@ impl Worker {
     fn run(mut self) {
         loop {
             let now = now_ms();
-            let press = self
-                .button
-                .as_mut()
-                .and_then(|(read, b)| b.sample(now, read()));
             let facts = (now.saturating_sub(self.last_facts) >= FACTS_EVERY_MS).then(|| {
                 self.last_facts = now;
                 self.facts()
             });
-            let actions = with_shared(|s| {
-                match press {
-                    Some(Press::Long) => {
-                        info!("onboard: long press");
-                        s.machine.long_press(now);
-                    }
-                    Some(Press::Short) => {
-                        info!("onboard: short press");
-                        s.machine.short_press(now);
-                    }
-                    None => {}
-                }
+            let (actions, done) = with_shared(|s| {
                 let mut changed = false;
                 if let Some(f) = facts {
                     if f != s.facts {
@@ -310,22 +404,37 @@ impl Worker {
                 if changed && s.conn.is_some() {
                     a.push(Action::Notify);
                 }
-                self.open.store(s.machine.is_open(), Ordering::Relaxed);
-                a
+                self.ctx.open.store(s.machine.is_open(), Ordering::Relaxed);
+                // Closed and nothing left to do: this thread ends. Decided
+                // with SHARED locked, so a press that reopens the window
+                // starts a new thread.
+                let done = !s.machine.is_open() && a.is_empty() && s.conn.is_none();
+                if done {
+                    WORKER_RUNNING.store(false, Ordering::Release);
+                }
+                (a, done)
             })
-            .unwrap_or_default();
+            .unwrap_or((Vec::new(), true));
             for a in actions {
                 self.carry_out(a);
+            }
+            if done {
+                return;
             }
             std::thread::sleep(TICK);
         }
     }
 
     fn facts(&self) -> NodeFacts {
-        let wifi = self.wifi.lock().map(|w| w.wifi).unwrap_or(Wifi::Joining);
-        let feed = self.feed.lock().ok().and_then(|f| f.clone());
+        let wifi = self
+            .ctx
+            .wifi
+            .lock()
+            .map(|w| w.wifi)
+            .unwrap_or(Wifi::Joining);
+        let feed = self.ctx.feed.lock().ok().and_then(|f| f.clone());
         let registration = match feed.as_ref().map(StatusFeed::registration) {
-            None if self.has_password => Registration::Pending,
+            None if self.ctx.has_password => Registration::Pending,
             None => Registration::Off,
             Some(None) => Registration::Off,
             Some(Some(RegState::Unregistered)) => Registration::Pending,
@@ -343,11 +452,11 @@ impl Worker {
     fn carry_out(&mut self, a: Action) {
         match a {
             Action::StartBle => {
-                if let Ok(stored) = store::read(&self.nvs) {
+                if let Ok(stored) = store::read(&self.ctx.nvs) {
                     with_shared(|s| s.machine.set_stored(stored));
                 }
                 sys::log_heap("onboard: before Bluetooth");
-                match nimble::start(self.pairing == Pairing::Passkey) {
+                match nimble::start(self.ctx.pairing == Pairing::Passkey) {
                     Ok(()) => {
                         info!("onboard: window open, Bluetooth on");
                         sys::log_heap("onboard: Bluetooth on");
@@ -367,18 +476,18 @@ impl Worker {
             Action::Advertise => nimble::advertise(),
             Action::Disconnect(c) => nimble::disconnect(c),
             Action::ShowPasskey(p) => {
-                if let Some(show) = &self.passkey {
+                if let Ok(Some(show)) = self.ctx.passkey.lock().as_deref() {
                     show(Some(p.value()));
                 }
             }
             Action::HidePasskey => {
-                if let Some(show) = &self.passkey {
+                if let Ok(Some(show)) = self.ctx.passkey.lock().as_deref() {
                     show(None);
                 }
             }
             Action::Commit(plan) => {
                 info!("onboard: apply: writing {:?}", plan.writes);
-                let ok = match store::commit(&self.nvs, &plan) {
+                let ok = match store::commit(&self.ctx.nvs, &plan) {
                     Ok(()) => true,
                     Err(e) => {
                         warn!("onboard: apply failed: {e}");

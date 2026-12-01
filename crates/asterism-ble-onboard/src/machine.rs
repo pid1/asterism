@@ -347,6 +347,21 @@ impl Onboarding {
         self.actions.push(Action::Notify);
     }
 
+    /// A long press, given whether the node is idle (no call, link or call
+    /// setup up). A new window opens only on an idle node: Bluetooth's
+    /// memory and radio time must not come out of a call. A press while a
+    /// window is already open acts as usual (that window was opened on an
+    /// idle node, and new calls are refused while it is open). Returns
+    /// false, doing nothing, for a press that would open a window on a
+    /// busy node.
+    pub fn long_press_if_idle(&mut self, now: u64, node_idle: bool) -> bool {
+        if !self.is_open() && !node_idle {
+            return false;
+        }
+        self.long_press(now);
+        true
+    }
+
     /// A short press during a window: admits the client that is connected
     /// and paired, or else the next one to pair.
     pub fn short_press(&mut self, _now: u64) {
@@ -739,6 +754,28 @@ mod tests {
         m.tick(1_000 + WINDOW_MS);
         assert!(!m.is_open());
         assert_eq!(m.take_actions(), [Action::StopBle]);
+    }
+
+    #[test]
+    fn a_long_press_opens_a_window_only_on_an_idle_node() {
+        let mut m = Onboarding::new(PASSKEY_BOARD);
+        m.boot(0, provisioned());
+        // During a call: refused, nothing starts.
+        assert!(!m.long_press_if_idle(1_000, false));
+        assert!(!m.is_open());
+        assert!(m.take_actions().is_empty());
+        // Idle: opens.
+        assert!(m.long_press_if_idle(2_000, true));
+        assert_eq!(m.take_actions(), [Action::StartBle, Action::Notify]);
+        // A press in an open window still works whatever the node does
+        // (here: restarts the window's clock and admits the next client).
+        assert!(m.long_press_if_idle(3_000, false));
+        assert_eq!(m.seconds_left(3_000), Some(300));
+        // First-time setup is not a press at all: an unprovisioned board's
+        // window is open from boot.
+        let mut fresh = Onboarding::new(PASSKEY_BOARD);
+        fresh.boot(0, BootFacts::default());
+        assert!(fresh.is_open());
     }
 
     #[test]

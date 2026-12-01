@@ -35,14 +35,18 @@ Bluetooth is off, not initialised and holding no memory, except during an
 | Situation | Window |
 |---|---|
 | No usable settings (a new or erased board) | From boot until it is set up |
-| A configured board, after a **long press** (3 s) on its button | 5 minutes |
+| A configured board, after a **long press** (3 s) on its button, **while no call, link or call setup is up** | 5 minutes |
 | `ble_boot_window = "true"` (off by default), after every power-on | 5 minutes |
 | After settings were applied (the board restarts) | 5 minutes, to read the result |
 | Five failed pairings in one window | The window closes |
 | Client sends Close (on a configured board) | The window closes |
 
 The window's 5 minutes run from when it opened; a long press during it
-starts them again. `ble_boot_window` is for boards with no usable button (a
+starts them again. A long press while a call or link is up opens nothing:
+the board logs `onboard: long press refused: a call or link is up ...`
+(the E290's screen shows nothing new; a message scene would need new
+display work). Hang up, then press again. First-time setup is unaffected: a
+board that is not set up has no calls, and its window is open from boot. `ble_boot_window` is for boards with no usable button (a
 generic board with no `button_gpio`).
 
 Buttons: the Heltec E290 uses its second built-in button, **GPIO21** (not
@@ -313,17 +317,20 @@ terminal to answer it.
   measured: the board logs `heap onboard: before Bluetooth`, `… Bluetooth
   on` and `… Bluetooth off` lines to measure it.
 - **After the window**: `nimble_port_stop` and `nimble_port_deinit` free the
-  host and controller heap; the `onboard` thread (6 KiB stack in internal
-  RAM, because it writes NVS) stays to watch the button. The static part
-  cannot be released without giving up later windows
-  (`esp_bt_controller_mem_release` is one-way).
+  host and controller heap, and the `onboard` thread (6 KiB stack in
+  internal RAM, because it writes NVS) exits: it runs only while a window is
+  open. What stays: on boards with a button, the `onboard-btn` thread that
+  samples it every 20 ms (3 KiB stack in PSRAM; only its task control block,
+  a few hundred bytes, is internal). The static part cannot be released
+  without giving up later windows (`esp_bt_controller_mem_release` is
+  one-way).
 
 ## Code
 
 | Path | What |
 |---|---|
 | `crates/asterism-ble-onboard` | UUIDs, encodings, validation, staging and the plan, the window and pairing state machine, button debouncing; host-tested |
-| `firmware/asterism-plugin-ble-onboard` | NimBLE glue (GATT table, GAP events), NVS read and commit, the `onboard` thread |
+| `firmware/asterism-plugin-ble-onboard` | NimBLE glue (GATT table, GAP events), NVS read and commit, the `onboard` thread (only during a window) and the `onboard-btn` button sampler |
 | `crates/asterism-ble-onboard/tests/validation-vectors.txt` | Cases run through both the Rust validator and `provision.py` |
 | `firmware/tools/ble_onboard.py` | Reference client |
 | `firmware/tools/ble_fake_peripheral.py` | The setup page against the fake peripheral |
