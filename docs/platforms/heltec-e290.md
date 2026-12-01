@@ -283,14 +283,13 @@ below.
 
 2026-12-01. Now and then a LAN client call failed during setup with INVAL
 right after AUTHREQ. The cause was the test client, not the node: when the
-board's first reply reached the client late (about 0.6 s: the first call
-after boot, or after a minute or so of silence), the client re-sent its
+board's first reply reached the client late (0.5 s or more: the first call
+after boot, or after minutes of silence), the client re-sent its
 empty NEW, got two CALLTOKENs back to back, and took the second one's
 source call number (1) as the call's. Its AUTHREP went to call 1 and the
 board answered INVAL, as it should. The board answered every NEW within
-2 ms and its 20 ms tick never stalled; where the reply waited (ARP, the
-access point or the Mac's Wi-Fi) was not determined. Fixed in the harness
-client; covered by scenario TOK-03.
+2 ms and its 20 ms tick never stalled; where the reply waited is in the
+next section. Fixed in the harness client; covered by scenario TOK-03.
 
 | Run | Client | Calls | Failed |
 |---|---|---|---|
@@ -302,6 +301,58 @@ The board logs every call-setup frame it receives or sends (rate-limited
 to 60 lines a minute), with the node thread's millisecond clock:
 `setup: rx New from <address> src call 16316 dst call 0 oseq 0 iseq 0 token 0
 bytes at 64412 ms`. Tokens, challenges and MD5 results are never logged.
+
+### Late first reply after five minutes of silence (issue #62)
+
+2026-12-01. After five minutes with no traffic between the board and a LAN
+host, the first packet the board sends that host can arrive 0.4 to 1.6 s
+late. Measured with 50 LAN client calls (the fixed harness client, firmware
+on `main` plus #63 and #72, Wi-Fi power save off), each after a set time
+with no traffic between the Mac and the board:
+
+| Silence before the call | Calls | First reply, median | Later than 100 ms |
+|---|---|---|---|
+| 30 s | 10 | 11.9 ms | 0 |
+| 60 s | 10 | 13.3 ms | 0 |
+| 120 s | 10 | 13.7 ms | 0 |
+| 300 s | 10 | 18.6 ms | 1 (1230 ms) |
+| 300 s, the Mac pings the gateway first | 5 | 16.4 ms | 2 (440 and 1567 ms) |
+| 300 s, the Mac pings the board first | 5 | 9.5 ms | 0; one ping took 926 ms |
+
+All 50 calls connected. What the evidence shows:
+
+- **The delay is on the way from the board to the Mac.** In the late calls
+  the board received the client's NEW and each re-sent NEW on time
+  (500 ms apart, as sent), and answered each within 2 ms. The client then
+  received all of those answers together, 1.5 ms apart, 1.2 or 1.6 s after
+  its first NEW. Packets from the Mac to the board were never late.
+- **It is not call setup.** When the Mac pinged the board first, the ping
+  took the delay (926 ms) and the call right after it was fast. It is the
+  first packet of any kind from the board to that host.
+- **It only follows about five minutes of silence**, never 30 to 120 s.
+- **Not Wi-Fi power save:** it is off on the board throughout.
+
+This matches how ESP-IDF's lwIP handles ARP: an entry for a host lasts
+300 s and is refreshed only while it is used (`ARP_MAXAGE`), so after five
+silent minutes the board must ask for the Mac's hardware address again
+before it can send. Packets wait in a queue meanwhile and go out together
+once the answer comes (`ARP_QUEUEING`). An unanswered request is repeated
+by a 1 s timer. A delay of 0.4 to 1.6 s fits a first ARP request that went
+unanswered and a repeat that was answered. Why the first request went
+unanswered (a broadcast lost over Wi-Fi, or the access point or the Mac
+holding it) could not be seen: capturing packets on the Mac needs root.
+The same applies to the first call after a restart, when the ARP table is
+empty.
+
+Effect: a LAN client's first call after five quiet minutes can take up to
+about 1.6 s to set up. IAX2 retransmission covers it, and clients connect
+normally. Internet peers are reached through the gateway, and a registered
+node sends to it at least every 60 s, which keeps that entry fresh (lwIP
+renews an entry that is in use before it expires); this was not measured
+separately. The
+ESP-IDF configuration exposes neither the ARP lifetime nor static entries
+for a station, so nothing in `sdkconfig.defaults` changes this; the
+options are listed on issue #62.
 
 ## Manual check: an ASL3 node linking in
 
