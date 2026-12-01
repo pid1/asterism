@@ -12,12 +12,19 @@
 //! part-way, the board finds no `wifi_ssid` at the next boot, reports
 //! itself not provisioned and opens an onboarding window, rather than run
 //! with a mix of old and new settings.
+//!
+//! The web UI's admin password is the one field never stored as written:
+//! the plan carries it as [`Write::AdminPassword`], and the platform stores
+//! [`admin_record`] of it (the web UI's salted PBKDF2-HMAC-SHA256 record,
+//! with a fresh random salt) under the web UI's NVS key.
 
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
+
+use asterism_plugin_webui::password::{self, NewPasswordProblem, SALT_LEN};
 
 use crate::field::{BoardCaps, Field, Kind, Settings};
 use crate::validate::{parse_bool, split_list, validate, Code, Problem, MAX_VALUE};
@@ -60,6 +67,10 @@ pub enum Write {
     U8(&'static str, u8),
     /// `nvs_erase_key` (absent is fine).
     Remove(&'static str),
+    /// The web UI's admin password, already checked against its policy.
+    /// The platform stores `admin_record(value, salt)` with a fresh random
+    /// salt under [`password::NVS_KEY`]; the text itself is never stored.
+    AdminPassword(String),
 }
 
 impl Write {
@@ -67,6 +78,7 @@ impl Write {
     pub fn key(&self) -> &'static str {
         match self {
             Write::Str(k, _) | Write::U16(k, _) | Write::U8(k, _) | Write::Remove(k) => k,
+            Write::AdminPassword(_) => password::NVS_KEY,
         }
     }
 }
@@ -77,6 +89,7 @@ impl fmt::Debug for Write {
             Write::Str(k, _) => write!(f, "set {k}"),
             Write::U16(k, _) | Write::U8(k, _) => write!(f, "set {k}"),
             Write::Remove(k) => write!(f, "erase {k}"),
+            Write::AdminPassword(_) => write!(f, "set {} (salted hash)", password::NVS_KEY),
         }
     }
 }
@@ -128,13 +141,14 @@ impl Staging {
     pub fn write(&mut self, w: SettingWrite<'_>, caps: BoardCaps) -> Result<(), Problem> {
         let field = w.field;
         let name = field.name();
-        if field == Field::WebAdminPassword {
-            // ADMIN_PASSWORD_SEAM: refused until the web UI's password store
-            // (a salted hash record) is in this firmware.
+        if field == Field::WebAdminPassword && w.op == Op::Clear {
+            // Back to the default would reopen the web UI with the
+            // well-known password; that takes `provision
+            // --reset-admin-password` over USB.
             return Err(Problem::new(
                 name,
-                Code::NotOnThisBoard,
-                "web_admin_password cannot be set over Bluetooth by this firmware yet; set it on the web page",
+                Code::Required,
+                "web_admin_password cannot be cleared over Bluetooth; set a new one",
             ));
         }
         if !field.supported(caps) {
@@ -234,6 +248,11 @@ impl Staging {
         if let Some(p) = validate(&merged).into_iter().next() {
             return Err(p);
         }
+        // The admin password is not part of the merged settings (it is
+        // never read back); its policy is the web UI's.
+        if let Some(Change::Set(pw)) = self.changes.get(&Field::WebAdminPassword) {
+            password::check_policy(pw).map_err(admin_problem)?;
+        }
         let ssid = merged.get("wifi_ssid").unwrap_or_default().to_string();
         let mut writes = vec_with(Write::Remove(Field::WifiSsid.key().nvs));
         for (f, c) in &self.changes {
@@ -243,6 +262,7 @@ impl Staging {
             let k = f.key();
             writes.push(match c {
                 Change::Clear => Write::Remove(k.nvs),
+                Change::Set(v) if *f == Field::WebAdminPassword => Write::AdminPassword(v.clone()),
                 Change::Set(v) => encode(k.nvs, k.kind, f, v)?,
             });
         }
@@ -252,6 +272,39 @@ impl Staging {
             fields: self.changes.keys().copied().collect(),
         })
     }
+}
+
+/// The record stored for admin password `plaintext` with `salt` (16 random
+/// bytes): the web UI's `set_admin_password(plaintext, salt).encode()`,
+/// policy included.
+pub fn admin_record(plaintext: &str, salt: [u8; SALT_LEN]) -> Result<String, Problem> {
+    password::set_admin_password(plaintext, salt)
+        .map(|r| r.encode())
+        .map_err(admin_problem)
+}
+
+/// The web UI's policy refusal as a validation problem, worded as
+/// `provision` words it; never contains the password.
+fn admin_problem(p: NewPasswordProblem) -> Problem {
+    let name = Field::WebAdminPassword.name();
+    let (code, message) = match p {
+        NewPasswordProblem::TooShort => (
+            Code::BadLength,
+            format!("{name} must be at least {} characters", password::MIN_LEN),
+        ),
+        NewPasswordProblem::TooLong => (
+            Code::BadLength,
+            format!("{name} must be at most {} characters", password::MAX_LEN),
+        ),
+        NewPasswordProblem::IsDefault => (
+            Code::Reserved,
+            format!("{name} must not be the default password"),
+        ),
+        NewPasswordProblem::NotOneLine | NewPasswordProblem::Mismatch => {
+            (Code::MultiLine, format!("{name} must be a single line"))
+        }
+    };
+    Problem::new(name, code, message)
 }
 
 fn vec_with(w: Write) -> Vec<Write> {
@@ -478,29 +531,54 @@ mod tests {
     }
 
     #[test]
-    fn the_admin_password_is_refused_and_never_staged() {
+    fn the_admin_password_is_committed_as_the_web_ui_record() {
         let mut st = Staging::new();
-        let p = st
-            .write(
-                set(Field::WebAdminPassword, "example-admin-password"),
-                GENERIC,
-            )
-            .unwrap_err();
+        st.write(set(Field::WebAdminPassword, "example-admin-pass-42"), FIXED)
+            .unwrap();
+        let plan = st.plan(&stored()).unwrap();
         assert_eq!(
-            (p.key, p.code),
-            (Some("web_admin_password"), Code::NotOnThisBoard)
+            plan.writes,
+            vec![
+                Write::Remove("wifi_ssid"),
+                Write::AdminPassword("example-admin-pass-42".into()),
+                Write::Str("wifi_ssid", "example-network".into()),
+            ]
         );
-        assert!(!p.message.contains("example-admin-password"));
-        assert!(st.is_empty());
+        assert_eq!(plan.writes[1].key(), "webui_admin");
+        let dbg = format!("{plan:?}");
+        assert!(!dbg.contains("example-admin-pass-42"), "{dbg}");
+        assert!(dbg.contains("set webui_admin (salted hash)"), "{dbg}");
+        // The shared test vector of the web UI and provision.py.
+        let salt: [u8; 16] = core::array::from_fn(|i| i as u8);
+        assert_eq!(
+            admin_record("example-admin-pass-42", salt).unwrap(),
+            "pbkdf2-sha256$20000$000102030405060708090a0b0c0d0e0f$1e98c01d6ccba00f41a37f8d7bd969feb2c8961f0bf43be174b9f51d3462886a"
+        );
+    }
+
+    #[test]
+    fn the_admin_password_follows_the_web_ui_policy() {
+        for (pw, code) in [
+            ("short", Code::BadLength),
+            ("asterism", Code::Reserved),
+            (&*"x".repeat(129), Code::BadLength),
+        ] {
+            let mut st = Staging::new();
+            st.write(set(Field::WebAdminPassword, pw), GENERIC).unwrap();
+            let p = st.plan(&stored()).unwrap_err();
+            assert_eq!((p.key, p.code), (Some("web_admin_password"), code), "{pw}");
+            assert!(!p.message.contains(pw), "{}", p.message);
+            assert!(admin_record(pw, [0; 16]).is_err());
+        }
+        // Clearing it (back to the well-known default) is refused.
+        let mut st = Staging::new();
         let clear = SettingWrite {
             field: Field::WebAdminPassword,
             op: Op::Clear,
             value: b"",
         };
-        assert_eq!(
-            st.write(clear, GENERIC).unwrap_err().code,
-            Code::NotOnThisBoard
-        );
+        assert_eq!(st.write(clear, GENERIC).unwrap_err().code, Code::Required);
+        assert!(st.is_empty());
     }
 
     #[test]

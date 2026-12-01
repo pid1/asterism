@@ -149,7 +149,7 @@ for a port, `true` or `false` for a switch, `1999,2000` for a list.
 | 0x04 | `node_password` | `node_password` | **secret** |
 | 0x05 | `iax_port` | `iax_port` (u16) | 1 to 65535 |
 | 0x06 | `callsign` | `callsign` | |
-| 0x07 | `web_admin_password` | (none yet) | the LAN web page's admin password; **secret**. **Reserved and refused** (code 9) by this firmware, and not listed in Info: its stored form (a salted PBKDF2-HMAC-SHA256 record, never plaintext), NVS key and policy (8 to 128 characters, the default refused) belong to the web UI, and the board will accept it once it links the web UI's password store |
+| 0x07 | `web_admin_password` | `webui_admin` | the LAN web UI's admin password; **secret**. Checked on apply against the web UI's policy (8 to 128 characters, one line, not the default: code 3 for the length, 7 for the default) and stored only as the web UI's record (`asterism_plugin_webui::password::set_admin_password` with a fresh random 16-byte salt: salted PBKDF2-HMAC-SHA256, never plaintext). Clear is refused (code 10): going back to the default takes `provision --reset-admin-password` over USB |
 | 0x10 | `link_allowlist` | `link_allow` | comma-separated node numbers |
 | 0x11 | `nodes` | `nodes` | static node table, `node=ip:port`, at most 16 |
 | 0x12 | `dns_domain` | `dns_domain` | |

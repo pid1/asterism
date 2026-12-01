@@ -11,6 +11,7 @@
 //! press short|long         -> ok
 //! disconnect               -> ok
 //! stored                   -> ok <key names stored, comma-separated>
+//! admin_record             -> ok <the stored admin password record> | ok none
 //! ```
 //!
 //! `--button` makes it a board without a display (pairing by button
@@ -42,6 +43,8 @@ struct Fake {
     m: Onboarding,
     policy: Policy,
     stored: Settings,
+    /// The web UI admin password's record, kept apart as on the board.
+    admin_record: Option<String>,
     conn: u16,
     now: u64,
     node: NodeFacts,
@@ -71,6 +74,12 @@ impl Fake {
                             Write::U16(_, v) => self.stored.set(key, v.to_string()),
                             Write::U8(_, v) => self.stored.set(key, v.to_string()),
                             Write::Remove(_) => self.stored.remove(key),
+                            // As the board does: only the web UI's salted
+                            // record is kept (a fixed salt here).
+                            Write::AdminPassword(v) => {
+                                self.admin_record =
+                                    asterism_ble_onboard::staging::admin_record(v, [7; 16]).ok()
+                            }
                         }
                     }
                     self.m.commit_done(self.now, true);
@@ -148,9 +157,11 @@ impl Fake {
                 self.stored
                     .iter()
                     .map(|(k, _)| k)
+                    .chain(self.admin_record.as_ref().map(|_| "webui_admin"))
                     .collect::<Vec<_>>()
                     .join(",")
             ),
+            ["admin_record"] => format!("ok {}", self.admin_record.as_deref().unwrap_or("none")),
             _ => "err 0e".to_string(),
         };
         self.run_actions();
@@ -180,6 +191,7 @@ fn main() {
         m: Fake::boot(policy, Settings::new(), BootFacts::default()),
         policy,
         stored: Settings::new(),
+        admin_record: None,
         conn: 0,
         now: 0,
         node: NodeFacts {

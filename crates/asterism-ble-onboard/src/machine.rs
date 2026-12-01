@@ -1068,8 +1068,8 @@ mod tests {
         let fixed = Onboarding::new(PASSKEY_BOARD).info("0.1.0", "E290");
         let fields = records(&fixed).last().unwrap().1;
         assert!(!fields.contains(&Field::ButtonGpio.id()));
-        // Not offered until the web UI's password store is linked.
-        assert!(!fields.contains(&Field::WebAdminPassword.id()));
+        // Offered: stored as the web UI's salted record.
+        assert!(fields.contains(&Field::WebAdminPassword.id()));
 
         pair(&mut m, 1, false);
         let node = NodeFacts {
@@ -1126,14 +1126,7 @@ mod tests {
         m.boot(0, BootFacts::default());
         pair(&mut m, 1, true);
         for (f, v) in secrets {
-            let r = m.write_setting(1, &setting(f, v));
-            if f == Field::WebAdminPassword {
-                // Fails closed (ADMIN_PASSWORD_SEAM): refused, nothing staged.
-                assert_eq!(r, Err(0x80 + Code::NotOnThisBoard as u8));
-                assert!(!m.staged().contains(&f));
-            } else {
-                r.unwrap();
-            }
+            m.write_setting(1, &setting(f, v)).unwrap();
             let status = m.status(1, 0, &NODE);
             let info = m.info("0.1.0", "E290");
             let text = format!("{} {m:?} {:?}", m.describe(), m.take_actions());

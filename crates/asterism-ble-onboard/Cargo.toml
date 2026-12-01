@@ -12,3 +12,5 @@ keywords = ["allstarlink", "bluetooth", "ham-radio", "no-std"]
 [dependencies]
 asterism-core = { path = "../asterism-core" }
 asterism-plugin-lookup-asl-dns = { path = "../asterism-plugin-lookup-asl-dns" }
+# The admin password's stored form and policy (`password::set_admin_password`).
+asterism-plugin-webui = { path = "../asterism-plugin-webui" }
