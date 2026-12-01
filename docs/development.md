@@ -49,6 +49,7 @@ toolchain from scratch, delete `firmware/.embuild` and `firmware/target`.
 | `conformance` | `python -m pytest` in `conformance/`; extra arguments are passed on |
 | `conformance-suite [links\|md5\|none] [-- pytest args]` | Builds `asterism-host` and runs every DUT scenario against it and the running ASL3 reference VM, failing on unexpected skips (`conformance/run-dut-suite`); what CI's `links (ASL3 reference peer)` job runs. See [Conformance](conformance.md#ways-to-run-it) |
 | `fuzz [target\|all] [seconds] [libFuzzer options]` | Runs a cargo-fuzz target for `seconds` (default 60): `parse_frame` (default), `parse_ies`, `dns_wire`, or `all` of them in turn. Extra options go to libFuzzer. See [Fuzzing](#fuzzing); what CI's `fuzz` jobs run |
+| `deny [checks]` | `cargo deny check` on the host, `firmware/` and `fuzz/` workspaces with the one `deny.toml`: `advisories`, `licenses` and `sources` by default, or the checks you name. Uses the host toolchain for all three, so firmware needs no `esp-setup`. What CI's `deny` job runs |
 | `esp-setup` | Installs the Xtensa Rust toolchain with espup |
 | `build-firmware [board] [cargo options]` | Release build of a board's crate: `e290` (default, `firmware/asterism-e290`) or `generic` (`firmware/asterism-esp32s3-generic`); cargo options such as `--features display` are passed on. Writes the app image `<crate>.bin`, `partitions.bin` and `<crate>-merged.bin` (bootloader, partition table and app, flashed at 0x0). Then `firmware/tools/check_image_secrets.py` fails if the ELF, app image, merged image or bootloader contains a credential from `firmware/secrets.toml`, and `check_image_secrets_selftest.py` plants dummy credentials in copies of the images and fails unless the check catches every one |
 | `flash [board] [--no-provision] [cargo options]` | Builds, flashes bootloader, `partitions.csv` and the app with espflash, then runs `provision`. `--no-provision` flashes the app only. `board` as for `build-firmware`; other options (such as `--features display`) go to cargo |
@@ -57,8 +58,33 @@ toolchain from scratch, delete `firmware/.embuild` and `firmware/target`.
 
 Run any of them without entering the shell with `devenv shell -- <command>`.
 
-`cargo deny check licenses` checks that dependencies are BSD-3-Clause
-compatible (`deny.toml`). CI runs it on the host workspace.
+`deny` checks every workspace's dependencies against `deny.toml`: licences
+compatible with BSD-3-Clause, no crate with a RustSec advisory
+(vulnerable, unsound or unmaintained), and crates.io as the only source. CI
+runs it on every pull request and weekly (new advisories appear without any
+change here). An exception or ignored advisory goes in `deny.toml` with its
+reason and date; today there is one, `libfuzzer-sys`'s NCSA licence (fuzz
+targets only). Do not bump the pinned ESP crates just to clear an advisory
+(see [Pinned versions](#pinned-versions)).
+
+### Continuous integration
+
+| Workflow | When | Jobs |
+|---|---|---|
+| `tests.yml` | Every pull request and push to `main` | `check` + `tests` (host), `deny`, `conformance`, `links` (`links.yml`), firmware builds |
+| `fuzz.yml` | Every pull request and push to `main` (3 minutes per target); called by `weekly.yml` (30 minutes); by hand with any duration | `fuzz` for each target (see [Fuzzing](#fuzzing)) |
+| `links.yml` | Called by `tests.yml` and `weekly.yml` | Every DUT scenario against the ASL3 reference VM; records the installed ASL3 packages in the job summary and the artifact (`asl3-versions.txt`) and compares them with `reference/asl3/verified-versions.txt` (a warning, or a failure when called with `fail-on-drift`) |
+| `weekly.yml` | Tuesdays 06:41 UTC, or by hand (Actions → Weekly → Run workflow) | `links` against the latest ASL3 with `fail-on-drift`, `deny`, and the 30-minute `fuzz` pass |
+| `release.yml` | A `v*` tag, or by hand | The release build (see below) |
+
+ASL3 is not pinned: `reference/asl3/up` installs whatever the ASL3 apt repo
+serves, on every `links` run. The weekly run makes a new ASL3 release visible
+even when nothing is merged: it fails if a scenario fails or if the
+packages differ from `reference/asl3/verified-versions.txt`. A failed
+scheduled run shows as a failed **Weekly** run in the Actions tab, and
+GitHub emails it to whoever last changed the workflow's `cron` line. After
+a new ASL3 release passes the suite, review it and update
+`verified-versions.txt` from the run's summary.
 
 ### Status screen images
 
@@ -213,8 +239,10 @@ buffers in PSRAM).
 | Python | 3.12.16, with pytest 9.1.1, pytest-asyncio 1.4.1, pyserial 3.5 | nixpkgs |
 | QEMU | 11.1.2 | nixpkgs |
 | cdrtools (mkisofs, for the reference VM's cloud-init seed) | 3.02a09 | nixpkgs |
+| ASL3 packages in the reference VM | Not pinned: the latest from the ASL3 apt repo; last verified versions in `reference/asl3/verified-versions.txt` | `reference/asl3/guest/provision.sh` |
 | Debian cloud image for the ASL3 reference VM | `debian-13-generic-{arm64,amd64}.qcow2` from `trixie/latest`, checked against Debian's `SHA512SUMS` (not pinned to a dated build) | `reference/asl3/lib.sh` |
 | GitHub Actions | checkout v7.0.1, install-nix-action v32.1.0, cache v6.1.0, upload-artifact v7.0.2, each by commit SHA | `.github/workflows/tests.yml`, `fuzz.yml` |
+| GitHub Actions | checkout v7.0.1, install-nix-action v32.1.0, cache v6.1.0, upload-artifact v7.0.2, each by commit SHA | `.github/workflows/*.yml` |
 | tcpdump / tshark | 4.99.7 / 4.6.10 | nixpkgs |
 
 ESP-IDF v5.5.5 is esp-idf-sys 0.39's default. ESP-IDF v6 is supported by those
@@ -287,8 +315,8 @@ shrink it with `cargo fuzz tmin`, fix the parser, and add the input as a
 unit test next to the parser.
 
 CI (`.github/workflows/fuzz.yml`) runs every target for 3 minutes on each
-pull request and push to `main`, and for 30 minutes on a weekly schedule
-(Mondays; by hand from the Actions tab with any duration). The corpus is
+pull request and push to `main`, and for 30 minutes in the Weekly workflow
+(Tuesdays; or Actions → Fuzz → Run workflow with any duration). The corpus is
 minimised and cached between runs. A crash fails the job and uploads the
 reproducer as the `fuzz-crash-<target>-<attempt>` artifact; the job log also
 shows it as a hex dump.

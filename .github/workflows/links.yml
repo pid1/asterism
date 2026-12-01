@@ -1,0 +1,153 @@
+name: Links
+
+# Every DUT scenario (link scenarios included) against a freshly built
+# asterism-host and a real ASL3 node: the reference VM from reference/asl3,
+# Debian amd64 under KVM, with the ASL3 packages the ASL3 apt repo serves
+# today (nothing is pinned). The VM never registers, posts status or reaches
+# the internet after provisioning; it uses private nodes 1996-1999 only.
+#
+# Called by tests.yml (every pull request and push to main) and by
+# weekly.yml. Both record the installed ASL3 packages in the job
+# summary and the artifact and compare them with
+# reference/asl3/verified-versions.txt: a difference is a warning here, and
+# fails the run when `fail-on-drift` is set (the weekly run).
+on:
+  workflow_call:
+    inputs:
+      fail-on-drift:
+        description: Fail when the installed ASL3 packages differ from reference/asl3/verified-versions.txt
+        type: boolean
+        default: false
+      artifact-prefix:
+        description: Name prefix of the uploaded report artifact
+        type: string
+        default: conformance-links
+
+permissions:
+  contents: read
+
+jobs:
+  links:
+    name: ASL3 reference peer
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ASL3_CACHE: ${{ github.workspace }}/reference/asl3/.cache
+      SUITE_REPORTS: ${{ github.workspace }}/conformance/reports/suite
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Hosted Linux runners have /dev/kvm but only root may open it. The rule
+      # is GitHub's documented one for hardware-accelerated virtualization.
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+
+      - name: Install devenv
+        run: nix profile install nixpkgs#devenv
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.rustup
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: links-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'crates/*/Cargo.toml') }}
+          restore-keys: |
+            links-${{ runner.os }}-
+            host-${{ runner.os }}-
+
+      # Only the pristine Debian image is cached, keyed by its published
+      # SHA-512; `up` verifies it against SHA512SUMS again before use.
+      - name: Debian image checksum
+        id: image
+        run: |
+          mkdir -p "$ASL3_CACHE"
+          curl -sSfL -o "$ASL3_CACHE/SHA512SUMS" https://cloud.debian.org/images/cloud/trixie/latest/SHA512SUMS
+          sum=$(grep ' debian-13-generic-amd64.qcow2$' "$ASL3_CACHE/SHA512SUMS" | cut -d' ' -f1)
+          test -n "$sum"
+          echo "sha512=$sum" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: image-cache
+        with:
+          path: reference/asl3/.cache/debian-13-generic-amd64.qcow2
+          key: asl3-debian-13-generic-amd64-${{ steps.image.outputs.sha512 }}
+
+      - name: Build asterism-host
+        run: devenv shell -- cargo build -p asterism-platform-host
+
+      - name: Start and provision the ASL3 reference VM
+        run: devenv shell -- reference/asl3/up
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.image-cache.outputs.cache-hit != 'true'
+        with:
+          path: reference/asl3/.cache/debian-13-generic-amd64.qcow2
+          key: asl3-debian-13-generic-amd64-${{ steps.image.outputs.sha512 }}
+
+      # What ASL3 this run tested against, in the job summary and the
+      # artifact. Compared with the verified list after the suite.
+      - name: ASL3 versions
+        id: versions
+        run: |
+          mkdir -p "$SUITE_REPORTS"
+          set +e
+          devenv shell -- reference/asl3/versions --check > "$SUITE_REPORTS/asl3-versions.txt" 2> "$SUITE_REPORTS/asl3-versions.err"
+          rc=$?
+          set -e
+          cat "$SUITE_REPORTS/asl3-versions.txt"
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          {
+            echo "### ASL3 under test"
+            echo '```'
+            cat "$SUITE_REPORTS/asl3-versions.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$rc" = 1 ]; then
+            echo "::warning title=ASL3 drift::The installed ASL3 packages differ from reference/asl3/verified-versions.txt; see the job summary"
+          elif [ "$rc" != 0 ]; then
+            tail -n 20 "$SUITE_REPORTS/asl3-versions.err"
+            exit "$rc"
+          fi
+
+      - name: DUT scenarios (links, md5 client, auth none)
+        run: devenv shell -- conformance-suite
+
+      - name: VM state and Asterisk log
+        if: failure()
+        run: |
+          mkdir -p "$SUITE_REPORTS"
+          devenv shell -- reference/asl3/status 2>&1 | tee "$SUITE_REPORTS/asl3-status.txt" || true
+          devenv shell -- reference/asl3/ssh 'sudo tail -n 400 /var/log/asterisk/asl3ref-full.log; sudo tail -n 100 /var/log/asterisk/messages.log' \
+            > "$SUITE_REPORTS/asl3-asterisk-log-tail.txt" 2>&1 || true
+          tail -n 60 "$SUITE_REPORTS/asl3-asterisk-log-tail.txt" || true
+          tail -n 40 "$ASL3_CACHE/console.log" || true
+
+      # Private test identities only (nodes 1996-1999, made-up clients).
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ${{ inputs.artifact-prefix }}-${{ github.run_attempt }}
+          path: conformance/reports/suite
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Stop the VM
+        if: always()
+        run: devenv shell -- reference/asl3/down || true
+
+      # Last, so the suite always runs and its result is reported first.
+      - name: Fail on ASL3 drift
+        if: inputs.fail-on-drift && steps.versions.outputs.rc == '1'
+        run: |
+          echo "::error title=ASL3 drift::ASL3 packages changed since the last verified run (reference/asl3/verified-versions.txt):"
+          grep '^# \(verified\|installed\):' "$SUITE_REPORTS/asl3-versions.txt"
+          echo "If the suite passed, review the ASL3 release and update reference/asl3/verified-versions.txt."
+          exit 1

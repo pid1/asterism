@@ -115,6 +115,25 @@ in
       done
     '';
 
+    # deny [checks]: cargo deny on all three workspaces (host, firmware/,
+    # fuzz/) with the one deny.toml; checks default to advisories, licenses
+    # and sources. Runs cargo with the host toolchain everywhere (it only
+    # needs `cargo metadata`), so firmware needs no esp-setup. CI's deny job.
+    deny.exec = ''
+      cd "${root}"
+      host_toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+      checks=("$@")
+      [ ''${#checks[@]} -gt 0 ] || checks=(advisories licenses sources)
+      status=0
+      for ws in . firmware fuzz; do
+        echo "cargo deny ($ws): ''${checks[*]}"
+        RUSTUP_TOOLCHAIN="$host_toolchain" cargo deny --manifest-path "$ws/Cargo.toml" \
+          --config deny.toml check "''${checks[@]}" || status=1
+      done
+      [ $status -eq 0 ] && echo "✓ cargo deny passed on all three workspaces"
+      exit $status
+    '';
+
     # build-firmware [board] [cargo options]   (default e290), e.g.
     # `build-firmware e290 --features display`.
     # Writes the app image, partitions.bin and a merged image (bootloader,
@@ -212,6 +231,7 @@ in
     echo "  conformance      pytest in conformance/"
     echo "  conformance-suite  every DUT scenario vs asterism-host + the ASL3 VM"
     echo "  fuzz             run a fuzz target: parse_frame (default), parse_ies, dns_wire or all"
+    echo "  deny             cargo deny (advisories, licences, sources) on all three workspaces"
     echo "  esp-setup        install the Xtensa Rust toolchain (once)"
     echo "  build-firmware   build a board's firmware: e290 (default) or generic"
     echo "  flash            build, flash and provision a board: e290 (default) or generic"

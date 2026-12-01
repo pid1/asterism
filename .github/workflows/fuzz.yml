@@ -2,15 +2,20 @@ name: Fuzz
 
 # FUZZ-01: the parsers that take untrusted bytes (IAX2 frames and IEs from any
 # UDP peer, DNS replies) under cargo-fuzz. Three minutes per target on every
-# pull request and push to main, thirty on the weekly run. The corpus each
-# run finds is cached and seeds the next one; the committed seeds
-# (fuzz/seeds/, written by fuzz/make-seeds) are always included.
+# pull request and push to main; weekly.yml calls it for thirty (the one
+# weekly schedule lives there). The corpus each run finds is cached and seeds
+# the next one; the committed seeds (fuzz/seeds/, written by fuzz/make-seeds)
+# are always included.
 on:
   pull_request:
   push:
     branches: ["main"]
-  schedule:
-    - cron: "17 5 * * 1" # Mondays 05:17 UTC
+  workflow_call:
+    inputs:
+      seconds:
+        description: Seconds per target
+        type: string
+        default: "180"
   workflow_dispatch:
     inputs:
       seconds:
@@ -30,7 +35,7 @@ jobs:
       matrix:
         target: [parse_frame, parse_ies, dns_wire]
     env:
-      FUZZ_SECONDS: ${{ inputs.seconds || (github.event_name == 'schedule' && '1800') || '180' }}
+      FUZZ_SECONDS: ${{ inputs.seconds || '180' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
