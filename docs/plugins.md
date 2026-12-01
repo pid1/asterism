@@ -69,9 +69,10 @@ restart.
   has a stand-in (`webui_ota`) that runs the real update session and
   installs nothing.
 
-Client accounts (issue #27) plug in where `EXTENSION POINT` is marked in
-`html.rs` and `lib.rs`: a navigation entry and routes behind the same
-session and CSRF checks.
+- `accounts`: the client accounts of `asterism-device-config` as the
+  Accounts page edits them (add with a generated or typed secret, DTMF
+  permission, revoke), checked with the device's own `username_problem` and
+  `secret_problem`; secrets are write-only.
 
 On a board, `asterism-plugin-webui-esp32` runs the server task at priority
 5 on core 0 (the node thread runs at 20 on core 1), with its stack and page

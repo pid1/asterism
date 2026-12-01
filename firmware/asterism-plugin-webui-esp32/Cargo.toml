@@ -17,5 +17,6 @@ log.workspace = true
 anyhow.workspace = true
 asterism-platform-esp32.workspace = true
 asterism-plugin-webui.workspace = true
+asterism-device-config.workspace = true
 asterism-plugin-ota.workspace = true
 asterism-plugin-ota-esp32.workspace = true

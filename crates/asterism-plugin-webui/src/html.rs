@@ -4,6 +4,7 @@
 use alloc::string::String;
 use core::fmt::Write as _;
 
+use crate::accounts::{Accounts, SecretStatus, Slot};
 use crate::settings::{Field, Kind, Problem, SecretState, Section, Settings, FIELDS};
 use crate::status::{Link, LinkKind, Registration, StatusView};
 use crate::update::{UpdatePhase, UpdateStatus};
@@ -29,6 +30,8 @@ pub enum Nav {
     Status,
     /// Settings.
     Settings,
+    /// Client accounts.
+    Accounts,
     /// Admin password.
     Password,
     /// Firmware.
@@ -40,14 +43,10 @@ pub enum Nav {
 }
 
 /// Navigation entries shown when logged in: `(path, label, entry)`.
-///
-/// EXTENSION POINT (issue #27, client accounts): the client accounts page
-/// adds its entry here, between Settings and Password, and its routes in
-/// `WebUi::route_admin` (look for the same marker). Its secrets follow the
-/// same rule as the settings page: write-only, shown as set or not set.
-const ADMIN_NAV: [(&str, &str, Nav); 4] = [
+const ADMIN_NAV: [(&str, &str, Nav); 5] = [
     ("/", "Status", Nav::Status),
     ("/settings", "Settings", Nav::Settings),
+    ("/accounts", "Accounts", Nav::Accounts),
     ("/password", "Password", Nav::Password),
     ("/firmware", "Firmware", Nav::Firmware),
 ];
@@ -752,6 +751,167 @@ impl core::fmt::Display for Esc<'_> {
         esc(&mut s, self.0);
         f.write_str(&s)
     }
+}
+
+/// What the accounts page says above the list.
+pub enum AccountsNotice<'a> {
+    /// Nothing.
+    None,
+    /// Done.
+    Done(&'a str),
+    /// Refused.
+    Error(&'a str),
+}
+
+fn restart_banner(out: &mut String, csrf: &str, restart_needed: bool, can_restart: bool) {
+    if !restart_needed {
+        return;
+    }
+    out.push_str("<div class=\"banner\" role=\"status\"><strong>Restart to apply.</strong> The node reads settings and accounts when it starts, so saved changes take effect after a restart.");
+    if can_restart {
+        out.push_str("<form method=\"post\" action=\"/restart\">");
+        hidden_csrf(out, csrf);
+        out.push_str("<button type=\"submit\">Restart now</button></form>");
+    } else {
+        out.push_str(" This build cannot restart itself: restart it by hand.");
+    }
+    out.push_str("</div>");
+}
+
+/// The client accounts page.
+pub fn accounts_page(
+    out: &mut String,
+    c: &Chrome<'_>,
+    accounts: &Accounts,
+    notice: AccountsNotice<'_>,
+    restart_needed: bool,
+    can_restart: bool,
+) {
+    let csrf = c.csrf.unwrap_or("");
+    page(out, c, false, |out| {
+        out.push_str("<h1>Client accounts</h1>");
+        match notice {
+            AccountsNotice::None => {}
+            AccountsNotice::Done(m) => {
+                out.push_str("<div class=\"notice\" role=\"status\"><strong><span class=\"sym\" aria-hidden=\"true\">\u{2713}</span> ");
+                esc(out, m);
+                out.push_str("</strong></div>");
+            }
+            AccountsNotice::Error(m) => {
+                out.push_str("<div class=\"errors\" role=\"alert\"><strong><span class=\"sym\" aria-hidden=\"true\">\u{2717}</span> Not saved:</strong> ");
+                esc(out, m);
+                out.push_str("</div>");
+            }
+        }
+        restart_banner(out, csrf, restart_needed, can_restart);
+        out.push_str("<p>IAX clients (phone apps, softphones) log in with a username and a secret. Every change here takes effect when the node restarts; until then the node keeps the accounts it started with, and a client that is connected stays connected. Secrets are never shown again after they are set.</p>");
+        let _ = write!(
+            out,
+            "<section class=\"card\" aria-labelledby=\"h-list\"><h2 id=\"h-list\">Accounts</h2><p class=\"help\">{} of {} slots in use.</p>",
+            accounts.used_slots(),
+            crate::accounts::MAX_ACCOUNTS
+        );
+        if accounts.list().next().is_none() {
+            out.push_str("<p>No accounts.</p>");
+        }
+        for a in accounts.list() {
+            out.push_str("<div class=\"account\"><p class=\"name\">");
+            match &a.username {
+                Some(u) => esc(out, u),
+                None => out.push_str("(no username)"),
+            }
+            out.push_str("</p><dl class=\"facts\"><dt>Secret</dt><dd>");
+            match a.secret {
+                SecretStatus::Set => state(out, "ok", "\u{25cf}", "Set"),
+                SecretStatus::NotSet => state(out, "muted", "\u{25cb}", "Not set"),
+                SecretStatus::Unusable(_) => state(out, "bad", "\u{2717}", "Set but unusable"),
+            }
+            out.push_str("</dd><dt>DTMF commands</dt><dd>");
+            if a.may_command {
+                state(out, "ok", "\u{2713}", "Allowed");
+            } else {
+                state(out, "muted", "\u{2013}", "Not allowed");
+            }
+            out.push_str("</dd>");
+            if let Some(p) = accounts.problem(a) {
+                out.push_str("<dt>State</dt><dd>");
+                state(out, "bad", "\u{26a0}", "Disabled");
+                out.push_str("<br><span class=\"muted\">This account ");
+                esc(out, &alloc::format!("{p}"));
+                out.push_str("</span></dd>");
+            }
+            if a.slot == Slot::Legacy {
+                out.push_str("<dt>Stored as</dt><dd><span class=\"muted\">the test client of earlier provisioning</span></dd>");
+            }
+            out.push_str(
+                "</dl><div class=\"actions\"><form method=\"post\" action=\"/accounts/command\">",
+            );
+            hidden_csrf(out, csrf);
+            let _ = write!(
+                out,
+                "<input type=\"hidden\" name=\"slot\" value=\"{}\"><input type=\"hidden\" name=\"on\" value=\"{}\"><button type=\"submit\" class=\"secondary\">{}</button></form>",
+                a.slot.id(),
+                if a.may_command { "0" } else { "1" },
+                if a.may_command { "Stop DTMF commands" } else { "Allow DTMF commands" }
+            );
+            out.push_str("<form method=\"post\" action=\"/accounts/revoke\">");
+            hidden_csrf(out, csrf);
+            let _ = write!(
+                out,
+                "<input type=\"hidden\" name=\"slot\" value=\"{}\"><button type=\"submit\" class=\"secondary\">Revoke</button></form></div></div>",
+                a.slot.id()
+            );
+        }
+        out.push_str("</section>");
+        out.push_str("<section class=\"card\" aria-labelledby=\"h-add\"><h2 id=\"h-add\">Add an account</h2>");
+        if accounts.used_slots() >= crate::accounts::MAX_ACCOUNTS {
+            out.push_str(
+                "<p>All 8 account slots are in use: revoke one to add another.</p></section>",
+            );
+            return;
+        }
+        out.push_str("<form method=\"post\" action=\"/accounts/add\">");
+        hidden_csrf(out, csrf);
+        out.push_str("<label for=\"f-user\">Username</label><input type=\"text\" id=\"f-user\" name=\"username\" maxlength=\"32\" required autocapitalize=\"off\" spellcheck=\"false\">\
+<p class=\"help\">1 to 32 letters, digits, dots, underscores or dashes. Not radio or allstar-public.</p>\
+<fieldset><legend>Secret</legend>\
+<label class=\"check\"><input type=\"radio\" name=\"secret_mode\" value=\"generate\" checked>Make a random secret here (recommended)</label>\
+<label class=\"check\"><input type=\"radio\" name=\"secret_mode\" value=\"typed\">Use the secret I type</label>\
+<label for=\"f-secret\">Secret to use</label><input type=\"password\" id=\"f-secret\" name=\"secret\" autocomplete=\"new-password\" minlength=\"24\" maxlength=\"128\" placeholder=\"Only with \u{201c}Use the secret I type\u{201d}\">\
+<p class=\"help\">24 to 128 printable characters, no spaces.</p></fieldset>\
+<label class=\"check\"><input type=\"checkbox\" name=\"may_command\">May run DTMF commands (link and unlink nodes)</label>\
+<button type=\"submit\">Add account</button></form></section>");
+    });
+}
+
+/// The page after an account was added with a generated secret: the only
+/// time that secret is ever shown.
+pub fn account_created_page(out: &mut String, c: &Chrome<'_>, username: &str, secret: &str) {
+    page(out, c, true, |out| {
+        out.push_str("<h1>Account added</h1><div class=\"notice\" role=\"status\"><strong><span class=\"sym\" aria-hidden=\"true\">\u{2713}</span> ");
+        esc(out, username);
+        out.push_str(" was added.</strong> It can log in after the node restarts.</div>\
+<section class=\"card\" aria-labelledby=\"h-secret\"><h2 id=\"h-secret\">Its secret</h2>\
+<p><strong><span class=\"sym\" aria-hidden=\"true\">\u{26a0}</span> It will not be shown again.</strong> Enter it in the client now, or copy it somewhere safe.</p><code class=\"secret\" id=\"new-secret\">");
+        esc(out, secret);
+        out.push_str("</code><div class=\"actions\"><button type=\"button\" data-copy=\"new-secret\" hidden>Copy the secret</button><a class=\"button secondary\" href=\"/accounts\">Done</a></div></section>");
+    });
+}
+
+/// Asks before revoking an account.
+pub fn revoke_confirm_page(out: &mut String, c: &Chrome<'_>, slot: Slot, username: &str) {
+    let csrf = c.csrf.unwrap_or("");
+    page(out, c, false, |out| {
+        out.push_str("<h1>Revoke ");
+        esc(out, username);
+        out.push_str("?</h1><p>The account and its secret are deleted. It can no longer log in once the node restarts; a client that is connected now stays connected until then.</p><div class=\"actions\"><form method=\"post\" action=\"/accounts/revoke\">");
+        hidden_csrf(out, csrf);
+        let _ = write!(
+            out,
+            "<input type=\"hidden\" name=\"slot\" value=\"{}\"><input type=\"hidden\" name=\"confirm\" value=\"1\"><button type=\"submit\">Revoke</button></form><a class=\"button secondary\" href=\"/accounts\">Cancel</a></div>",
+            slot.id()
+        );
+    });
 }
 
 /// A short page with a heading and one paragraph.

@@ -37,6 +37,7 @@
 
 extern crate alloc;
 
+pub mod accounts;
 pub mod assets;
 pub mod form;
 pub mod html;
@@ -51,8 +52,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::net::IpAddr;
 
+use crate::accounts::{AccountError, Accounts, NewSecret, Slot};
 use crate::form::{cookie, split_target, Form};
-use crate::html::{Chrome, Nav, PasswordNotice, SettingsNotice};
+use crate::html::{AccountsNotice, Chrome, Nav, PasswordNotice, SettingsNotice};
 use crate::password::{ct_eq, PasswordRecord, SALT_LEN};
 use crate::session::{csrf_ok, token_hex, LoginLimiter, SessionRef, Sessions, Token, TOKEN_BYTES};
 use crate::settings::{Settings, Write, ADMIN_NVS_KEY};
@@ -268,6 +270,7 @@ pub struct UiStats {
 pub struct WebUi {
     cfg: UiConfig,
     settings: Settings,
+    accounts: Accounts,
     admin: Admin,
     sessions: Sessions,
     limiter: LoginLimiter,
@@ -289,6 +292,7 @@ impl WebUi {
         WebUi {
             cfg,
             settings,
+            accounts: Accounts::new(),
             admin,
             sessions: Sessions::new(),
             limiter: LoginLimiter::new(),
@@ -318,6 +322,17 @@ impl WebUi {
     /// admin password has been changed).
     pub fn updates_unlocked(&self) -> bool {
         asterism_plugin_ota::authorize_settings(self.gate(true)).is_ok()
+    }
+
+    /// Starts with the stored client accounts (secrets as set or not set).
+    pub fn with_accounts(mut self, accounts: Accounts) -> Self {
+        self.accounts = accounts;
+        self
+    }
+
+    /// The client accounts as stored.
+    pub fn accounts(&self) -> &Accounts {
+        &self.accounts
     }
 
     /// The settings as stored.
@@ -394,7 +409,8 @@ impl WebUi {
                 _,
                 "/settings" | "/password" | "/firmware" | "/firmware/live" | "/firmware/fetch"
                 | "/firmware/auto" | "/firmware/restart" | "/firmware/upload" | "/config.json"
-                | "/config/import" | "/restart" | "/logout",
+                | "/config/import" | "/restart" | "/logout" | "/accounts" | "/accounts/add"
+                | "/accounts/command" | "/accounts/revoke",
             ) => self.route_admin(req, path, session, backend, now),
             (Method::Get, _) => self.message(
                 404,
@@ -697,9 +713,98 @@ impl WebUi {
                     .push(("Set-Cookie", clear_cookie(SESSION_COOKIE, "/")));
                 r
             }
-            // EXTENSION POINT (issue #27, client accounts): their routes go
-            // here, behind the same session and CSRF checks, with secrets
-            // stored through `Backend::store` and never sent back.
+            (Method::Get, "/accounts", _) => {
+                self.accounts_response(200, &csrf, AccountsNotice::None)
+            }
+            (Method::Post, "/accounts/add", Some(form)) => {
+                let secret = match form.get("secret_mode") {
+                    Some("typed") => NewSecret::Typed(form.get("secret").unwrap_or("").into()),
+                    _ => NewSecret::Generate,
+                };
+                let mut random = |b: &mut [u8]| backend.fill_random(b);
+                let r = self.accounts.add(
+                    form.get("username").unwrap_or(""),
+                    form.has("may_command"),
+                    secret,
+                    &mut random,
+                );
+                match r {
+                    Err(e) => {
+                        self.accounts_response(400, &csrf, AccountsNotice::Error(e.message()))
+                    }
+                    Ok(change) => {
+                        if backend.store(&change.writes).is_err() {
+                            return self.accounts_response(
+                                500,
+                                &csrf,
+                                AccountsNotice::Error("the account could not be written to flash."),
+                            );
+                        }
+                        self.accounts = change.next;
+                        self.restart_needed = true;
+                        let user = form.get("username").unwrap_or("").trim();
+                        match change.shown_once {
+                            Some(secret) => {
+                                let mut out = self.buffer();
+                                let mut c = self.chrome("Account added", Nav::Accounts);
+                                c.csrf = Some(&csrf);
+                                html::account_created_page(&mut out, &c, user, &secret);
+                                html_response(200, out)
+                            }
+                            None => self.accounts_response(
+                                200,
+                                &csrf,
+                                AccountsNotice::Done(
+                                    "Account added. It can log in after the node restarts.",
+                                ),
+                            ),
+                        }
+                    }
+                }
+            }
+            (Method::Post, "/accounts/command", Some(form)) => {
+                let slot = form.get("slot").and_then(Slot::parse);
+                let r = slot.ok_or(AccountError::NotFound).and_then(|s| {
+                    self.accounts
+                        .set_may_command(s, form.get("on") == Some("1"))
+                });
+                self.store_account_change(
+                    &csrf,
+                    r,
+                    "Saved. It applies after the node restarts.",
+                    backend,
+                )
+            }
+            (Method::Post, "/accounts/revoke", Some(form)) => {
+                let Some(slot) = form.get("slot").and_then(Slot::parse) else {
+                    return self.accounts_response(
+                        400,
+                        &csrf,
+                        AccountsNotice::Error(AccountError::NotFound.message()),
+                    );
+                };
+                if form.get("confirm") != Some("1") {
+                    let Some(user) = self.accounts.username(slot).map(String::from) else {
+                        return self.accounts_response(
+                            404,
+                            &csrf,
+                            AccountsNotice::Error(AccountError::NotFound.message()),
+                        );
+                    };
+                    let mut out = self.buffer();
+                    let mut c = self.chrome("Revoke", Nav::Accounts);
+                    c.csrf = Some(&csrf);
+                    html::revoke_confirm_page(&mut out, &c, slot, &user);
+                    return html_response(200, out);
+                }
+                let r = self.accounts.revoke(slot);
+                self.store_account_change(
+                    &csrf,
+                    r,
+                    "Revoked. The account stops working when the node restarts.",
+                    backend,
+                )
+            }
             (Method::Other, ..) => {
                 let mut r = plain(405, "Method not allowed.\n");
                 r.headers.push(("Allow", String::from("GET, POST")));
@@ -905,6 +1010,45 @@ impl WebUi {
                 None,
                 None,
             ),
+        }
+    }
+
+    fn accounts_response(&self, status: u16, csrf: &str, notice: AccountsNotice<'_>) -> Response {
+        let mut out = self.buffer();
+        let mut c = self.chrome("Client accounts", Nav::Accounts);
+        c.csrf = Some(csrf);
+        html::accounts_page(
+            &mut out,
+            &c,
+            &self.accounts,
+            notice,
+            self.restart_needed,
+            self.cfg.can_restart,
+        );
+        html_response(status, out)
+    }
+
+    fn store_account_change(
+        &mut self,
+        csrf: &str,
+        change: Result<accounts::AccountChange, AccountError>,
+        done: &'static str,
+        backend: &mut dyn Backend,
+    ) -> Response {
+        match change {
+            Err(e) => self.accounts_response(400, csrf, AccountsNotice::Error(e.message())),
+            Ok(c) => {
+                if backend.store(&c.writes).is_err() {
+                    return self.accounts_response(
+                        500,
+                        csrf,
+                        AccountsNotice::Error("the change could not be written to flash."),
+                    );
+                }
+                self.accounts = c.next;
+                self.restart_needed = true;
+                self.accounts_response(200, csrf, AccountsNotice::Done(done))
+            }
         }
     }
 
