@@ -87,6 +87,9 @@ struct HostBackend {
     lan_address: String,
     log: bool,
     updater: crate::webui_ota::HostUpdater,
+    /// Seeded accounts the board would disable: on a board they are in
+    /// the node's own count; the host's node does not read accounts.
+    account_problems: u32,
 }
 
 impl Backend for HostBackend {
@@ -97,6 +100,7 @@ impl Backend for HostBackend {
             registration: Some(Registration::NotSupported),
             lan_address: Some(self.lan_address.clone()),
             iax_port: self.port,
+            config_problems: self.account_problems,
             ..StatusView::default()
         };
         let snap = self.snapshot.lock().ok().and_then(|s| s.clone());
@@ -219,6 +223,7 @@ pub fn spawn(
 ) -> io::Result<SocketAddr> {
     let listener = TcpListener::bind((w.bind.as_str(), w.port))?;
     let addr = listener.local_addr()?;
+    let account_problems = accounts.problems() as u32;
     let ui = WebUi::new(
         UiConfig {
             allow_loopback: w.allow_loopback,
@@ -238,6 +243,7 @@ pub fn spawn(
         port: iax_port,
         lan_address: addr.ip().to_string(),
         log,
+        account_problems,
         updater: crate::webui_ota::HostUpdater::new(ota_key(w)?),
     };
     let ui = Mutex::new(ui);

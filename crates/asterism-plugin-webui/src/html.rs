@@ -158,6 +158,16 @@ pub fn status_page(out: &mut String, c: &Chrome<'_>, v: &StatusView) {
 
 /// The part of the status page that refreshes itself.
 pub fn status_fragment(out: &mut String, v: &StatusView) {
+    if v.config_problems > 0 {
+        let _ = write!(
+            out,
+            "<div class=\"banner\" role=\"status\"><strong><span class=\"sym\" aria-hidden=\"true\">\u{26a0}</span> {} setting{} not in use.</strong> \
+The node started without part of its configuration (an account or a node list it could not use; refused node lists refuse every inbound link). \
+<a href=\"/settings\">Review the settings</a> and <a href=\"/accounts\">accounts</a>.</div>",
+            v.config_problems,
+            if v.config_problems == 1 { "" } else { "s" }
+        );
+    }
     out.push_str("<section class=\"card\" aria-labelledby=\"h-node\"><h2 id=\"h-node\">Node</h2><dl class=\"facts\">");
     out.push_str("<dt>Node number</dt><dd>");
     match &v.node_number {
@@ -275,7 +285,15 @@ fn link(out: &mut String, l: &Link) {
         (false, true) => state(out, "ok", "\u{2191}", "Sending"),
         (false, false) => state(out, "muted", "\u{00b7}", "Idle"),
     }
-    out.push_str("</span></li>");
+    out.push_str("</span>");
+    if let Some(j) = l.jitter {
+        let _ = write!(
+            out,
+            "<span class=\"jitter\">Jitter buffer {} ms \u{00b7} late {} \u{00b7} lost {} \u{00b7} concealed {} \u{00b7} dropped {}</span>",
+            j.target_ms, j.late, j.lost, j.concealed, j.dropped
+        );
+    }
+    out.push_str("</li>");
 }
 
 /// The login form. `token` is the login CSRF token (also in a cookie).
