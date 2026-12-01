@@ -35,6 +35,7 @@ NVS is NOT encrypted yet: anyone with the board can read these values back.
 Usage:
   provision.py [--secrets PATH] [--port PORT] [--flasher auto|espflash|esptool]
                [--check] [--no-flash --out FILE] [--reset-admin-password]
+               [--yes] [--export FILE]
 
   --check     only check that the values are available (or that a terminal
               is there to ask for them); used by `flash` before building
@@ -44,6 +45,13 @@ Usage:
               do not carry over the board's web UI admin password (without
               web_admin_password in the secrets file, provision otherwise
               reads the board's NVS first and keeps it)
+  --yes       write even if the board has settings the file lacks or
+              changes (provision reads the board first and lists them by
+              name; without --yes it asks on a terminal, and refuses
+              without one)
+  --export FILE
+              write the board's non-secret settings to FILE (new, mode 600)
+              in secrets.toml form, to merge into your file; no secrets
 """
 
 from __future__ import annotations
@@ -144,11 +152,12 @@ def is_admin_record(v: str) -> bool:
     return re.fullmatch(r"pbkdf2-sha256\$[0-9]{1,7}\$[0-9a-fA-F]{32}\$[0-9a-fA-F]{64}", v) is not None
 
 
-def nvs_find_string(image: bytes, namespace: str, key: str) -> str | None:
-    """Reads string `key` of `namespace` from an NVS partition image (ESP-IDF
-    NVS format: 4 KiB pages, 32-byte header, entry-state bitmap, 126 entries
-    of 32 bytes). Only what provision needs: no blobs, no CRC repair. None
-    if the namespace or key is absent or the image is erased."""
+def nvs_read(image: bytes) -> dict[str, dict[str, int | str]]:
+    """Every string and integer entry of an NVS partition image, by
+    namespace: {namespace: {key: value}} (ESP-IDF NVS format: 4 KiB pages,
+    32-byte header, entry-state bitmap, 126 entries of 32 bytes). Blobs are
+    left out; no CRC repair. Empty for an erased image. Values may be
+    secrets: never print them."""
     import struct
 
     page, entries = 4096, 126
@@ -174,20 +183,170 @@ def nvs_find_string(image: bytes, namespace: str, key: str) -> str | None:
                 yield off, i, ns, typ, span, name, image[e + 24:e + 32]
                 i += max(span, 1)
 
-    ns_index = None
+    names: dict[int, str] = {}
     for _, _, ns, typ, _, name, data in walk():
-        if ns == 0 and typ == 0x01 and name == namespace:
-            ns_index = data[0]
-    if ns_index is None:
-        return None
-    found = None
+        if ns == 0 and typ == 0x01:
+            names[data[0]] = name
+    ints = {0x01: "<B", 0x11: "<b", 0x02: "<H", 0x12: "<h", 0x04: "<I", 0x14: "<i", 0x08: "<Q", 0x18: "<q"}
+    out: dict[str, dict[str, int | str]] = {}
     for off, i, ns, typ, span, name, data in walk():
-        if ns == ns_index and typ == 0x21 and name == key and span >= 1:
+        if ns == 0 or ns not in names:
+            continue
+        if typ in ints:
+            out.setdefault(names[ns], {})[name] = struct.unpack_from(ints[typ], data, 0)[0]
+        elif typ == 0x21 and span >= 1:
             size = struct.unpack_from("<H", data, 0)[0]
             start = off + 64 + 32 * (i + 1)
             raw = image[start:start + size]
-            found = raw.rstrip(b"\0").decode("utf-8", "replace")
-    return found
+            out.setdefault(names[ns], {})[name] = raw.rstrip(b"\0").decode("utf-8", "replace")
+    return out
+
+
+def nvs_find_string(image: bytes, namespace: str, key: str) -> str | None:
+    """String `key` of `namespace` in an NVS partition image, or None."""
+    v = nvs_read(image).get(namespace, {}).get(key)
+    return v if isinstance(v, str) else None
+
+
+def nvs_names() -> dict[str, str]:
+    """NVS key -> secrets.toml name, for messages and --export (client
+    slots and the admin record are handled on their own)."""
+    return {nvs: name for name, (nvs, _t, _s) in KEYS.items() if name not in LEGACY_CLIENT_KEYS}
+
+
+def secret_nvs_keys() -> set[str]:
+    return {nvs for _name, (nvs, _t, secret) in KEYS.items() if secret}
+
+
+def board_accounts(ns: dict[str, int | str]) -> dict[str, tuple[str | None, int]]:
+    """Client accounts in one namespace's entries: {username: (secret,
+    may_command)}, slots cl0..cl7 and the earlier test client."""
+    out: dict[str, tuple[str | None, int]] = {}
+    slots = [(f"cl{n}_user", f"cl{n}_secret", f"cl{n}_cmd") for n in range(MAX_CLIENTS)]
+    slots.append(("test_user", "test_secret", "test_may_cmd"))
+    for uk, sk, ck in slots:
+        u = ns.get(uk)
+        if isinstance(u, str) and u:
+            sec = ns.get(sk)
+            out[u] = (sec if isinstance(sec, str) else None, int(ns.get(ck, 0) or 0))
+    return out
+
+
+def account_keys(key: str) -> bool:
+    return bool(re.fullmatch(r"cl[0-7]_(user|secret|cmd)|test_(user|secret|may_cmd)", key))
+
+
+def rows_to_entries(rows: list[list[str]]) -> dict[str, int | str]:
+    """The namespace entries the CSV rows describe."""
+    out: dict[str, int | str] = {}
+    for key, kind, enc, value in rows[2:]:
+        if kind != "data":
+            continue
+        out[key] = value if enc == "string" else int(value)
+    return out
+
+
+def settings_diff(
+    board: dict[str, dict[str, int | str]],
+    intended: dict[str, int | str],
+    admin: str,
+) -> tuple[list[str], list[str]]:
+    """What writing `intended` (namespace asterism) would discard on the
+    board: (on the board but not in the file, changed). Names only: setting
+    names, client usernames, never values. `admin` says what happens to the
+    web UI admin password: "kept", "set" or "reset"."""
+    ns = board.get(NAMESPACE, {})
+    missing: list[str] = []
+    changed: list[str] = []
+    for key in sorted(ns):
+        if account_keys(key) or key == ADMIN_NVS_KEY:
+            continue
+        name = nvs_names().get(key, key)
+        if key not in intended:
+            missing.append(name)
+        elif ns[key] != intended[key]:
+            changed.append(name)
+    have, want = board_accounts(ns), board_accounts(intended)
+    for user in sorted(have):
+        if user not in want:
+            missing.append(f'client account "{user}"')
+            continue
+        (s1, c1), (s2, c2) = have[user], want[user]
+        if s1 != s2:
+            changed.append(f'client account "{user}" (secret)')
+        if c1 != c2:
+            changed.append(f'client account "{user}" (may_command)')
+    if ADMIN_NVS_KEY in ns:
+        if admin == "reset":
+            missing.append("web UI admin password (it returns to the default)")
+        elif admin == "set":
+            changed.append(ADMIN_KEY)
+    if board.get("ota", {}).get("auto") == 1:
+        missing.append("automatic updates (on; set in the web UI)")
+    return missing, changed
+
+
+def export_text(board: dict[str, dict[str, int | str]]) -> str:
+    """The board's non-secret settings in secrets.toml form."""
+    ns = board.get(NAMESPACE, {})
+    lines = [
+        "# Settings read back from the board by `provision --export`.",
+        "# Secrets are not exported: merge this into your secrets.toml and keep",
+        "# your own wifi_pass, node_password, client secrets and web_admin_password.",
+        "",
+    ]
+    for key in sorted(ns):
+        if account_keys(key) or key == ADMIN_NVS_KEY:
+            continue
+        name = nvs_names().get(key)
+        if name is None:
+            lines.append(f"# {key}: on the board, not a provisioning key; not exported")
+            continue
+        if key in secret_nvs_keys():
+            lines.append(f"# {name}: on the board, a secret; not exported")
+            continue
+        v = ns[key]
+        if name in BOOL_KEYS:
+            lines.append(f'{name} = "{"true" if v else "false"}"')
+        else:
+            lines.append(f"{name} = {quote(str(v))}")
+    if ADMIN_NVS_KEY in ns:
+        lines.append("# web_admin_password: on the board as a salted hash; cannot be exported")
+    if board.get("ota", {}).get("auto") == 1:
+        lines.append("# automatic updates are on (set in the web UI; provision does not keep them)")
+    for user, (_sec, cmd) in sorted(board_accounts(ns).items()):
+        lines += [
+            "",
+            "[[client]]",
+            f"username = {quote(user)}",
+            "# secret: on the board; not exported (put the client's secret here)",
+            f'may_command = "{"true" if cmd else "false"}"',
+        ]
+    return "\n".join(lines) + "\n"
+
+
+def confirm_discard(missing: list[str], changed: list[str], yes: bool) -> None:
+    """Shows what the write would discard, by name, and asks (or needs
+    --yes)."""
+    if not missing and not changed:
+        print("provision: the board has no settings that are not in your file")
+        return
+    if missing:
+        print("provision: on the board, not in your file: " + ", ".join(missing))
+    if changed:
+        print("provision: changed (your file differs from the board): " + ", ".join(changed))
+    if yes:
+        print("provision: --yes: writing your file's settings; the above are discarded")
+        return
+    if not interactive():
+        raise ProvisionError(
+            "the board has settings that writing your file would discard (listed above). "
+            "Save them with `provision --export FILE` and merge them into your file, "
+            "or run with --yes to discard them"
+        )
+    a = ask("Write your file's settings and discard these? [y/N]", False, "n")
+    if not a.lower().startswith("y"):
+        raise ProvisionError("not written; the board is unchanged (`provision --export FILE` saves its settings)")
 
 
 def read_nvs(offset: int, size: int, port: str | None, flasher: str, out: Path) -> bytes:
@@ -853,6 +1012,8 @@ def main() -> int:
     ap.add_argument("--check", action="store_true", help="only check that values are available or can be asked for")
     ap.add_argument("--no-flash", action="store_true", help="build the image but do not flash it")
     ap.add_argument("--out", type=Path, help="with --no-flash: keep the image here (it contains secrets)")
+    ap.add_argument("--yes", action="store_true", help="write even if the board has settings your file lacks or changes")
+    ap.add_argument("--export", type=Path, metavar="FILE", help="write the board's non-secret settings to FILE in secrets.toml form, and stop")
     ap.add_argument(
         "--reset-admin-password",
         action="store_true",
@@ -890,6 +1051,18 @@ def main() -> int:
                 raise ProvisionError("; ".join(errs))
             return 0
 
+        if args.export:
+            offset, size = nvs_offset_and_size()
+            flasher = pick_flasher(args.flasher)
+            with tempfile.TemporaryDirectory(prefix="asterism-nvs-") as tmp:
+                os.chmod(tmp, 0o700)
+                board = nvs_read(read_nvs(offset, size, args.port, flasher, Path(tmp) / "current.bin"))
+            fd = os.open(args.export, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write(export_text(board))
+            print(f"provision: the board's non-secret settings are in {args.export} (secrets are not exported)")
+            return 0
+
         values, clients = collect(secrets, allow_prompt=True)
         offset, size = nvs_offset_and_size()
         node = values["node_number"]
@@ -914,16 +1087,32 @@ def main() -> int:
             os.chmod(tmp, 0o700)
             # Writing the image replaces the whole partition, so an admin
             # password set in the web UI is read back first and carried over.
+            # It also compares the board's settings with the file's, so
+            # nothing made on the device is discarded without a word.
             admin = None
-            if ADMIN_KEY not in values and not args.no_flash and not args.reset_admin_password:
+            if not args.no_flash:
                 assert flasher is not None
-                current = read_nvs(offset, size, args.port, flasher, Path(tmp) / "current.bin")
-                found = nvs_find_string(current, NAMESPACE, ADMIN_NVS_KEY)
-                if found is not None and is_admin_record(found):
-                    admin = found
+                try:
+                    board = nvs_read(read_nvs(offset, size, args.port, flasher, Path(tmp) / "current.bin"))
+                except ProvisionError:
+                    if not args.yes:
+                        raise
+                    print("provision: could not read the board; --yes: writing without comparing")
+                    board = {}
+                found = board.get(NAMESPACE, {}).get(ADMIN_NVS_KEY)
+                if ADMIN_KEY in values:
+                    admin_fate = "set"
+                elif args.reset_admin_password:
+                    admin_fate = "reset"
+                    print("provision: web UI admin password: not kept; it is the default until changed")
+                elif isinstance(found, str) and is_admin_record(found):
+                    admin, admin_fate = found, "kept"
                     print("provision: web UI admin password: kept (read from the board)")
                 else:
+                    admin_fate = "reset"
                     print("provision: web UI admin password: none on the board; it is the default until changed")
+                missing, changed = settings_diff(board, rows_to_entries(nvs_rows(values, clients)), admin_fate)
+                confirm_discard(missing, changed, args.yes)
             elif ADMIN_KEY not in values:
                 print("provision: web UI admin password: not kept; it is the default until changed")
             image = build_image(values, clients, Path(tmp), size, admin)

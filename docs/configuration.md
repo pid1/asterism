@@ -398,13 +398,41 @@ it starts, so after saving the page says so and offers **Restart now**
 Saving writes to flash, which pauses the node for a moment, so **a save
 (the admin password included) is refused while any call, link or call setup
 is up**: the page says "Not saved: a call is up; save when the node is idle"
-and nothing changes. A wrong Wi-Fi setting takes the board off your network; then only
+and nothing changes. The check uses the node's status, which it publishes
+once a second, so a save tried within a second or two of a hang-up may be
+refused once this way; try again. A wrong Wi-Fi setting takes the board off your network; then only
 `provision` over USB can fix it.
 
 Settings are stored exactly as `provision` stores them (same NVS keys and
-types), so the two agree. **`provision` rewrites the whole NVS partition**:
-it replaces anything changed in the web UI with what is in
-`firmware/secrets.toml`. The admin password is the exception: with
+types), so the two agree. **`provision` rewrites the whole NVS partition**
+and your secrets file is the source of truth: what is not in it (a client
+account added in the web UI, a setting changed there, automatic updates
+turned on) is gone afterwards. That is also how you revoke something for
+certain. It never happens silently: `provision` first reads the board's
+settings, compares them with what it is about to write, and names what
+would be lost, never the values (client accounts by username):
+
+```text
+provision: on the board, not in your file: client account "example-tablet", echo_test
+provision: changed (your file differs from the board): callsign
+Write your file's settings and discard these? [y/N]
+```
+
+Answer `n` (the default) and nothing is written. `--yes` writes without
+asking; without a terminal, `provision` refuses unless `--yes` is given.
+To keep what is on the board, save it first and merge it into your file:
+
+```sh
+provision --export board-settings.toml
+```
+
+writes the board's non-secret settings in `secrets.toml` form (a new file,
+mode 600). Secrets are not exported: the Wi-Fi passphrase and node password
+are stored as text on the board but are left out on purpose, client
+secrets likewise (each `[[client]]` table has a note where its secret goes),
+and the admin password is only stored as a hash, so it cannot be read back
+(it is carried over anyway, see below). The admin password is the
+exception to "the file is the source of truth": with
 `web_admin_password` in the secrets file, `provision` sets it; without it,
 `provision` reads the board's NVS first and keeps the admin password the
 board has (`provision: web UI admin password: kept (read from the board)`).
