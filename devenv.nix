@@ -195,9 +195,10 @@ in
       python "${root}/firmware/tools/provision.py" "$@"
     '';
 
-    # monitor [--port P] [--seconds N] [--log FILE]. Restarts the board and
-    # shows its output from the boot log on; Ctrl+C quits. Not espflash
-    # monitor: on macOS it restarts the ESP32-S3 into download mode.
+    # monitor [--port P] [--seconds N] [--log FILE] [--reset]. Shows the
+    # board's output without restarting it; --reset restarts it through
+    # espflash first. Ctrl+C quits. Not espflash monitor: on macOS it
+    # restarts the ESP32-S3 into download mode.
     monitor.exec = ''
       python "${root}/firmware/tools/monitor.py" "$@"
     '';
@@ -237,7 +238,7 @@ in
     echo "  build-firmware   build a board's firmware: e290 (default) or generic"
     echo "  flash            build, flash and provision a board: e290 (default) or generic"
     echo "  provision        write Wi-Fi and node settings to the board's NVS"
-    echo "  monitor          restart the board and show its serial output (Ctrl+C quits)"
+    echo "  monitor          show the board's serial output, no restart (--reset: restart first)"
     echo ""
     if ! rustup toolchain list 2>/dev/null | grep -q '^esp'; then
       echo "Firmware: run esp-setup once to install the Xtensa toolchain."
