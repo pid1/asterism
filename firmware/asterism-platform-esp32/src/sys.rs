@@ -137,21 +137,65 @@ impl Heap {
     }
 }
 
+/// Internal RAM that ESP-IDF sets aside at boot for DMA and internal-only
+/// allocations when PSRAM is in the heap
+/// (`CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL`). It allocates that much from
+/// internal RAM and adds the same memory back as a region of its own, so
+/// `heap_caps_get_total_size` counts it twice and the allocation counts as
+/// used forever. [`log_heap`] subtracts it once from the total and the used
+/// figures.
+pub const INTERNAL_DMA_RESERVE: usize = sys::CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL as usize;
+
 /// One log line with internal and PSRAM heap, including low-water marks.
+/// Internal total and "used at peak" are real SRAM figures: the DMA
+/// reserve ([`INTERNAL_DMA_RESERVE`]) is counted once.
 pub fn log_heap(when: &str) {
     let i = Heap::internal();
     let p = Heap::psram();
+    let total = i.total.saturating_sub(INTERNAL_DMA_RESERVE);
     log::info!(
         "heap {when}: internal {} free / {} KiB, low-water {} KiB, used at peak {} KiB, largest block {} KiB; PSRAM {} free / {} KiB, low-water {} KiB",
         i.free / 1024,
-        i.total / 1024,
+        total / 1024,
         i.min_free / 1024,
-        (i.total - i.min_free) / 1024,
+        total.saturating_sub(i.min_free) / 1024,
         i.largest / 1024,
         p.free / 1024,
         p.total / 1024,
         p.min_free / 1024,
     );
+}
+
+/// ESP-IDF's own tasks whose stacks are in internal RAM, by FreeRTOS name.
+const SYSTEM_TASKS: [&CStr; 8] = [
+    c"IDLE0",
+    c"IDLE1",
+    c"main",
+    c"tiT",
+    c"wifi",
+    c"sys_evt",
+    c"esp_timer",
+    c"ipc0",
+];
+
+/// Least free stack (bytes) of ESP-IDF's tasks, for sizing their stacks:
+/// `name bytes` pairs, `name -` for a task that does not exist.
+pub fn system_task_stacks() -> String {
+    SYSTEM_TASKS
+        .iter()
+        .map(|name| {
+            // SAFETY: a NUL-terminated name; a null handle means not found.
+            let h = unsafe { sys::xTaskGetHandle(name.as_ptr()) };
+            let n = name.to_str().unwrap_or("?");
+            if h.is_null() {
+                format!("{n} -")
+            } else {
+                // SAFETY: a live task handle; ESP-IDF counts bytes.
+                format!("{n} {}", unsafe { sys::uxTaskGetStackHighWaterMark(h) })
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Threads whose stack use is tracked for the status line.
