@@ -405,7 +405,7 @@ A wrong Wi-Fi setting takes the node off the network, and then only <code>provis
         out.push_str("<button type=\"submit\">Save settings</button></form>");
 
         out.push_str("<section class=\"card\" aria-labelledby=\"h-export\"><h2 id=\"h-export\">Export and import</h2>\
-<p>The export holds every setting except the secrets (Wi-Fi passphrase, node password, test client secret), which stay as they are on import.</p>\
+<p>The export holds every setting except the Wi-Fi passphrase, the node password and the client accounts, which stay as they are on import.</p>\
 <p><a class=\"button secondary\" href=\"/config.json\" download=\"asterism-config.json\">Download the settings</a></p>\
 <form method=\"post\" action=\"/config/import\">");
         hidden_csrf(out, csrf);
@@ -911,8 +911,8 @@ pub fn accounts_page(
             if let Some(p) = accounts.problem(a) {
                 out.push_str("<dt>State</dt><dd>");
                 state(out, "bad", "\u{26a0}", "Disabled");
-                out.push_str("<br><span class=\"muted\">This account ");
-                esc(out, &alloc::format!("{p}"));
+                out.push_str("<br><span class=\"muted\">");
+                out.push_str(problem_words(p));
                 out.push_str("</span></dd>");
             }
             if a.slot == Slot::Legacy {
@@ -957,6 +957,18 @@ pub fn accounts_page(
 <label class=\"check\"><input type=\"checkbox\" name=\"may_command\">May run DTMF commands (link and unlink nodes)</label>\
 <button type=\"submit\">Add account</button></form></section>");
     });
+}
+
+fn problem_words(p: asterism_device_config::ClientProblem) -> &'static str {
+    use asterism_device_config::ClientProblem as P;
+    match p {
+        P::Incomplete => "It has a username or a secret, not both.",
+        P::BadUsername => "Its username has characters the board cannot use.",
+        P::ReservedUsername => "Its username is reserved for node links or web logins.",
+        P::SecretLength => "Its secret is not 24 to 128 characters long.",
+        P::SecretCharacters => "Its secret has spaces or characters the board cannot use.",
+        P::DuplicateUsername => "Another account has the same username.",
+    }
 }
 
 /// The page after an account was added with a generated secret: the only
