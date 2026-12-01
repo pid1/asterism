@@ -166,6 +166,41 @@ async def test_LNK_02_asl3_connects_to_dut(make_dut, asl3, details):
     assert "auth rejected" not in dut.log_path.read_text()
 
 
+@pytest.mark.scenario("TOK-03")
+async def test_TOK_03_duplicate_calltoken_after_stall(make_dut, make_peer, details):
+    """Issue #58. The DUT's CALLTOKEN reaches the client only after the
+    client's retransmission timer, so the client re-sends its empty NEW and
+    both CALLTOKENs arrive back to back (what a stalled receive path looks
+    like from the client). The call must still complete: the DUT answers
+    every empty NEW statelessly, and the client must not take the stateless
+    reply's source call number as the call's."""
+    dut = make_dut()
+    loop = asyncio.get_running_loop()
+    arrive_at: list[float] = []
+
+    def stalled(direction, _data, fr):
+        if direction == "rx" and isinstance(fr, FullFrame) and fr.is_iax(IaxSubclass.CALLTOKEN):
+            if not arrive_at:
+                arrive_at.append(loop.time() + 0.7)  # the client's initial RTO is 0.5 s
+            return max(0.0, arrive_at[0] - loop.time())
+        return 0.0
+
+    peer = await make_peer(delay_hook=stalled)
+    opts = CallOptions(called_number=DUT_NODE, username=LINK_CLIENT[0], secret=LINK_CLIENT[1],
+                       calling_number="0", calling_name="TOK03")
+    call, res = await peer.call(dut.addr, opts, timeout=10)
+    await asyncio.sleep(0.5)
+    rx_tokens = [r for r in peer.trace.frames("rx") if r.get("name") == "CALLTOKEN"]
+    tx_news = [r for r in peer.trace.frames("tx") if r.get("name") == "NEW"]
+    details.update(outcome=res.outcome, detail=res.detail, calltokens=len(rx_tokens), news=len(tx_news),
+                   remote_call=call.remote_callno, stateless_src=[r.get("src") for r in rx_tokens])
+    assert len(rx_tokens) == 2, "the DUT should answer both empty NEWs"
+    assert res.outcome == "accepted", f"call failed after a duplicate CALLTOKEN: {res}"
+    assert call.remote_callno not in (0, rx_tokens[0].get("src"))
+    assert await call.wait_answered(5)
+    assert await call.hangup()
+
+
 @pytest.mark.scenario("LNK-03")
 async def test_LNK_03_source_ip_mismatch_rejected(make_dut, make_peer, details):
     """A `radio` NEW claiming a node whose lookup address differs from its

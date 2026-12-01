@@ -269,6 +269,30 @@ and lwIP.
 
 The CPU runs at ESP-IDF's default 160 MHz.
 
+### Call setup failures (issue #58)
+
+2026-12-01. Now and then a LAN client call failed during setup with INVAL
+right after AUTHREQ. The cause was the test client, not the node: when the
+board's first reply reached the client late (about 0.6 s: the first call
+after boot, or after a minute or so of silence), the client re-sent its
+empty NEW, got two CALLTOKENs back to back, and took the second one's
+source call number (1) as the call's. Its AUTHREP went to call 1 and the
+board answered INVAL, as it should. The board answered every NEW within
+2 ms and its 20 ms tick never stalled; where the reply waited (ARP, the
+access point or the Mac's Wi-Fi) was not determined. Fixed in the harness
+client; covered by scenario TOK-03.
+
+| Run | Client | Calls | Failed |
+|---|---|---|---|
+| Warm board, varied gaps, some at a status line | old | 120 | 1 (INVAL after AUTHREQ) |
+| First call after a restart | old | 2 | 1 (INVAL after AUTHREQ) |
+| Varied gaps plus four 310 s idle gaps | fixed | 100 | 0 (the late reply did not recur in this run) |
+
+The board logs every call-setup frame it receives or sends (rate-limited
+to 60 lines a minute), with the node thread's millisecond clock:
+`setup: rx New from <address> src call 16316 dst call 0 oseq 0 iseq 0 token 0
+bytes at 64412 ms`. Tokens, challenges and MD5 results are never logged.
+
 ## Manual check: an ASL3 node linking in
 
 What the inbound-link results above were produced with, to repeat after a

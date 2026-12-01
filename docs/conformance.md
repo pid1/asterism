@@ -69,6 +69,7 @@ here. "VM" marks scenarios that need the ASL3 reference peer. Status is
 |---|---|---|---|---|
 | TOK-01 | Outbound NEW gets a CALLTOKEN and is re-sent with the token | ASL3 accepts the call | yes | Planned (the exchange is exercised by LNK-01 but not asserted on its own) |
 | TOK-02 | Inbound NEW without a token | An empty CALLTOKEN IE gets one CALLTOKEN and nothing else, so no call state is allocated; tokenless and bad-token NEWs never progress | | Implemented |
+| TOK-03 | Duplicate CALLTOKEN after a stall | The DUT's CALLTOKEN reaches the client after its retransmission timer, so the empty NEW is re-sent and both CALLTOKENs arrive back to back; the DUT answers both and the call still completes (the client ignores a CALLTOKEN's source call number) | | Implemented |
 | AUTH-00 | A build with no auth plugin receives NEWs from a node and a client | Both are rejected after the token check | | Implemented |
 | CLI-01 | IAX client connects with MD5 | Accepted with the right secret, REJECTed with a wrong one | | Implemented |
 | CLI-02 | Client sends `*3<node>` as DTMF | The DUT links to ASL3; a client without `may_command` cannot; DTMF is not forwarded | yes | Implemented |

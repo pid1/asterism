@@ -144,6 +144,10 @@ class ServerConfig:
     media: str = "echo"  # "echo" | "tone" | "silence" | "none"
     tone_hz: float = 1000.0
     record_dir: Path | None = None
+    #: Source call number of stateless replies (CALLTOKEN, REJECT). The
+    #: Digium call-token document says 0; ASL3 and Asterism send 1
+    #: (reference/asl3/FINDINGS.md). Clients must ignore it either way.
+    stateless_src_call: int = 0
 
 
 @dataclass
@@ -402,7 +406,13 @@ class Call:
         self.stats["rx_full"] += 1
         if f.retransmit:
             self.stats["rx_retransmitted"] += 1
-        if self.remote_callno == 0 and f.src_call != 0:
+        # Learn the remote call number from the call's first real frame, never
+        # from a stateless CALLTOKEN: its source call number means nothing
+        # (Digium call-token document; ASL3 and Asterism send 1). A duplicate
+        # CALLTOKEN (the answer to a retransmitted empty NEW) can arrive just
+        # after _send_new() has reset remote_callno; taking its number sent
+        # the AUTHREP to call 1, which the server answers with INVAL (#58).
+        if self.remote_callno == 0 and f.src_call != 0 and not f.is_iax(IaxSubclass.CALLTOKEN):
             self.remote_callno = f.src_call
             self.peer._index_remote(self)
 
@@ -997,7 +1007,8 @@ class ServerLogic:
         NEW.oseqno + 1. Receivers should ignore them (the doc says the client
         must ignore the source call number).
         """
-        r = FullFrame(0, f.src_call, f.timestamp, 0, (f.oseqno + 1) & 0xFF, FrameType.IAX, subclass, ies.encode())
+        r = FullFrame(self.cfg.stateless_src_call, f.src_call, f.timestamp, 0, (f.oseqno + 1) & 0xFF,
+                      FrameType.IAX, subclass, ies.encode())
         self.peer._transmit(r.encode(), addr)
 
     def on_new_unallocated(self, f: FullFrame, addr: Addr) -> None:
