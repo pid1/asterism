@@ -1,0 +1,19 @@
+[package]
+name = "asterism-plugin-announce"
+version.workspace = true
+description = "Asterism audio announcements: phrase-bank speech, with generated tones and CW as the fallback, rendered as 8 kHz mu-law frames"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.80"
+categories = ["embedded", "no-std", "multimedia::audio"]
+keywords = ["allstarlink", "ham-radio", "morse", "no-std"]
+
+[dependencies]
+asterism-core = { path = "../asterism-core" }
+
+# Host tool: builds, synthesises and checks phrase banks
+# (`cargo run -p asterism-plugin-announce --example phrasebank -- ...`).
+[[example]]
+name = "phrasebank"
+test = true

@@ -25,6 +25,8 @@
 //!   calls, outbound node links, DTMF commands, bridge, events and status.
 //! - [`lookup`]: node number to address ([`NodeLookup`], [`StaticLookup`]).
 //! - [`text`]: link-list and telemetry TEXT strings (from ASL3 captures).
+//! - [`announce`]: audio announcements: queue, targeting and timing (the
+//!   sound comes from a [`announce::Voice`] plugin).
 //!
 //! The parser is meant for untrusted input from the internet: it never panics,
 //! never indexes out of bounds and never allocates based on input.
@@ -38,6 +40,7 @@
 
 extern crate alloc;
 
+pub mod announce;
 pub mod auth;
 pub mod bridge;
 pub mod call;

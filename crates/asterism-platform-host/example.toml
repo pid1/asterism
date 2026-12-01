@@ -35,6 +35,13 @@ enforce_source_ip = true   # false matches ASL3, which does not check this
 # allow = ["654321"]       # only these nodes may link in
 # deny = []                # these never may
 
+# Audio announcements: *70 status and link changes, spoken from a phrase
+# bank or, without one, as tones and CW. On by default.
+[announce]
+enabled = true
+audience = "local"   # "local": the commanding leg and this node's clients; "all": every transceive leg
+# phrase_bank = "phrases.bin"   # built with `phrasebank build`; unset: tones and CW
+
 [[client]]
 username = "example-client"
 secret = "example-secret-not-real-0123456789"

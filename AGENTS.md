@@ -72,7 +72,11 @@ by AllStarLink DNS (TXT over UDP on an `asl-dns` thread, codec in
 `asterism-plugin-lookup-asl-dns::wire`); DTMF link commands from legs with
 `may_command`. Device settings are provisioning keys (`[[client]]` tables,
 `inbound_allow`, `inbound_deny`, `link_allowlist`, `nodes`, `dns_domain`,
-`allow_same_nat`; see docs/configuration.md). To link the ASL3 VM with the
+`allow_same_nat`, `announce`, `announce_mode`; see docs/configuration.md).
+Announcements (`asterism-plugin-announce`, cargo feature `announce`, on in
+`asterism-host` and both boards) are tones and CW until a phrase bank
+exists; never generate, download or commit voice audio without the
+maintainer's say-so (the licence check is theirs). To link the ASL3 VM with the
 board, follow "Manual check" in docs/platforms/heltec-e290.md: for that test
 the board runs as the VM's private node 1997, unregistered. The
 `monitor` command attaches without restarting the board (status lines come

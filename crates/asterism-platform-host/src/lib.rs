@@ -48,6 +48,7 @@ use asterism_plugin_auth_asl_public::{self as asl_public, AslPublicAuth};
 use asterism_plugin_auth_iaxclient::{ClientEntry, IaxClientAuth};
 use serde::Deserialize;
 
+pub mod announce;
 pub mod control;
 pub mod lookup;
 pub mod pcap;
@@ -133,7 +134,7 @@ pub struct ClientConfig {
     pub may_command: bool,
 }
 
-fn default_true() -> bool {
+pub(crate) fn default_true() -> bool {
     true
 }
 
@@ -263,6 +264,9 @@ pub struct HostConfig {
     /// see [`registration`]).
     #[serde(default)]
     pub registration_mock: Option<registration::RegistrationMockSettings>,
+    /// `[announce]`: audio announcements.
+    #[serde(default)]
+    pub announce: announce::AnnounceSettings,
 }
 
 impl HostConfig {
@@ -777,6 +781,7 @@ impl Host {
         };
         let mut node = Node::new(node_cfg, auth, TokenKey::new(key), node_seed);
         node.set_lookup(Box::new(lookup.clone()));
+        announce::install(&mut node, &cfg.announce, opts.log);
         let echo = if opts.echo {
             let leg = node
                 .add_local_leg()

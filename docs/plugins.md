@@ -12,6 +12,7 @@ builds for `wasm32v1-none` as well as the host and the ESP32.
 | `asterism-plugin-lookup-asl-dns` | (`NodeLookup` building blocks) | Parser and TTL cache for AllStarLink DNS node records |
 | `asterism-plugin-reg-asl-http` | (see its crate docs) | HTTPS node registration; maintained separately |
 | `asterism-plugin-display-status` | (none; a status snapshot in, a framebuffer out) | The status screen for a 296 × 128 1-bit panel and the e-ink refresh policy |
+| `asterism-plugin-announce` | `announce::Voice` | Announcement audio: speech from a phrase bank, tones and CW without one |
 
 With no `Auth` plugin the core's `DenyAll` rejects every inbound call.
 
@@ -54,6 +55,57 @@ Refresh policy (`RefreshPolicy`, unit-tested):
 
 The last-heard leg is taken from the snapshots the platform passes in (the
 E290 passes one a second), so a keyup shorter than that can be missed.
+
+## announce: announcements
+
+The core's `announce` module decides when an announcement plays and who
+hears it; this plugin decides what it sounds like. Both are sans-IO and
+`no_std`. The platform installs it with `Node::set_announcer` (in
+`asterism-host` and both firmware builds behind the `announce` cargo
+feature, on by default). Behaviour and settings are in
+[Configuration: Announcements](configuration.md#announcements).
+
+Core (`asterism_core::announce`):
+
+- a queue of `Announcement`s (`Status`, `Connected`, `Disconnected`,
+  `Failed`) with a target: the requesting leg, or "local" (link changes);
+- targeting: `Audience::Local` sends a command's result to the leg that
+  sent it and a link change to clients and local legs only, never to a node
+  link; `Audience::All` sends everything to every transceive leg;
+- a hook in the bridge tick: an announcement starts only after every leg
+  has been unkeyed for 1 s, is cut the moment one keys, is dropped after
+  15 s of waiting, and at most 10 start a minute. Its frames replace the
+  (silent) mix for its targets only, ending with UNKEY like any burst;
+- no allocation per frame.
+
+Plugin (`asterism-plugin-announce`):
+
+- `sequence`: announcement to phrases, node numbers one digit at a time;
+- `bank`: the phrase-bank container (`ASPB`, version 1): a header, an index
+  of (phrase id, offset, length) sorted by id, the μ-law clips, and a
+  CRC-32 over index and clips. It is read in place from a byte slice, so a
+  memory-mapped flash partition costs no RAM; trailing bytes (erased flash)
+  are ignored; anything wrong rejects the whole bank;
+- `synth` and `cw`: tones (rising for connected, falling for disconnected,
+  three low beeps for failed) and CW at 20 WPM, 800 Hz, -12 dBFS, from an
+  integer sine table, with 5 ms ramps;
+- `AnnounceVoice`: speaks an announcement when the bank holds every phrase
+  it needs, and uses tones and CW otherwise.
+
+Word list: `crates/asterism-plugin-announce/phrases.txt` (18 phrases: the
+digits, "node", "connected", "disconnected", "connection failed", "linked
+to", "no links", "monitor", "transceive"). At about 0.5 s a phrase, a bank is
+roughly 9 s of audio, about 75 KB at 8 000 bytes a second; 128 KiB leaves
+room for slower speech.
+
+Tools:
+
+| Tool | What it does |
+|---|---|
+| `cargo run -p asterism-plugin-announce --example phrasebank -- build <dir> <bank>` | Packs `<name>.ulaw` or `<name>.wav` clips (8 kHz mono) into a bank, trimming silence |
+| `… --example phrasebank -- synth <dir>` | Writes synthetic clips (a tone per phrase, not speech), for trying the tools without voice audio |
+| `… --example phrasebank -- info <bank>` | Checks a bank and lists its clips |
+| `crates/asterism-plugin-announce/tools/generate_clips.py --voice <id> --out <dir> [--dry-run]` | Generates the clips with ElevenLabs text-to-speech (`ulaw_8000`). The API key comes from `ELEVENLABS_API_KEY` in the environment only and is never printed. `--dry-run` lists the requests and the billed characters. Check the service's terms allow redistribution before committing any audio |
 
 ## auth-asl-node: inbound node links
 
@@ -129,7 +181,7 @@ stanza first.
 | `*1<node>` | Disconnect a link |
 | `*2<node>` | Link monitor-only (we receive its audio, send none) |
 | `*3<node>` | Link transceive |
-| `*70` | Status: `Event::Status` with one line of text (no speech yet) |
+| `*70` | Status: `Event::Status` with one line of text, and an announcement (below) |
 | `*76` | Disconnect all node links |
 
 A node number ends after 6 digits, or after a 1.5 s pause once it has at

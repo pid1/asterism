@@ -34,6 +34,7 @@ name = "asterism-platform-host"
 version = "0.1.0"
 dependencies = [
  "asterism-core",
+ "asterism-plugin-announce",
  "asterism-plugin-auth-asl-node",
  "asterism-plugin-auth-asl-public",
  "asterism-plugin-auth-iaxclient",
@@ -42,6 +43,13 @@ dependencies = [
  "getrandom",
  "serde",
  "toml",
+]
+
+[[package]]
+name = "asterism-plugin-announce"
+version = "0.1.0"
+dependencies = [
+ "asterism-core",
 ]
 
 [[package]]
