@@ -55,6 +55,11 @@ pub struct WebUiSettings {
     /// A config export (JSON) to start the in-memory settings from.
     #[serde(default)]
     pub import: Option<String>,
+    /// The Ed25519 public key (64 hex digits) the firmware page's update
+    /// stand-in accepts packages from (board id `asterism-host`). Unset: a
+    /// key nobody holds, so only the unsigned-image override verifies.
+    #[serde(default)]
+    pub ota_public_key: Option<String>,
 }
 
 impl Default for WebUiSettings {
@@ -65,6 +70,7 @@ impl Default for WebUiSettings {
             port: default_port(),
             allow_loopback: true,
             import: None,
+            ota_public_key: None,
         }
     }
 }
@@ -80,6 +86,7 @@ struct HostBackend {
     port: u16,
     lan_address: String,
     log: bool,
+    updater: crate::webui_ota::HostUpdater,
 }
 
 impl Backend for HostBackend {
@@ -122,6 +129,10 @@ impl Backend for HostBackend {
     }
 
     fn restart(&mut self) {}
+
+    fn updater(&mut self) -> Option<&dyn asterism_plugin_webui::update::Updater> {
+        Some(&self.updater)
+    }
 }
 
 /// The settings the host's web UI starts with: node number and port from
@@ -148,6 +159,30 @@ fn initial_settings(node: u64, port: u16, w: &WebUiSettings) -> io::Result<Setti
         }
     }
     Ok(s)
+}
+
+fn ota_key(w: &WebUiSettings) -> io::Result<[u8; 32]> {
+    match &w.ota_public_key {
+        None => Ok([0u8; 32]),
+        Some(hex) => {
+            let bad = || {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "[webui] ota_public_key must be 64 hex digits",
+                )
+            };
+            let b = hex.trim().as_bytes();
+            if b.len() != 64 {
+                return Err(bad());
+            }
+            let mut k = [0u8; 32];
+            for (i, o) in k.iter_mut().enumerate() {
+                let s = std::str::from_utf8(&b[2 * i..2 * i + 2]).map_err(|_| bad())?;
+                *o = u8::from_str_radix(s, 16).map_err(|_| bad())?;
+            }
+            Ok(k)
+        }
+    }
 }
 
 /// Starts the web UI thread. Returns the address it listens on.
@@ -178,6 +213,7 @@ pub fn spawn(
         port: iax_port,
         lan_address: addr.ip().to_string(),
         log,
+        updater: crate::webui_ota::HostUpdater::new(ota_key(w)?),
     };
     let ui = Mutex::new(ui);
     std::thread::Builder::new()
@@ -236,17 +272,58 @@ fn serve(stream: TcpStream, ui: &mut WebUi, backend: &mut HostBackend) -> io::Re
     let length: usize = header("Content-Length")
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
+    let method = match method {
+        "GET" => Method::Get,
+        "POST" => Method::Post,
+        _ => Method::Other,
+    };
+    if asterism_plugin_webui::is_upload(method, target) {
+        // Streamed: checked before the first byte, never buffered whole.
+        let req = Request {
+            method,
+            target,
+            source,
+            host: host.as_deref(),
+            cookie: cookie.as_deref(),
+            origin: origin.as_deref(),
+            body: &[],
+        };
+        let declared = header("Content-Length").and_then(|v| v.parse().ok());
+        let csrf = header("X-CSRF-Token");
+        let mut consumed: u64 = 0;
+        let resp = match ui.authorize_upload(&req, csrf.as_deref(), declared, backend) {
+            Err(r) => r,
+            Ok(grant) => {
+                let mut buf = vec![0u8; 16 * 1024];
+                let mut read = |b: &mut [u8]| {
+                    let n = reader.read(b).ok()?;
+                    consumed += n as u64;
+                    Some(n)
+                };
+                let updater = backend.updater.clone();
+                let outcome = asterism_plugin_webui::update::run_upload(
+                    &updater, &grant, &mut buf, &mut read,
+                );
+                ui.upload_response(&outcome)
+            }
+        };
+        // Read what the browser is still sending (up to the slot size) so it
+        // gets the answer rather than a reset connection.
+        if let Some(total) = declared.filter(|&n| n <= u64::from(crate::webui_ota::SLOT_SIZE) * 2) {
+            let _ = std::io::copy(
+                &mut reader.by_ref().take(total.saturating_sub(consumed)),
+                &mut std::io::sink(),
+            );
+        }
+        return write_response(stream, &resp);
+    }
     if length > MAX_BODY {
         return write_plain(stream, 413, "Content Too Large");
     }
     let mut body = vec![0u8; length];
     reader.read_exact(&mut body)?;
     let req = Request {
-        method: match method {
-            "GET" => Method::Get,
-            "POST" => Method::Post,
-            _ => Method::Other,
-        },
+        method,
         target,
         source,
         host: host.as_deref(),

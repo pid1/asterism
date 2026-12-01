@@ -29,6 +29,7 @@
 //!   `web_admin_password` or reads it back and keeps it.
 
 mod kdf;
+mod update;
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::{Arc, Mutex};
@@ -38,11 +39,16 @@ use asterism_platform_esp32::config::{DeviceConfig, NAMESPACE};
 use asterism_platform_esp32::maintenance::{self, Activity, Busy};
 use asterism_platform_esp32::sys::{self, StackIn, ThreadSpec};
 use asterism_platform_esp32::StatusFeed;
+use asterism_plugin_ota_esp32::Ota;
 use asterism_plugin_webui::settings::{
     Kind, SecretState, Settings, Value, Write, ADMIN_NVS_KEY, FIELDS,
 };
 use asterism_plugin_webui::status::{Registration, StatusView};
-use asterism_plugin_webui::{Backend, Method, Request, StoreError, UiConfig, WebUi, MAX_BODY};
+use asterism_plugin_webui::update::{run_upload, Updater};
+use asterism_plugin_webui::{
+    is_upload, Backend, Method, Request, StoreError, UiConfig, WebUi, MAX_BODY,
+};
+
 use esp_idf_svc::hal::cpu::Core;
 use esp_idf_svc::handle::RawHandle;
 use esp_idf_svc::http::server::{Configuration, EspHttpConnection, EspHttpServer};
@@ -50,6 +56,7 @@ use esp_idf_svc::http::Method as HttpMethod;
 use esp_idf_svc::io::Write as _;
 use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs, NvsDefault};
 use log::{info, warn};
+pub use update::OtaUpdater;
 
 /// Stack of the HTTP server task (in PSRAM). Rendering builds pages on the
 /// heap; the stack holds the parser, one PBKDF2 state and locals.
@@ -88,6 +95,7 @@ struct FirmwareBackend {
     callsign: Option<String>,
     iax_port: u16,
     kdf: kdf::BoardKdf,
+    updater: Option<OtaUpdater>,
 }
 
 impl Backend for FirmwareBackend {
@@ -112,6 +120,10 @@ impl Backend for FirmwareBackend {
 
     fn now_ms(&mut self) -> u64 {
         sys::now_ms()
+    }
+
+    fn updater(&mut self) -> Option<&dyn Updater> {
+        self.updater.as_ref().map(|u| u as &dyn Updater)
     }
 
     fn fill_random(&mut self, buf: &mut [u8]) {
@@ -201,7 +213,9 @@ impl Backend for FirmwareBackend {
 
 /// Runs `f` on a new thread whose stack is in internal RAM (required for
 /// flash operations) and waits for it. `None` if the thread could not run.
-fn on_internal_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+pub(crate) fn on_internal_stack<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
     sys::spawn(
         ThreadSpec {
             name: c"webui-nvs",
@@ -335,6 +349,11 @@ fn handle(
         .header("Content-Length")
         .and_then(|v| v.trim().parse::<usize>().ok())
         .unwrap_or(0);
+    if is_upload(method, &target) {
+        return stream_upload(
+            state, req, method, target, source, host, cookie, origin, length,
+        );
+    }
     if length > MAX_BODY {
         req.into_response(
             413,
@@ -383,6 +402,75 @@ fn handle(
     Ok(())
 }
 
+/// Streams a firmware upload: checked before its first byte, then read in
+/// 16 KiB pieces (one PSRAM buffer) into the update service, never held
+/// whole. The web UI's lock is not held while bytes flow.
+#[allow(clippy::too_many_arguments)]
+fn stream_upload(
+    state: &Mutex<State>,
+    mut req: esp_idf_svc::http::server::Request<&mut EspHttpConnection<'_>>,
+    method: Method,
+    target: String,
+    source: IpAddr,
+    host: Option<String>,
+    cookie: Option<String>,
+    origin: Option<String>,
+    length: usize,
+) -> anyhow::Result<()> {
+    let csrf = req.header("X-CSRF-Token").map(str::to_owned);
+    let declared = (length > 0).then_some(length as u64);
+    let authorized = {
+        let mut guard = state
+            .lock()
+            .map_err(|_| anyhow::anyhow!("web UI state poisoned"))?;
+        let State { ui, backend } = &mut *guard;
+        let r = Request {
+            method,
+            target: &target,
+            source,
+            host: host.as_deref(),
+            cookie: cookie.as_deref(),
+            origin: origin.as_deref(),
+            body: &[],
+        };
+        ui.authorize_upload(&r, csrf.as_deref(), declared, backend)
+            .map(|g| (g, backend.updater.clone()))
+    };
+    let resp = match authorized {
+        Err(r) => r,
+        Ok((grant, Some(updater))) => {
+            let mut buf = vec![0u8; PSRAM_ALLOC];
+            let mut read = |b: &mut [u8]| req.read(b).ok();
+            let outcome = run_upload(&updater, &grant, &mut buf, &mut read);
+            info!("webui: firmware upload: {outcome:?}");
+            let guard = state
+                .lock()
+                .map_err(|_| anyhow::anyhow!("web UI state poisoned"))?;
+            guard.ui.upload_response(&outcome)
+        }
+        Ok((_, None)) => {
+            let guard = state
+                .lock()
+                .map_err(|_| anyhow::anyhow!("web UI state poisoned"))?;
+            guard
+                .ui
+                .upload_response(&asterism_plugin_webui::update::UploadOutcome::Failed(
+                    asterism_plugin_webui::update::UpdateError::new(
+                        "this build cannot update itself",
+                    ),
+                ))
+        }
+    };
+    let mut headers: Vec<(&str, &str)> = Vec::with_capacity(resp.headers.len() + 1);
+    headers.push(("Content-Type", resp.content_type));
+    for (k, v) in &resp.headers {
+        headers.push((k, v.as_str()));
+    }
+    let mut out = req.into_response(resp.status, Some(resp.reason()), &headers)?;
+    out.write_all(resp.body())?;
+    Ok(())
+}
+
 /// Starts the web UI unless the `webui` setting is off. Call after Wi-Fi
 /// and the node are up, from a task with an internal-RAM stack (the main
 /// task): it reads NVS. `board` names the board in the page footer.
@@ -391,6 +479,7 @@ pub fn start(
     cfg: &DeviceConfig,
     feed: StatusFeed,
     board: &'static str,
+    ota: Option<Ota>,
 ) -> anyhow::Result<Option<WebUiServer>> {
     let stored = load(nvs)?;
     if !stored.enabled {
@@ -421,6 +510,7 @@ pub fn start(
             callsign: cfg.callsign.clone(),
             iax_port: cfg.iax_port,
             kdf,
+            updater: ota.map(|ota| OtaUpdater { ota }),
         },
     }));
     let conf = Configuration {

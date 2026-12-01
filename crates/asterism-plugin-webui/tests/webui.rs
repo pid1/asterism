@@ -9,8 +9,7 @@ use asterism_plugin_webui::session::{IDLE_MS, MAX_SESSIONS};
 use asterism_plugin_webui::settings::{SecretState, Settings, Value, Write};
 use asterism_plugin_webui::status::{Link, LinkKind, Registration, StatusView};
 use asterism_plugin_webui::{
-    Backend, Method, Request, Response, StoreError, UiConfig, UpdateGate, WebUi, LOGIN_COOKIE,
-    SESSION_COOKIE,
+    Backend, Method, Request, Response, StoreError, UiConfig, WebUi, LOGIN_COOKIE, SESSION_COOKIE,
 };
 
 /// Known fake secrets, planted in the store; no response may contain them.
@@ -319,7 +318,7 @@ fn every_page_warns_while_the_password_is_the_default() {
 fn login_with_the_default_then_change_the_password() {
     let (mut ui, mut b, mut br) = (ui(None), Fake::new(), Browser::new());
     assert!(ui.is_default_password());
-    assert_eq!(ui.update_gate(), UpdateGate::DefaultPassword);
+    assert!(ui.gate(true).admin_password_is_default);
     let r = br.login(&mut ui, &mut b, "asterism");
     assert_eq!(r.status, 303);
     assert_eq!(r.header("Location"), Some("/settings"));
@@ -338,7 +337,8 @@ fn login_with_the_default_then_change_the_password() {
     assert!(text(&r).contains("Password changed"));
     assert!(!text(&r).contains("still the default"));
     assert!(!ui.is_default_password());
-    assert_eq!(ui.update_gate(), UpdateGate::Allowed);
+    assert!(!ui.gate(true).admin_password_is_default);
+    assert!(ui.updates_unlocked());
     // Stored hashed, never as text.
     let stored = b.get("webui_admin").unwrap().to_string();
     assert!(stored.starts_with("pbkdf2-sha256$"));
@@ -658,11 +658,12 @@ fn dns_rebinding_hosts_are_refused() {
 }
 
 #[test]
-fn firmware_page_is_gated_by_the_default_password() {
+fn firmware_page_without_an_update_service() {
+    // The gate itself is tested in tests/update.rs with an update service.
     let (mut ui, mut b, mut br) = (ui(None), Fake::new(), Browser::new());
     br.login(&mut ui, &mut b, "asterism");
     let r = br.get(&mut ui, &mut b, "/firmware");
-    assert!(text(&r).contains("need the admin password changed first"));
+    assert!(text(&r).contains("cannot update itself"));
     assert!(!text(&r).contains("type=\"file\""));
     let csrf = csrf_of(&br.get(&mut ui, &mut b, "/password"));
     br.post(
@@ -673,13 +674,13 @@ fn firmware_page_is_gated_by_the_default_password() {
     );
     let r = br.get(&mut ui, &mut b, "/firmware");
     assert!(!text(&r).contains("need the admin password changed first"));
-    assert!(text(&r).contains("not available in this version"));
+    assert!(text(&r).contains("cannot update itself"));
 }
 
 #[test]
 fn an_unreadable_record_locks_logins_and_keeps_the_gate_closed() {
     let (mut ui, mut b, mut br) = (ui(Some("garbage")), Fake::new(), Browser::new());
-    assert_eq!(ui.update_gate(), UpdateGate::DefaultPassword);
+    assert!(ui.gate(true).admin_password_is_default);
     assert!(!ui.is_default_password());
     let r = br.login(&mut ui, &mut b, "asterism");
     assert_eq!(r.status, 403);

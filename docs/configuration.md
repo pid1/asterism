@@ -399,7 +399,7 @@ choose one of at least 8 characters.
 | Status (`/`) | no | Registration and the address AllStarLink saw, the node's LAN address and IAX2 port, links with their direction and mode, and the node's counters. No secrets. It updates itself every few seconds while open |
 | Settings | yes | Every setting in the table above. Secrets (Wi-Fi passphrase, node password, test client secret) are write-only: the page shows only whether each is set; leave a field empty to keep it. Also config export and import, and Restart |
 | Password | yes | Change the admin password |
-| Firmware | yes | The running version. Updating from the page is not available yet; while the admin password is the default, the page says updates need it changed first |
+| Firmware | yes | The running version and app slot, the update in progress, install from a file (with progress), fetch the latest release, automatic updates on or off, and the unsigned-image override. While the admin password is the default only the version and state are shown. See [Updates](updates.md#the-web-uis-firmware-page) |
 
 **Settings take effect after a restart.** The node reads its settings when
 it starts, so after saving the page says so and offers **Restart now**
@@ -593,6 +593,7 @@ keys:
 | `[webui] bind`, `port` | `127.0.0.1`, `8080` | Where it listens |
 | `[webui] allow_loopback` | `true` | Also answer `127.0.0.1` (a board never does) |
 | `[webui] import` | unset | A config export to fill the in-memory device settings from |
+| `[webui] ota_public_key` | unset | 64 hex digits: the Ed25519 key the Firmware page's update stand-in accepts packages from (board id `asterism-host`). The stand-in runs the real checks and installs nothing |
 
 On the host, the device settings in the web UI (Wi-Fi, node password, ...)
 are kept in memory and never applied: they exist so the pages can be tried
@@ -633,7 +634,6 @@ checked against ESP-IDF's CA bundle.
 - **Onboarding from Pocket Shack over Bluetooth**: Wi-Fi, callsign, node
   number and node password, written to NVS.
 - **Encrypted NVS, flash encryption and Secure Boot** for release builds.
-- **Firmware update from the web UI** (with the OTA work), and HTTPS for
-  the web UI on boards with the resources for it.
+- **HTTPS** for the web UI on boards with the resources for it.
 - **Spoken announcements**: the voice clips for the phrase bank (the
   partition and `flash-phrases` exist; tones and CW work today).

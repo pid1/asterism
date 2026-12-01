@@ -57,6 +57,7 @@ pub mod lookup;
 pub mod pcap;
 pub mod registration;
 pub mod webui;
+pub mod webui_ota;
 
 use lookup::HostLookup;
 
