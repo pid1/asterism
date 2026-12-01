@@ -25,6 +25,9 @@ Settings can be written over Bluetooth LE
 ([profile](ble-onboarding.md)). That is a way in that does not need the
 network or the USB cable, so it is kept narrow:
 
+- **No calls during a window.** While a window is open the node refuses
+  new calls and links, for up to 5 minutes (until set up, on a new board).
+  Anyone who can press the button can do that; it is a local action.
 - **Off unless a window is open.** Bluetooth is not initialised at all
   outside a window. A window opens when the board has no usable settings
   (until it is set up), after a 3-second button press on a configured board
