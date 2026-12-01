@@ -416,6 +416,7 @@ fn md5_failure_rejects_and_limits() {
     n.handle_datagram(now, c.addr, &d, &mut rec);
     assert_eq!(rec.0.len(), before);
     assert_eq!(n.snapshot().counters.blocked, 1);
+    assert_eq!(n.snapshot().counters.sources_blocked, 1);
     // Another IP is unaffected; the blocked one recovers after the window.
     let mut other = Client::new(addr(10, 4569), 1);
     get_token(&mut n, &mut other, &mut rec, now);

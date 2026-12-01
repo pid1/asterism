@@ -16,12 +16,20 @@ on macOS: the bootloader's log ran to `boot: Disabling RNG early entropy
 source...` and then nothing, and the USB port answered nothing more (no
 console, no reset, no flashing) until it was unplugged, while the node itself
 kept running. Ten resets through espflash and ten attach/detach cycles of
-this tool did not reproduce it (issue #62).
+this tool did not reproduce it, but it has since followed two host resets
+about 2 s apart (espflash's reset after a write, then `espflash reset`), so
+keep resets few and at least 10 s apart (issue #62).
+
+It holds the board's port lock (portlock.py) while it runs, so `flash` and
+`provision` refuse to start instead of stalling: on macOS both can open the
+port, and the monitor would read the bytes espflash waits for. Stop the
+monitor before flashing.
 
     monitor.py [--port PORT] [--seconds N] [--log FILE] [--reset]
 
 The port defaults to $ESPFLASH_PORT, else the only Espressif USB device
-(VID 0x303a). Ctrl+C quits.
+(VID 0x303a). Ctrl+C quits. It refuses to start while another tool holds
+the port.
 """
 
 import argparse
@@ -32,20 +40,14 @@ import sys
 import termios
 import time
 
-from serial.tools import list_ports
-
-ESPRESSIF_VID = 0x303A
+from portlock import BUSY_EXIT, PortBusy, PortLock, ports_for
 
 
 def find_port() -> str:
-    if os.environ.get("ESPFLASH_PORT"):
-        return os.environ["ESPFLASH_PORT"]
-    ports = [p.device for p in list_ports.comports() if p.vid == ESPRESSIF_VID]
-    # macOS lists each device twice (cu.* and tty.*); prefer cu.*.
-    cu = [p for p in ports if "/cu." in p] or ports
-    if len(cu) != 1:
-        sys.exit(f"monitor: found {len(cu)} Espressif ports {cu}; pass --port")
-    return cu[0]
+    ports = ports_for(None)
+    if len(ports) != 1:
+        sys.exit(f"monitor: found {len(ports)} Espressif ports {ports}; pass --port")
+    return ports[0]
 
 
 def attach(port: str, wait: float = 10.0) -> int:
@@ -85,6 +87,12 @@ def main() -> None:
     args = ap.parse_args()
 
     port = args.port or find_port()
+    lock = PortLock([port], "monitor", check_open=True)
+    try:
+        lock.acquire()
+    except PortBusy as e:
+        print(f"monitor: {e}", file=sys.stderr)
+        sys.exit(BUSY_EXIT)
     if args.reset:
         print(f"monitor: restarting through espflash reset on {port}", file=sys.stderr)
         espflash_reset(port)
@@ -122,6 +130,7 @@ def main() -> None:
         os.close(fd)
         if log:
             log.close()
+        lock.release()
 
 
 if __name__ == "__main__":

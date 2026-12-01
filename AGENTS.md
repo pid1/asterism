@@ -60,7 +60,7 @@ All commands run inside `devenv shell` (or as `devenv shell -- <command>`).
 | `build-firmware [board] [cargo options]` | Build a board's firmware, `e290` (default) or `generic` (cargo options such as `--features display` are passed on), plus a merged image; fails if an image contains a value from `firmware/secrets.toml`, or if the check's self-test (planted dummy values) is not caught; prints the static internal RAM (`firmware/tools/ram_report.py`) |
 | `flash [board] [--no-provision] [cargo options]` | Build, flash and provision NVS from `firmware/secrets.toml` (default `e290`; e.g. `flash e290 --features display`); set `ESPFLASH_PORT` to pick the port |
 | `provision` | Write Wi-Fi and node settings to the board's NVS partition, no rebuild |
-| `monitor` | Shows the board's serial output WITHOUT restarting it; `--reset` restarts it through `espflash reset` first (boot log); blocks until Ctrl+C (`--seconds N`, `--log FILE`, `--port P`) |
+| `monitor` | Shows the board's serial output WITHOUT restarting it; `--reset` restarts it through `espflash reset` first (boot log); blocks until Ctrl+C (`--seconds N`, `--log FILE`, `--port P`). Holds the port lock: `flash` and `provision` refuse while it runs |
 
 ### Firmware and the core
 
@@ -77,9 +77,11 @@ board, follow "Manual check" in docs/platforms/heltec-e290.md: for that test
 the board runs as the VM's private node 1997, unregistered. The
 `monitor` command attaches without restarting the board (status lines come
 every 60 s); start one long `monitor --seconds N --log FILE` in the
-background and run tests while it records. Restart the board only through
-espflash (`monitor --reset`, `espflash reset`, or the reset after `flash`
-and `provision`), never by toggling DTR/RTS yourself (see rule 10). Never pass a
+background and run tests while it records, but stop it before `flash` or
+`provision`: they refuse to run while it holds the port (see rule 10).
+Restart the board only through espflash (`monitor --reset`, `espflash
+reset`, or the reset after `flash` and `provision`), never by toggling
+DTR/RTS yourself. Never pass a
 value from `firmware/secrets.toml` on a command line (process listings show
 it): read it inside a script.
 
@@ -207,6 +209,15 @@ panel and cannot delay packets or audio. Do not change it.
 Restarting an ESP32-S3 by toggling DTR/RTS on its USB Serial/JTAG port (what
 `monitor` used to do when it opened the port) left the board's USB console
 dead several times on macOS until the board was unplugged (#62). Use
-`monitor` (attaches without a reset), `monitor --reset` or `espflash reset`.
-If the USB console stops answering, stop and ask for the board to be
-replugged rather than retrying.
+`monitor` (attaches without a reset), `monitor --reset` or `espflash reset`,
+keep resets few, and leave at least 10 s between two of them: the same hang
+has followed two espflash resets about 2 s apart. If the USB console stops
+answering, stop and ask for the board to be replugged rather than retrying.
+
+One tool on the port at a time. On macOS `monitor` and espflash can open the
+port together, and espflash then stalls (once for over an hour) because the
+monitor reads its replies. `monitor` holds an advisory lock on the port
+(`firmware/tools/portlock.py`), and `flash` and `provision` refuse to start,
+naming the holder, while it or any other process has the port open. Stop the
+monitor first; do not work around the refusal. Put a timeout on every board
+command and treat a timeout as a failure to report.

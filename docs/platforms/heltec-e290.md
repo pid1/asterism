@@ -526,10 +526,12 @@ move the status row above to *Verified on hardware*.
 1. **Build and flash.** NVS (the provisioned settings) is left as it is:
 
    ```sh
-   flash e290 --features display --no-provision
+   flash e290 --features frame-log --no-provision
    ```
 
-   Then start `monitor --seconds 900 --log display.log` in the background.
+   (`frame-log` turns on `display` and logs each frame's checksum at info
+   level; a plain `--features display` build leaves that line out.) Then
+   start `monitor --seconds 900 --log display.log` in the background.
    Every refresh logs, besides its timing, `display: frame fnv1a 0x… (panel
    RAM fnv1a 0x…); scene …`. Paste the scene into `cargo run -p
    asterism-plugin-display-status --example frame-checksum -- '<scene>'`

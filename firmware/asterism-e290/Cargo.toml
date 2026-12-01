@@ -17,6 +17,8 @@ default = []
 # The e-ink status screen. Off by default until the panel driver has been
 # verified on hardware (see docs/platforms/heltec-e290.md).
 display = ["dep:asterism-plugin-display-e290"]
+# With `display`: log each frame's checksum at info level for bring-up checks.
+frame-log = ["display", "asterism-plugin-display-e290/frame-log"]
 
 [dependencies]
 esp-idf-svc = { workspace = true, features = ["std", "binstart"] }

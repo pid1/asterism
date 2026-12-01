@@ -169,7 +169,14 @@ fn run(mut panel: Panel, rx: Receiver<Status>) {
                     counts.1,
                     stack_free(),
                 );
-                info!(
+                // The frame checksum, to compare with the host's rendering
+                // (heltec-e290.md); quiet unless built with `frame-log`.
+                log::log!(
+                    if cfg!(feature = "frame-log") {
+                        log::Level::Info
+                    } else {
+                        log::Level::Debug
+                    },
                     "display: frame fnv1a 0x{:08x} (panel RAM fnv1a 0x{:08x}); scene {scene}",
                     frame.checksum(),
                     asterism_plugin_display_status::framebuffer::fnv1a32(&ssd1680::to_panel(
