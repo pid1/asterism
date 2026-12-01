@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Print what the running VM has installed, for drift checks:
+#   reference/asl3/versions            # "package version" lines, sorted
+#   reference/asl3/versions --check    # also compare with verified-versions.txt
+# The package lines cover every installed asl3* and dahdi* package. ASL3 is
+# not pinned: `up` installs whatever repo.allstarlink.org serves that day, so
+# this is how a change of ASL3 release becomes visible. --check exits 1 when
+# the packages differ from reference/asl3/verified-versions.txt (the versions
+# the conformance suite last passed against) and prints the difference; 2
+# means the check itself failed (VM not running, no packages).
+. "$(dirname "$0")/lib.sh"
+is_running || { echo "VM not running; run reference/asl3/up" >&2; exit 2; }
+
+installed="$(vm_ssh bash -s <<'GUEST'
+dpkg-query -W -f='${db:Status-Abbrev} ${Package} ${Version}\n' \
+  | awk '$1 == "ii" && $2 ~ /^(asl3|dahdi)/ { print $2, $3 }' | LC_ALL=C sort
+GUEST
+)"
+[ -n "$installed" ] || { echo "no asl3 packages found in the VM" >&2; exit 2; }
+printf '%s\n' "$installed"
+echo "# $(vm_ssh 'sudo asterisk -rx "core show version"' 2>/dev/null | head -n 1)"
+
+[ "${1:-}" = --check ] || exit 0
+verified="$(grep -v '^#' "$ASL3_DIR/verified-versions.txt" | sed '/^[[:space:]]*$/d' | LC_ALL=C sort)"
+if [ "$installed" = "$verified" ]; then
+  echo "# same as reference/asl3/verified-versions.txt"
+  exit 0
+fi
+echo "# DRIFT: installed ASL3 packages differ from reference/asl3/verified-versions.txt"
+diff <(printf '%s\n' "$verified") <(printf '%s\n' "$installed") \
+  | sed -n 's/^< /# verified:  /p; s/^> /# installed: /p' || true
+exit 1

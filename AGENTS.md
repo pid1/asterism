@@ -52,8 +52,9 @@ All commands run inside `devenv shell` (or as `devenv shell -- <command>`).
 | `check-firmware` | `cargo clippy -D warnings` for `firmware/`, with and without the E290's `display` feature |
 | `tests` | `cargo test --workspace` (host). `devenv test` runs `check` and `tests` |
 | `conformance` | pytest in `conformance/` |
-| `conformance-suite` | Every DUT scenario against a fresh `asterism-host` and the running ASL3 VM (`reference/asl3/up`); unexpected skips fail. CI's `links` job |
+| `conformance-suite` | Every DUT scenario against a fresh `asterism-host` and the running ASL3 VM (`reference/asl3/up`); unexpected skips fail. CI's `links` job (`.github/workflows/links.yml`, also run weekly against the latest ASL3) |
 | `fuzz [target\|all] [seconds] [libFuzzer options]` | A cargo-fuzz target (`parse_frame` by default, `parse_ies`, `dns_wire`, or `all`) for 60 s by default, on the nightly pinned in `fuzz/rust-toolchain.toml`, from the committed seeds plus the local corpus; a crash fails and leaves the input in `fuzz/artifacts/`. CI's `fuzz` jobs |
+| `deny [checks]` | `cargo deny` (advisories, licenses, sources by default) on all three workspaces with the one `deny.toml`. CI's `deny` job |
 | `esp-setup` | Install the Xtensa Rust toolchain (once) |
 | `build-firmware [board] [cargo options]` | Build a board's firmware, `e290` (default) or `generic` (cargo options such as `--features display` are passed on), plus a merged image; fails if an image contains a value from `firmware/secrets.toml`, or if the check's self-test (planted dummy values) is not caught |
 | `flash [board] [--no-provision] [cargo options]` | Build, flash and provision NVS from `firmware/secrets.toml` (default `e290`; e.g. `flash e290 --features display`); set `ESPFLASH_PORT` to pick the port |
@@ -139,9 +140,11 @@ build-firmware generic  # likewise
 check-firmware          # likewise
 ```
 
-CI (`.github/workflows/tests.yml`) runs the same devenv scripts, and
-`.github/workflows/fuzz.yml` runs `fuzz` for each target (run `fuzz all 60`
-when you touched a parser). Releases
+CI (`.github/workflows/tests.yml`) runs the same devenv scripts, `deny`
+included, and `.github/workflows/fuzz.yml` runs `fuzz` for each target
+(run `fuzz all 60` when you touched a parser); `weekly.yml` reruns the
+links job against the latest ASL3, `deny` for new advisories, and the
+long fuzz pass. Releases
 (`.github/workflows/release.yml`, on a `v*` tag) ship only the generic
 build, as a draft for the maintainer to publish; never push a tag or
 publish a release yourself. A firmware
@@ -158,7 +161,9 @@ pinned version change goes in the versions table in docs/development.md.
 ### 7. Pin Versions
 
 ESP crate versions (`esp-idf-svc`, `esp-idf-hal`, `esp-idf-sys`, `embuild`) are
-pinned with `=` in `firmware/Cargo.toml` and move together. GitHub Actions are
+pinned with `=` in `firmware/Cargo.toml` and move together; do not bump them
+just to clear a `cargo deny` advisory: report it and add a dated, justified
+`ignore` in `deny.toml` instead. GitHub Actions are
 pinned by full commit SHA with the version in a comment; look the SHA up, never
 guess it.
 

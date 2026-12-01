@@ -1,0 +1,51 @@
+name: Weekly
+
+# Checks whose result can change while the code does not:
+#
+# - links (latest ASL3): the links job (links.yml: every DUT scenario against
+#   the ASL3 reference VM) with whatever ASL3 the ASL3 apt repo serves that
+#   day, so a new ASL3 release that changes behaviour Asterism depends on
+#   shows up even when no pull request runs. Fails if any scenario fails, or
+#   if the installed ASL3 packages differ from
+#   reference/asl3/verified-versions.txt (drift); the job summary and the
+#   artifact's asl3-versions.txt show both lists. The VM uses private nodes
+#   1996-1999 only and never registers.
+# - cargo deny: new RustSec advisories against the locked dependencies of all
+#   three workspaces.
+# - fuzz: the long pass, every fuzz target for 30 minutes (fuzz.yml; pull
+#   requests run 3 minutes). This is the only schedule for fuzzing.
+on:
+  schedule:
+    - cron: "41 6 * * 2" # Tuesdays 06:41 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  links:
+    name: links (latest ASL3)
+    uses: ./.github/workflows/links.yml
+    with:
+      fail-on-drift: true
+      artifact-prefix: asl3-latest
+
+  deny:
+    name: cargo deny (all workspaces)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+
+      - name: Install devenv
+        run: nix profile install nixpkgs#devenv
+
+      - name: cargo deny
+        run: devenv shell -- deny
+
+  fuzz:
+    name: fuzz (30 min)
+    uses: ./.github/workflows/fuzz.yml
+    with:
+      seconds: "1800"
