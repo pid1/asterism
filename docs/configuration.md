@@ -547,8 +547,9 @@ profile, the pairing rules and their limits are in
 - **A new or erased board** advertises from boot until it is set up.
 - **A configured board** listens only after a 3-second press on its button
   (E290: GPIO21; generic: `button_gpio`), for 5 minutes, or for 5 minutes
-  after every power-on with `ble_boot_window = "true"`. Outside a window
-  Bluetooth is off and holds no memory.
+  after every power-on with `ble_boot_window = "true"`. A press while a
+  call or link is up is refused (logged): windows open only on an idle
+  node. Outside a window Bluetooth is off and holds no memory.
 - **Pairing**: an E290 with its display shows a 6-digit passkey to type into
   the client. Boards without a display accept a client only after a button
   press, which is weaker (see [Security](security.md#bluetooth-onboarding)).
