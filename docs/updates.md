@@ -183,7 +183,13 @@ cargo run -p asterism-ota-tool -- verify --public ~/asterism-ota.pub.pem \
 ## The web UI's Firmware page
 
 Logged in, with the admin password changed, the page shows the running
-version and app slot, the update in progress (it refreshes itself), and:
+version and app slot, the update in progress (it refreshes itself), and
+says plainly that an update starts only when no call or link is up and
+that the node takes no new calls or links until it ends (an update not
+finished within 15 minutes is abandoned, and the page shows that as a
+failure). While an update or a Bluetooth onboarding window holds the
+maintenance lock, the status page says the node is not taking new calls
+and why. The page offers:
 
 - **Install from a file**: an update package (`…-ota.bin`). The browser
   sends the file as the request body with the session's CSRF token in the

@@ -736,12 +736,8 @@ impl WebUi {
                         self.accounts_response(400, &csrf, AccountsNotice::Error(e.message()))
                     }
                     Ok(change) => {
-                        if backend.store(&change.writes).is_err() {
-                            return self.accounts_response(
-                                500,
-                                &csrf,
-                                AccountsNotice::Error("the account could not be written to flash."),
-                            );
+                        if let Err(e) = backend.store(&change.writes) {
+                            return self.store_failed(&csrf, e);
                         }
                         self.accounts = change.next;
                         self.restart_needed = true;
@@ -1046,6 +1042,20 @@ impl WebUi {
         }
     }
 
+    /// The accounts page after a refused or failed store.
+    fn store_failed(&self, csrf: &str, e: StoreError) -> Response {
+        match e {
+            StoreError::Failed => self.accounts_response(
+                500,
+                csrf,
+                AccountsNotice::Error(
+                    "the change could not be written to flash. Nothing was changed.",
+                ),
+            ),
+            StoreError::Busy(why) => self.accounts_response(503, csrf, AccountsNotice::Error(why)),
+        }
+    }
+
     fn accounts_response(&self, status: u16, csrf: &str, notice: AccountsNotice<'_>) -> Response {
         let mut out = self.buffer();
         let mut c = self.chrome("Client accounts", Nav::Accounts);
@@ -1071,12 +1081,8 @@ impl WebUi {
         match change {
             Err(e) => self.accounts_response(400, csrf, AccountsNotice::Error(e.message())),
             Ok(c) => {
-                if backend.store(&c.writes).is_err() {
-                    return self.accounts_response(
-                        500,
-                        csrf,
-                        AccountsNotice::Error("the change could not be written to flash."),
-                    );
+                if let Err(e) = backend.store(&c.writes) {
+                    return self.store_failed(csrf, e);
                 }
                 self.accounts = c.next;
                 self.restart_needed = true;
