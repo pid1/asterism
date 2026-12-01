@@ -42,6 +42,7 @@ fn assets_and_pages_fit_the_budget() {
         SettingsNotice::None,
         true,
         true,
+        true,
     );
     pages.push(("settings", p.len()));
     let mut p = String::new();

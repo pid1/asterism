@@ -474,6 +474,14 @@ setting except the secrets; *Import* takes such a file back and leaves the
 stored secrets as they are. The file names its format and schema version
 (`"format": "asterism-config"`, `"version": 1`); a file of another version,
 or one with a secret or an unknown key in it, is refused.
+Client accounts are not in the export (they hold secrets). The export also
+carries `ota_auto_update`, the automatic-update setting, which is not an NVS
+key here: the web UI sets it through the update service, which refuses it
+while the admin password is the default, and it applies at once (every
+other setting applies at the next restart). The node lists
+(`link_allowlist`, `inbound_allow`, `inbound_deny`) and `announce_mode` are
+checked with the same code the board uses at start
+(`asterism-device-config`, `Audience::parse`).
 
 ```json
 {
