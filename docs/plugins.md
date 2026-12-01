@@ -90,7 +90,12 @@ Plugin (`asterism-plugin-announce`):
   three low beeps for failed) and CW at 20 WPM, 800 Hz, -12 dBFS, from an
   integer sine table, with 5 ms ramps;
 - `AnnounceVoice`: speaks an announcement when the bank holds every phrase
-  it needs, and uses tones and CW otherwise.
+  it needs, and uses tones and CW otherwise (per announcement, never a mix).
+  A status report names node links only; clients are left out (known
+  limit: callsigns cannot be spoken from the word list).
+
+On the boards the bank lives in the raw `phrases` partition (256 KiB at
+0x620000), written with `flash-phrases`.
 
 Word list: `crates/asterism-plugin-announce/phrases.txt` (18 phrases: the
 digits, "node", "connected", "disconnected", "connection failed", "linked
@@ -103,6 +108,8 @@ Tools:
 | Tool | What it does |
 |---|---|
 | `cargo run -p asterism-plugin-announce --example phrasebank -- build <dir> <bank>` | Packs `<name>.ulaw` or `<name>.wav` clips (8 kHz mono) into a bank, trimming silence |
+| `… --example phrasebank -- synth-bank <bank>` | Writes a bank of synthetic clips in one step (the test bank for a board) |
+| `flash-phrases <bank>` / `--erase` | Writes a bank into a board's `phrases` partition, or erases it (`firmware/tools/flash_phrases.py`) |
 | `… --example phrasebank -- synth <dir>` | Writes synthetic clips (a tone per phrase, not speech), for trying the tools without voice audio |
 | `… --example phrasebank -- info <bank>` | Checks a bank and lists its clips |
 | `crates/asterism-plugin-announce/tools/generate_clips.py --voice <id> --out <dir> [--dry-run]` | Generates the clips with ElevenLabs text-to-speech (`ulaw_8000`). The API key comes from `ELEVENLABS_API_KEY` in the environment only and is never printed. `--dry-run` lists the requests and the billed characters. Check the service's terms allow redistribution before committing any audio |
