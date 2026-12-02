@@ -436,7 +436,8 @@ fn handle(
 }
 
 /// Streams a firmware upload: checked before its first byte, then read in
-/// 16 KiB pieces (one PSRAM buffer) into the update service, never held
+/// pieces of [`PSRAM_ALLOC`] bytes (one PSRAM buffer, just over the
+/// internal-first limit) into the update service, never held
 /// whole. The web UI's lock is not held while bytes flow.
 #[allow(clippy::too_many_arguments)]
 fn stream_upload(
