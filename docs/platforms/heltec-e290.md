@@ -281,11 +281,11 @@ fix; console read without restarting the board).
 | Least free stack: node thread, main task | 5.2 KB of 12 KB, 4.6 KB of 8 KB | 3.2 KB of 10 KB, 2.6 KB of 6 KB | 2.9 KB of 10 KB, 2.6 KB of 6 KB | same; display thread 4.9 KB of 8 KB (PSRAM) |
 
 **With the display feature off the node is under the 280 KiB budget; with
-it on it is 17.4 KiB over**: the display adds 9.8 KiB of static RAM (the SPI
+it on it was 17.4 KiB over** before the display's frames moved to PSRAM (below): the display adds 9.8 KiB of static RAM (the SPI
 driver's interrupt code in IRAM) and about 25 KiB of heap at peak (frame
 buffers under 16 KiB each, which ESP-IDF serves from internal RAM first).
 
-**Display frames in PSRAM (issue #76; not yet measured on hardware).**
+**Display frames in PSRAM (issue #76; verified on hardware).**
 Everything the `display` thread allocates now comes from PSRAM: the
 rendered frames, the two panel images (reused, no longer allocated per
 refresh) and the scene text. A global allocator in the display crate
@@ -300,11 +300,23 @@ before. What stays internal, and why:
   cache is off (an NVS or update write), when PSRAM cannot be read. The
   panel runs without DMA, so no DMA-capable buffer is needed.
 
-Static RAM is unchanged (120.4 KiB with the display). The expected peak
-with the display on is the display-off figure plus its 9.8 KiB of static
-RAM and a few hundred bytes of heap: about 273 KiB instead of 297.4 KiB,
-under the budget. That needs a display-on soak to confirm (the bring-up
-checklist below); until then the measured row above stands.
+Measured on the E290 (2026-12-01) with this change, the announcements and
+the LAN web UI together, as node 123456, under a link and two clients with
+the web UI's status page polled every 2 s:
+
+| | Display off | Display on |
+|---|---|---|
+| Static IRAM + DRAM | 110.8 KiB | 120.7 KiB |
+| Internal heap used at peak | 155 KiB | 158 KiB |
+| **Internal RAM in use at peak** | **265.8 KiB** | **278.7 KiB** |
+| 20 ms ticks later than 5 ms | 1 (9.6 ms, in the minute the link and clients were set up); steady state worst 1.7 to 2.9 ms | 0 (worst 3.2 ms, across 6 panel refreshes) |
+
+**Both are under the 280 KiB budget, the display build only just: 1.3 KiB
+of margin.** Any feature that adds internal RAM with the display on needs
+its own room first; issue #76 stays open for that (the next step is the
+FreeRTOS and heap functions in flash, #83, not yet soaked). Web UI saves
+landing during panel refreshes (54 of 54 accepted, no reset) exercised the
+internal copy buffer with the flash cache off.
 
 The one received retransmission (third display-off run) was a full frame a
 peer re-sent once mid-run, not a call-setup frame; the board sent none, and
@@ -318,8 +330,7 @@ IRAM. They were left out after the "Tried" runs saw two first-call failures
 and a USB console hang. Both were later traced elsewhere: the call failures
 to the harness client (#58), the USB hang to the old `monitor`'s DTR/RTS
 restart (#62). So the reason no longer holds, but the settings have not been
-soaked again; they are the next step if the display build must fit (297.4 −
-16.6 = 280.8 KiB, still just over).
+soaked again (PR #83 turns them back on for that soak).
 
 The earlier figure of "about 330 KB" added the status line's old "used at
 peak", which counted ESP-IDF's internal DMA reserve twice: with PSRAM in the
