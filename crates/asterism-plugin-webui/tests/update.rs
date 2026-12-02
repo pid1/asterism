@@ -644,3 +644,28 @@ fn the_settings_page_sets_automatic_updates_through_the_gate() {
     let export = text(&br.send(&mut ui, &mut b, Method::Get, "/config.json", ""));
     assert!(export.contains("\"ota_auto_update\": true"));
 }
+
+#[test]
+fn a_second_upload_while_one_streams_is_refused_unread() {
+    let (mut ui, mut b, log) = setup();
+    let mut br = Browser::new();
+    br.login(&mut ui, &mut b, "asterism");
+    br.change_password(&mut ui, &mut b);
+    let csrf = br.csrf(&mut ui, &mut b);
+    // An upload is part way through (the updater reports it receiving).
+    log.borrow_mut().written = 3000;
+    let before = log.borrow().began.len();
+    let (r, streamed) = br.upload(
+        &mut ui,
+        &mut b,
+        &format!("?csrf={csrf}"),
+        None,
+        &[1u8; 8000],
+        Some(8000),
+        None,
+    );
+    assert!(!streamed, "refused before the body is read");
+    assert_eq!(r.status, 409);
+    assert!(text(&r).contains("already being uploaded"), "{}", text(&r));
+    assert_eq!(log.borrow().began.len(), before, "the updater was not asked");
+}
