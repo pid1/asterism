@@ -1000,6 +1000,17 @@ impl WebUi {
             return refuse(404, "This build cannot update itself.");
         };
         let max = status.max_upload;
+        // One update at a time: refused before the body is read while
+        // another upload or a fetch is running.
+        if matches!(
+            status.phase,
+            update::UpdatePhase::Receiving { .. } | update::UpdatePhase::Checking
+        ) {
+            return refuse(
+                409,
+                "Not installed: an update is already being uploaded or fetched. Wait for it to finish, then try again.",
+            );
+        }
         // Refused before the body is read: an installed update waiting for
         // a restart is replaced only on its own confirmation.
         if matches!(status.phase, update::UpdatePhase::Installed { .. }) && !options.replace_pending
