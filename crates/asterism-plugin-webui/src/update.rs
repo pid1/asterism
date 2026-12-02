@@ -79,6 +79,9 @@ pub enum Needs {
     Older,
     /// The image is unsigned or signed with another key: the override.
     Unsigned,
+    /// An update is installed and waiting for a restart: replacing it
+    /// needs its own confirmation.
+    ReplacePending,
 }
 
 /// Why an update call failed, in words for the page (never holds a

@@ -32,11 +32,11 @@
       result.textContent = (ok ? "✓ " : "✗ ") + msg;
       result.hidden = false;
     };
-    var send = function (allowOlder) {
+    var send = function (allowOlder, replace) {
       var f = file.files && file.files[0];
       if (!f) { show("Choose a file first."); return; }
       if (f.size > Number(box.getAttribute("data-max"))) { show("This file is too large for the update slot."); return; }
-      var q = "?older=" + (allowOlder ? "1" : "0");
+      var q = "?older=" + (allowOlder ? "1" : "0") + (replace ? "&replace=1" : "");
       if (box.getAttribute("data-unsigned")) {
         if (!accept.checked) { show("Tick the box above the button to confirm first."); return; }
         if (!window.confirm(go.getAttribute("data-confirm"))) return;
@@ -58,6 +58,10 @@
         go.disabled = false;
         show(r.message, r.ok);
         older.hidden = r.needs !== "older";
+        if (r.needs === "replace" && window.confirm(go.getAttribute("data-confirm-replace"))) {
+          send(allowOlder, true);
+          return;
+        }
         if (r.ok) setTimeout(function () { location.reload(); }, 2000);
       };
       x.onerror = function () { prog.hidden = true; go.disabled = false; show("The upload stopped: the connection to the node was lost."); };
