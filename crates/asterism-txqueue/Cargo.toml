@@ -1,0 +1,13 @@
+[package]
+name = "asterism-txqueue"
+version.workspace = true
+description = "Asterism outgoing datagram queue: a bounded, lock-free single-producer single-consumer byte ring so a real-time thread can hand datagrams to a sender thread without blocking or allocating"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.80"
+categories = ["network-programming", "no-std", "embedded", "concurrency"]
+keywords = ["iax2", "allstarlink", "ham-radio", "no-std", "spsc"]
+
+[dependencies]
+asterism-core = { path = "../asterism-core" }

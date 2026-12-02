@@ -258,11 +258,12 @@ generic one is what releases ship.
 
 | Thread | Core, priority | What it does |
 |---|---|---|
-| `node` | core 1, 20, task watchdog | Owns the UDP socket and the node core; ticks it every 20 ms from `esp_timer`; never blocks on HTTPS |
+| `node` | core 1, 20, task watchdog | Owns the node core; receives on the UDP socket and ticks the core every 20 ms from `esp_timer`; never blocks on HTTPS or on sending: it copies each outgoing datagram into the send ring and wakes `udp-send` |
+| `udp-send` | core 0, 12 | Sends what `node` queued, in order, with `send_to` (about 1 ms each on the board, through lwIP's tcpip task). The ring (`crates/asterism-txqueue`, 8 KiB in PSRAM, stack in PSRAM) refuses a datagram when full, counted as `tx queue dropped` |
 | `asl-validate` | core 0, 5 | HTTPS token checks for `allstar-public` logins (5 s deadline); bounded channels to `node` |
 | `asl-register` | core 0, 4 | HTTPS registration with `register.allstarlink.org`, only with a node password |
 | `display` (only with `--features display`) | core 0, 2 | Renders the status screen and drives the e-ink panel over SPI; statuses arrive over a bounded channel, the newest wins |
-| main task | core 0, 1 | Logs node events (one line each, received over a bounded channel), a status and heap line every 60 s; keeps Wi-Fi up; LED |
+| main task | core 0, 1 | Formats and logs node events and call-setup trace records (one line each, received over a bounded channel; the node and sender threads do not format them), a status and heap line every 60 s; keeps Wi-Fi up; LED |
 
 ESP-IDF settings that matter for audio (`firmware/sdkconfig.defaults`):
 `CONFIG_FREERTOS_HZ=1000` (the node thread's socket timeout is the tick
@@ -273,7 +274,9 @@ run from flash rather than IRAM; the ten-minute link soak showed no tick
 later than 5 ms with that.
 
 The status line every 60 s reports, besides the node's counters: the worst
-tick lateness since boot and in the last minute; the least free stack of the
+tick lateness since boot and in the last minute; datagrams sent, send errors,
+`tx queue dropped` (refused because the send ring was full) and the most
+bytes ever waiting in the ring; the least free stack of the
 node's own threads and of ESP-IDF's tasks (`ESP-IDF task stacks, least
 free`), which is what the stack sizes in `sdkconfig.defaults` are sized
 from; and the heap, with internal totals that count ESP-IDF's 32 KiB DMA

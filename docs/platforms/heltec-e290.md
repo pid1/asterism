@@ -399,7 +399,8 @@ next section. Fixed in the harness client; covered by scenario TOK-03.
 | Varied gaps plus four 310 s idle gaps | fixed | 100 | 0 (the late reply did not recur in this run) |
 
 The board logs every call-setup frame it receives or sends (rate-limited
-to 60 lines a minute), with the node thread's millisecond clock:
+to 60 lines a minute in each direction), with the board's millisecond clock
+(for a sent frame, when the sender thread sent it):
 `setup: rx New from <address> src call 16316 dst call 0 oseq 0 iseq 0 token 0
 bytes at 64412 ms`. Tokens, challenges and MD5 results are never logged.
 

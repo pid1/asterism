@@ -2,18 +2,20 @@
 //! and the [`Node`], ticks it every 20 ms from the monotonic clock, and
 //! never blocks on anything but the socket's short receive timeout.
 //!
-//! It does no logging of its own in steady state: event lines go to the
-//! logger (the main task, core 0) over a bounded channel, and counters are
-//! published to a shared [`NodeStats`] once a second with `try_lock`.
+//! It does no logging of its own in steady state: events and call-setup
+//! trace records go to the logger (the main task, core 0) over a bounded
+//! channel and are formatted there, and counters are published to a shared
+//! [`NodeStats`] once a second with `try_lock`. It never calls `send_to`:
+//! outgoing datagrams go to the sender thread through a ring
+//! ([`crate::sender`]).
 
 use std::io;
 use std::net::{SocketAddr, UdpSocket};
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use asterism_core::frame::IaxSubclass;
-use asterism_core::ie;
 use asterism_core::jitter::Pcm;
 use asterism_core::lookup::{LookupResult, NodeLookup};
 use asterism_core::node::{CAUSE_NO_AUTHORITY, Q850_NOT_SUBSCRIBED};
@@ -22,7 +24,6 @@ use asterism_core::{
     Auth, AuthChain, AuthDecision, AuthTicket, Event, InboundCall, LegId, LegKind, LegRole, Node,
     NodeConfig, StatusSnapshot, Transmit,
 };
-use asterism_core::{Frame, FrameKind};
 use asterism_plugin_auth_asl_node::{
     self as asl_node, AslNodeAuth, OwnPublicIp, SourceMatch, Verdict,
 };
@@ -32,6 +33,8 @@ use esp_idf_svc::hal::cpu::Core;
 
 use crate::events::describe;
 use crate::lookup::DeviceLookup;
+use crate::sender::{self as udp_sender, Sender};
+use crate::setup_trace::{SetupLine, SetupTrace};
 use crate::sys::{self, spawn, StackIn, ThreadSpec};
 use crate::validator::{self, Validator};
 
@@ -60,20 +63,27 @@ pub struct NodeStats {
     pub skipped_ticks: u64,
     /// Datagrams received.
     pub rx: u64,
-    /// Datagrams sent.
+    /// Datagrams sent (by the sender thread).
     pub tx: u64,
+    /// Datagrams the node thread could not queue for the sender thread
+    /// (ring full: the sender fell behind).
+    pub tx_queue_dropped: u64,
+    /// Most bytes ever waiting in the send ring.
+    pub tx_queue_max: usize,
+    /// The send ring's size in bytes.
+    pub tx_queue_capacity: usize,
     /// Full frames we retransmitted (R bit set on send).
     pub tx_retransmits: u64,
     /// Full frames peers retransmitted to us (R bit set on receive).
     pub rx_retransmits: u64,
-    /// Send errors.
+    /// Send errors (`send_to` failed in the sender thread).
     pub send_errors: u64,
     /// Log lines dropped because the logger fell behind.
     pub log_dropped: u64,
     /// External validations rejected by the 5 s deadline.
     pub validation_timeouts: u64,
-    /// Latest core snapshot.
-    pub snapshot: Option<StatusSnapshot>,
+    /// Latest core snapshot (shared, so publishing it copies nothing).
+    pub snapshot: Option<Arc<StatusSnapshot>>,
 }
 
 /// What the node thread needs.
@@ -88,8 +98,8 @@ pub struct NodeSetup {
     pub echo: bool,
     /// Validator for `allstar-public` logins, if that plugin is enabled.
     pub validator: Option<Validator>,
-    /// Log lines to the logger.
-    pub log: SyncSender<String>,
+    /// Log messages to the logger.
+    pub log: SyncSender<LogMsg>,
     /// Published counters.
     pub stats: Arc<Mutex<NodeStats>>,
     /// Node lookup (DNS), shared with the `asl-node` plugin in `auth`.
@@ -128,11 +138,17 @@ struct PendingNodeAuth {
 /// Starts the node thread on core 1. Binds the socket first so a bind error
 /// is returned here.
 pub fn spawn_thread(setup: NodeSetup) -> anyhow::Result<()> {
-    let socket = UdpSocket::bind(("0.0.0.0", setup.port))?;
+    let socket = Arc::new(UdpSocket::bind(("0.0.0.0", setup.port))?);
     log::info!(
         "node {}: UDP bound on {}",
         setup.config.node_number,
         socket.local_addr()?
+    );
+    let sender = udp_sender::spawn_thread(socket.clone(), setup.log.clone())?;
+    log::info!(
+        "udp-send: sender thread on core 0, priority {}, {} B send ring",
+        udp_sender::PRIORITY,
+        sender.capacity()
     );
     spawn(
         ThreadSpec {
@@ -147,7 +163,7 @@ pub fn spawn_thread(setup: NodeSetup) -> anyhow::Result<()> {
             stack_in: StackIn::Internal,
         },
         move || {
-            if let Err(e) = run(setup, socket) {
+            if let Err(e) = run(setup, socket, sender) {
                 log::error!("node thread stopped: {e}");
             }
         },
@@ -160,93 +176,41 @@ fn is_retransmit(d: &[u8]) -> bool {
     d.len() >= 12 && d[0] & 0x80 != 0 && d[2] & 0x80 != 0
 }
 
-/// Call-setup frames traced per minute at most; the rest are counted.
-const SETUP_TRACE_PER_MIN: u32 = 60;
-
-/// Call-setup trace (issue #58): one log line for every call-setup frame the
-/// node thread receives or sends (NEW, CALLTOKEN, AUTHREQ, AUTHREP, ACCEPT,
-/// REJECT, INVAL), with the node thread's millisecond clock, so the board's
-/// side of a failing call can be lined up with a client capture. Logs call
-/// numbers, sequence numbers and the CALLTOKEN's length; never token, challenge
-/// or MD5 values. Rate-limited.
-#[derive(Default)]
-struct SetupTrace {
-    lines: Vec<String>,
-    window_start_ms: u64,
-    in_window: u32,
-    suppressed: u32,
+/// A log message for the logger on the main task, which formats it: the
+/// node thread does not format event lines on the audio path.
+pub enum LogMsg {
+    /// A finished line.
+    Line(String),
+    /// A node event, with a note to append (may be empty).
+    Event(Box<(Event, String)>),
+    /// A call-setup trace record.
+    Setup(Box<SetupLine>),
 }
 
-impl SetupTrace {
-    fn note(&mut self, now_ms: u64, dir: &str, peer: SocketAddr, datagram: &[u8]) {
-        let Ok(Frame::Full(f)) = Frame::parse(datagram) else {
-            return;
-        };
-        let FrameKind::Iax(sub) = f.kind else { return };
-        if !matches!(
-            sub,
-            IaxSubclass::New
-                | IaxSubclass::CallToken
-                | IaxSubclass::AuthReq
-                | IaxSubclass::AuthRep
-                | IaxSubclass::Accept
-                | IaxSubclass::Reject
-                | IaxSubclass::Inval
-        ) {
-            return;
+impl LogMsg {
+    /// The log line.
+    pub fn render(&self) -> String {
+        match self {
+            LogMsg::Line(l) => l.clone(),
+            LogMsg::Event(e) => describe(&e.0) + &e.1,
+            LogMsg::Setup(s) => s.render(),
         }
-        if now_ms.saturating_sub(self.window_start_ms) >= 60_000 {
-            if self.suppressed > 0 {
-                self.lines.push(format!(
-                    "setup: {} setup frames not traced in the last minute (rate limit)",
-                    self.suppressed
-                ));
-            }
-            self.window_start_ms = now_ms;
-            self.in_window = 0;
-            self.suppressed = 0;
-        }
-        if self.in_window >= SETUP_TRACE_PER_MIN {
-            self.suppressed += 1;
-            return;
-        }
-        self.in_window += 1;
-        let token = match sub {
-            IaxSubclass::New | IaxSubclass::CallToken => {
-                match ie::find(f.payload, ie::id::CALLTOKEN) {
-                    Some(t) => format!(" token {} bytes", t.data.len()),
-                    None => " no token".to_string(),
-                }
-            }
-            _ => String::new(),
-        };
-        self.lines.push(format!(
-            "setup: {dir} {sub:?} {} {peer} src call {} dst call {} oseq {} iseq {}{token} at {now_ms} ms",
-            if dir == "rx" { "from" } else { "to" },
-            f.src_call,
-            f.dst_call,
-            f.oseqno,
-            f.iseqno,
-        ) + if f.retransmit { " (retransmit)" } else { "" });
     }
 }
 
-struct Udp<'a> {
-    socket: &'a UdpSocket,
+/// The core's transport on the node thread: counts retransmissions and
+/// queues each datagram for the sender thread. Never blocks.
+struct Queued<'a> {
+    sender: &'a mut Sender,
     stats: &'a mut NodeStats,
-    setup: &'a mut SetupTrace,
 }
 
-impl Transmit for Udp<'_> {
+impl Transmit for Queued<'_> {
     fn send(&mut self, to: SocketAddr, datagram: &[u8]) {
-        self.setup.note(sys::now_ms(), "tx", to, datagram);
         if is_retransmit(datagram) {
             self.stats.tx_retransmits += 1;
         }
-        match self.socket.send_to(datagram, to) {
-            Ok(_) => self.stats.tx += 1,
-            Err(_) => self.stats.send_errors += 1,
-        }
+        self.sender.push(to, datagram);
     }
 }
 
@@ -313,13 +277,14 @@ impl Echo {
 }
 
 struct Runner {
-    socket: UdpSocket,
+    socket: Arc<UdpSocket>,
+    sender: Sender,
     node: Node<AuthChain>,
     echo: Option<Echo>,
     validator: Option<Validator>,
     /// Outstanding external checks and their deadlines (ms).
     pending: Vec<(AuthTicket, u64)>,
-    log: SyncSender<String>,
+    log: SyncSender<LogMsg>,
     stats: NodeStats,
     setup: SetupTrace,
     lookup: Arc<DeviceLookup>,
@@ -331,7 +296,11 @@ struct Runner {
 
 impl Runner {
     fn say(&mut self, line: String) {
-        match self.log.try_send(line) {
+        self.log_msg(LogMsg::Line(line));
+    }
+
+    fn log_msg(&mut self, msg: LogMsg) {
+        match self.log.try_send(msg) {
             Ok(()) => {}
             Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => {
                 self.stats.log_dropped += 1
@@ -341,20 +310,22 @@ impl Runner {
 
     fn resolve(&mut self, ticket: AuthTicket, decision: AuthDecision) {
         let now = sys::now_ms();
-        let mut out = Udp {
-            socket: &self.socket,
+        let mut out = Queued {
+            sender: &mut self.sender,
             stats: &mut self.stats,
-            setup: &mut self.setup,
         };
         self.node.resolve_auth(now, ticket, decision, &mut out);
+        self.sender.flush();
     }
 
     fn drain_events(&mut self) {
-        for line in std::mem::take(&mut self.setup.lines) {
-            self.say(line);
+        for line in self.setup.take() {
+            self.log_msg(LogMsg::Setup(Box::new(line)));
         }
         while let Some(e) = self.node.poll_event() {
-            let mut line = describe(&e);
+            // A note for a few events; the line itself is formatted by
+            // the logger.
+            let mut line = String::new();
             if let Event::LegDown { leg, .. } = &e {
                 // The leg is gone from the core; its counters as of the last
                 // once-a-second snapshot.
@@ -402,14 +373,19 @@ impl Runner {
                     line.push_str(" (not in link_allowlist)");
                 }
             }
-            self.say(line);
-            match e {
+            match &e {
                 Event::AuthExternal {
                     ticket,
                     username,
                     calling_name,
                     ..
-                } => self.start_check(ticket, &username, &calling_name),
+                } => {
+                    let (ticket, username, calling_name) =
+                        (*ticket, username.clone(), calling_name.clone());
+                    self.log_msg(LogMsg::Event(Box::new((e, line))));
+                    self.start_check(ticket, &username, &calling_name);
+                    continue;
+                }
                 Event::AuthPending {
                     ticket,
                     from,
@@ -418,6 +394,14 @@ impl Runner {
                     calling_number,
                     ..
                 } => {
+                    let (ticket, from, username, called_number, calling_number) = (
+                        *ticket,
+                        *from,
+                        username.clone(),
+                        called_number.clone(),
+                        calling_number.clone(),
+                    );
+                    self.log_msg(LogMsg::Event(Box::new((e, line))));
                     if self.node_auth.is_some()
                         && username == asl_node::USERNAME
                         && self.pending_node_auth.len() < MAX_PENDING_NODE_AUTH
@@ -442,10 +426,12 @@ impl Runner {
                     kind: LegKind::Client,
                     username,
                     ..
-                } if !self.command_policy.allows(&username) => {
+                } if !self.command_policy.allows(username) => {
+                    let leg = *leg;
+                    self.log_msg(LogMsg::Event(Box::new((e, line))));
                     self.node.set_may_command(leg, false);
                 }
-                _ => {}
+                _ => self.log_msg(LogMsg::Event(Box::new((e, line)))),
             }
         }
     }
@@ -581,7 +567,7 @@ impl Runner {
     }
 }
 
-fn run(setup: NodeSetup, socket: UdpSocket) -> io::Result<()> {
+fn run(setup: NodeSetup, socket: Arc<UdpSocket>, sender: Sender) -> io::Result<()> {
     let mut key = [0u8; 32];
     sys::random(&mut key);
     let node_number = setup.config.node_number.clone();
@@ -611,6 +597,7 @@ fn run(setup: NodeSetup, socket: UdpSocket) -> io::Result<()> {
     let shared = setup.stats;
     let mut r = Runner {
         socket,
+        sender,
         node,
         echo,
         validator: setup.validator,
@@ -633,6 +620,7 @@ fn run(setup: NodeSetup, socket: UdpSocket) -> io::Result<()> {
     let mut buf = vec![0u8; 2048];
     let mut next_tick_us = sys::now_us();
     let mut timeout_ms = 0u64;
+    let (mut last_sent, mut last_errors) = (0u32, 0u32);
     loop {
         sys::watchdog_feed();
         let now_us = sys::now_us();
@@ -650,13 +638,13 @@ fn run(setup: NodeSetup, socket: UdpSocket) -> io::Result<()> {
             }
             let now_ms = now_us / 1000;
             {
-                let mut out = Udp {
-                    socket: &r.socket,
+                let mut out = Queued {
+                    sender: &mut r.sender,
                     stats: &mut r.stats,
-                    setup: &mut r.setup,
                 };
                 r.node.tick(now_ms, &mut out);
             }
+            r.sender.flush();
             if let Some(echo) = &mut r.echo {
                 echo.step(&mut r.node, now_ms);
             }
@@ -673,7 +661,17 @@ fn run(setup: NodeSetup, socket: UdpSocket) -> io::Result<()> {
             }
             if r.stats.ticks.is_multiple_of(50) {
                 sys::record_stack_high_water(sys::StackSlot::Node);
-                r.stats.snapshot = Some(r.node.snapshot());
+                r.stats.snapshot = Some(Arc::new(r.node.snapshot()));
+                // The sender's 32-bit counters, widened by their change
+                // since the last read (they may wrap).
+                let sent = r.sender.stats.sent.load(Ordering::Relaxed);
+                let errors = r.sender.stats.errors.load(Ordering::Relaxed);
+                r.stats.tx += u64::from(sent.wrapping_sub(last_sent));
+                r.stats.send_errors += u64::from(errors.wrapping_sub(last_errors));
+                (last_sent, last_errors) = (sent, errors);
+                r.stats.tx_queue_dropped = r.sender.dropped;
+                r.stats.tx_queue_max = r.sender.max_used();
+                r.stats.tx_queue_capacity = r.sender.capacity();
                 if let Ok(mut s) = shared.try_lock() {
                     *s = r.stats.clone();
                 }
@@ -698,12 +696,12 @@ fn run(setup: NodeSetup, socket: UdpSocket) -> io::Result<()> {
                 }
                 let now_ms = sys::now_ms();
                 r.setup.note(now_ms, "rx", from, &buf[..n]);
-                let mut out = Udp {
-                    socket: &r.socket,
+                let mut out = Queued {
+                    sender: &mut r.sender,
                     stats: &mut r.stats,
-                    setup: &mut r.setup,
                 };
                 r.node.handle_datagram(now_ms, from, &buf[..n], &mut out);
+                r.sender.flush();
                 r.drain_events();
             }
             Err(e)

@@ -108,6 +108,7 @@ dependencies = [
  "asterism-plugin-auth-iaxclient",
  "asterism-plugin-lookup-asl-dns",
  "asterism-plugin-reg-asl-http",
+ "asterism-txqueue",
  "esp-idf-svc",
  "log",
 ]
@@ -195,6 +196,13 @@ dependencies = [
  "asterism-plugin-webui",
  "esp-idf-svc",
  "log",
+]
+
+[[package]]
+name = "asterism-txqueue"
+version = "0.1.0"
+dependencies = [
+ "asterism-core",
 ]
 
 [[package]]
