@@ -58,7 +58,9 @@ pub mod boot;
 mod http;
 mod slot;
 
-use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
+use std::sync::mpsc::{
+    sync_channel, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError,
+};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -498,8 +500,12 @@ enum Input {
 
 enum Msg {
     Data(Vec<u8>),
-    Finish(SyncSender<Result<Option<String>, OtaError>>),
+    Finish,
 }
+
+/// An upload's final result, sent once by the `ota` thread when the job
+/// has ended (state updated, maintenance lock released).
+type Done = Result<Option<String>, OtaError>;
 
 fn run_job(
     inner: &Inner,
@@ -508,6 +514,7 @@ fn run_job(
     options: Options,
     input: Input,
     guard: Guard<'static>,
+    done: Option<SyncSender<Done>>,
 ) {
     let result = run_job_inner(inner, source, gate, options, input);
     // The deepest point is behind us (signature check, flash writes,
@@ -545,6 +552,16 @@ fn run_job(
     if let Ok(mut s) = inner.state.lock() {
         s.busy = false;
         s.restart_when_quiet |= restart;
+    }
+    // Last: the uploader's answer, once the next update may already start
+    // (busy cleared, lock released, pending update recorded).
+    if let Some(done) = done {
+        let answer = match result {
+            Ok(Some(v)) => Ok(v),
+            Ok(None) => Ok(None),
+            Err(e) => Err(e),
+        };
+        let _ = done.try_send(answer);
     }
 }
 
@@ -596,11 +613,7 @@ fn run_job_inner(
                         return Err(OtaError::Update(e));
                     }
                 }
-                Ok(Msg::Finish(reply)) => {
-                    let r = (*job).finish();
-                    let _ = reply.send(r.clone());
-                    return r.map(Some);
-                }
+                Ok(Msg::Finish) => return (*job).finish().map(Some),
                 Err(RecvTimeoutError::Timeout) => {
                     return Err(OtaError::Failed(
                         "the upload stopped arriving; cancelled".into(),
@@ -634,17 +647,78 @@ fn run_job_inner(
     }
 }
 
+/// How often the uploader (the HTTP server's task) looks at the channels.
+const POLL: Duration = Duration::from_millis(10);
+/// How long the uploader waits for the `ota` thread to take a piece.
+const WRITE_WAIT: Duration = Duration::from_secs(60);
+/// How long [`Upload::finish`] waits for verification and activation
+/// (ESP-IDF reads the whole image back, a few seconds).
+const FINISH_WAIT: Duration = Duration::from_secs(90);
+/// How long a refused write waits for the job's reason.
+const REASON_WAIT: Duration = Duration::from_secs(10);
+
 /// An upload in progress. Dropping it cancels the update.
+///
+/// Its methods run on the HTTP server's task, which ESP-IDF creates (not a
+/// Rust thread). They never block in a channel wait there: they poll with
+/// short sleeps. Timed channel waits from that task did not wake when the
+/// `ota` thread answered, so a finished install was only reported when the
+/// wait timed out (120 s), after the client had given up.
 pub struct Upload {
     tx: Option<SyncSender<Msg>>,
-    inner: Arc<Inner>,
+    done: Receiver<Done>,
 }
 
 impl Upload {
-    fn failure(&self) -> OtaError {
-        match self.inner.state.lock().map(|s| s.phase.clone()) {
-            Ok(Phase::Failed { error }) => OtaError::Failed(error),
-            _ => OtaError::Failed("the update stopped".into()),
+    /// The job's own result, once it has ended (the specific reason a
+    /// refused or failed update stopped, as [`OtaError::Update`] where it
+    /// is one, so the page can offer the right confirmation).
+    fn outcome(&self, wait: Duration) -> Done {
+        let until = Instant::now() + wait;
+        loop {
+            match self.done.try_recv() {
+                Ok(r) => return r,
+                Err(TryRecvError::Disconnected) => {
+                    return Err(OtaError::Failed(
+                        "the update thread ended without a result".into(),
+                    ))
+                }
+                Err(TryRecvError::Empty) if Instant::now() > until => {
+                    return Err(OtaError::Failed(format!(
+                        "the update did not answer within {} s",
+                        wait.as_secs()
+                    )))
+                }
+                Err(TryRecvError::Empty) => std::thread::sleep(POLL),
+            }
+        }
+    }
+
+    /// Why the job stopped taking data: its result (an error), or an error
+    /// saying it ended too early.
+    fn stopped(&self) -> OtaError {
+        match self.outcome(REASON_WAIT) {
+            Err(e) => e,
+            Ok(_) => OtaError::Failed("the update ended before the file did".into()),
+        }
+    }
+
+    fn send(&self, tx: &SyncSender<Msg>, mut msg: Msg) -> Result<(), OtaError> {
+        let until = Instant::now() + WRITE_WAIT;
+        loop {
+            match tx.try_send(msg) {
+                Ok(()) => return Ok(()),
+                Err(TrySendError::Disconnected(_)) => return Err(self.stopped()),
+                Err(TrySendError::Full(m)) => {
+                    if Instant::now() > until {
+                        return Err(OtaError::Failed(
+                            "the update stopped taking data; cancelled".into(),
+                        ));
+                    }
+                    msg = m;
+                    std::thread::sleep(POLL);
+                }
+            }
         }
     }
 
@@ -652,30 +726,25 @@ impl Upload {
     pub fn write(&mut self, chunk: &[u8]) -> Result<(), OtaError> {
         let tx = self
             .tx
-            .as_ref()
+            .clone()
             .ok_or(OtaError::Failed("upload already finished".into()))?;
         for piece in chunk.chunks(PIECE) {
-            if tx.send(Msg::Data(piece.to_vec())).is_err() {
-                return Err(self.failure());
-            }
+            self.send(&tx, Msg::Data(piece.to_vec()))?;
         }
         Ok(())
     }
 
     /// The file has ended: verify and install. Returns the new version
-    /// (`None` for an image without a manifest, installed by override).
+    /// (`None` for an image without a manifest, installed by override) as
+    /// soon as the slot is final.
     pub fn finish(mut self) -> Result<Option<String>, OtaError> {
         let tx = self
             .tx
             .take()
             .ok_or(OtaError::Failed("upload already finished".into()))?;
-        let (reply_tx, reply_rx) = sync_channel(1);
-        if tx.send(Msg::Finish(reply_tx)).is_err() {
-            return Err(self.failure());
-        }
-        reply_rx
-            .recv_timeout(Duration::from_secs(120))
-            .unwrap_or_else(|_| Err(self.failure()))
+        self.send(&tx, Msg::Finish)?;
+        drop(tx);
+        self.outcome(FINISH_WAIT)
     }
 
     /// Cancels the upload.
@@ -830,6 +899,7 @@ impl Ota {
         options: Options,
         input: Input,
         guard: Guard<'static>,
+        done: Option<SyncSender<Done>>,
     ) -> Result<(), OtaError> {
         let inner = self.inner.clone();
         let r = spawn(
@@ -842,7 +912,7 @@ impl Ota {
                 stack: OTA_STACK,
                 stack_in: StackIn::Internal,
             },
-            move || run_job(&inner, source, gate, options, input, guard),
+            move || run_job(&inner, source, gate, options, input, guard, done),
         );
         r.map(|_| ()).map_err(|e| {
             self.release();
@@ -854,11 +924,16 @@ impl Ota {
     pub fn begin_upload(&self, gate: Gate, options: Options) -> Result<Upload, OtaError> {
         let guard = self.claim(Source::Upload, gate, options)?;
         let (tx, rx) = sync_channel(2);
-        self.spawn_job(Source::Upload, gate, options, Input::Upload(rx), guard)?;
-        Ok(Upload {
-            tx: Some(tx),
-            inner: self.inner.clone(),
-        })
+        let (done_tx, done) = sync_channel(1);
+        self.spawn_job(
+            Source::Upload,
+            gate,
+            options,
+            Input::Upload(rx),
+            guard,
+            Some(done_tx),
+        )?;
+        Ok(Upload { tx: Some(tx), done })
     }
 
     /// Fetches and installs the latest release for this board from GitHub,
@@ -874,6 +949,7 @@ impl Ota {
                 redirects: RedirectPolicy::GitHub,
             },
             guard,
+            None,
         )
     }
 
@@ -964,9 +1040,14 @@ impl Ota {
                         url,
                         redirects: RedirectPolicy::HttpsOnly,
                     };
-                    if let Err(e) =
-                        self.spawn_job(Source::LocalTrigger, Gate::default(), options, input, guard)
-                    {
+                    if let Err(e) = self.spawn_job(
+                        Source::LocalTrigger,
+                        Gate::default(),
+                        options,
+                        input,
+                        guard,
+                        None,
+                    ) {
                         warn!("update: the USB-requested update did not start: {e}");
                         self.inner.set_last(&format!("update failed: {e}"));
                     }
@@ -996,6 +1077,7 @@ impl Ota {
                         Options::default(),
                         input,
                         guard,
+                        None,
                     )
                 });
             if let Ok(mut s) = self.inner.state.lock() {
