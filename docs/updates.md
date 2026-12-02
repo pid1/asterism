@@ -6,12 +6,24 @@ old one by itself if the new one does not pass a self-test. Updates are
 signed, and only happen when you ask (or when you turn on automatic
 updates, which are off by default).
 
-**Status:** built and tested on a laptop (every check below has a unit
-test); **not yet run on a board.** The web page that uploads an update and
-turns on automatic updates is part of the web UI
-([#13](https://github.com/pid1/asterism/issues/13)), which is not merged
-yet. Until it is, the only way to start an update on a board is the
-one-shot `ota_url` setting below.
+**Status.** Every check below has a host test. **Verified on hardware**
+(a Heltec E290, December 2026):
+
+- a signed update installed, the restart into it and its self-test;
+- rollback after an image that crashes, including when an installed
+  update was replaced by a second install before the restart;
+- a second install refused while one waits for a restart;
+- the one-shot `ota_url` setting.
+
+**Not verified on hardware yet:**
+
+- the daily automatic-update schedule;
+- that `ota_url` never replaces a pending update (host tests only);
+- the release signing key and the CI release job, which have never run.
+
+The web page that uploads an update and turns on automatic updates is part
+of the web UI's firmware page; on this branch alone, the way to start an
+update on a board is the one-shot `ota_url` setting below.
 
 ## The two app slots
 

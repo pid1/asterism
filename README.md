@@ -71,15 +71,18 @@ Today:
   starts as `asterism`: change it first** (every page warns until you do).
   Plain HTTP on your LAN; HTTPS is not offered. See
   [the web UI](docs/configuration.md#the-web-ui).
-
-Built but not yet verified on hardware:
-
 - **Signed updates with rollback.** The board writes an update into its
   second app slot, checks it is signed with the key it was built with, and
   goes back to the old firmware by itself if the new one fails a self-test
-  after boot. Started today with a one-shot setting written over USB; the
-  web UI's update page and the opt-in daily automatic update (off by
-  default) are not built yet: the web UI's firmware page is a placeholder. See [Updates](docs/updates.md).
+  after boot. Started with a one-shot setting written over USB. An update
+  runs only while no call or link is up and refuses new ones until it
+  ends. See [Updates](docs/updates.md).
+
+Built but not yet verified on hardware:
+
+- **Automatic updates** (a daily check of the project's releases, off by
+  default), and **release-signed images**: the release signing key and the
+  release workflow have not run yet.
 
 - **An e-ink status screen** on the E290 (callsign, node number,
   registration, address, links and who was last heard), off by default
