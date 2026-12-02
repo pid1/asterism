@@ -219,8 +219,10 @@ pub struct UiConfig {
     /// Firmware version.
     pub version: &'static str,
     /// Initial capacity of each generated page. On the ESP32-S3, an
-    /// allocation of 16 KiB or more comes from PSRAM rather than internal
-    /// RAM, so the firmware sets 16 KiB.
+    /// allocation larger than `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL`
+    /// (16 KiB) comes from PSRAM rather than internal RAM, so the firmware
+    /// sets just over that. Every page fits (`tests/budget.rs`), so a page
+    /// is one allocation that never grows.
     pub page_capacity: usize,
 }
 

@@ -13,7 +13,9 @@
 //!   its status with `try_lock`; this side only reads it.
 //! - **Stack and buffers in PSRAM**: the server task's 10 KiB stack is
 //!   allocated from PSRAM, and pages and request bodies are built in
-//!   buffers of 16 KiB or more, which ESP-IDF's `malloc` places in PSRAM.
+//!   buffers larger than `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL` (16 KiB),
+//!   which ESP-IDF's `malloc` places in PSRAM ([`PSRAM_ALLOC`]); a buffer
+//!   of exactly 16 KiB would still come from internal RAM.
 //!   Internal RAM holds only the server's own small structures and the
 //!   session table.
 //! - **NVS on an internal stack**: flash operations disable the cache and
@@ -53,9 +55,15 @@ use log::{info, warn};
 const SERVER_STACK: usize = 10 * 1024;
 /// Stack of the short-lived NVS writer and restart threads (internal RAM).
 const HELPER_STACK: usize = 4 * 1024;
-/// Allocations of at least this size come from PSRAM
-/// (`CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL`, 16 KiB by default).
-const PSRAM_ALLOC: usize = 16 * 1024;
+/// Capacity of the page and request-body buffers: just over
+/// `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL`. ESP-IDF's `malloc` serves a
+/// request of *up to and including* that size from internal RAM first and
+/// only a larger one from PSRAM, so a buffer of exactly 16 KiB (as before)
+/// cost 16 KiB of internal heap per page, and a POST twice that (the body
+/// and the page at once). Growing such a buffer (`realloc`) stays above the
+/// limit, so it stays in PSRAM.
+const PSRAM_ALLOC: usize = esp_idf_svc::sys::CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL as usize + 1;
+const _: () = assert!(PSRAM_ALLOC >= 16 * 1024);
 /// Open client connections at once. With `lru_purge_enable`, a new
 /// connection closes the least recently used one. Kept small: lwIP has 10
 /// sockets in all, and the node, DNS, registration and validation need
