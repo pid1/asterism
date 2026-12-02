@@ -21,6 +21,9 @@
 //! The host never registers with the AllStarLink registration service.
 //! For the conformance harness only, `[registration_mock]` registers with a
 //! local mock of it over plain HTTP (see [`registration`]).
+//!
+//! `[webui] enable = true` serves the LAN web UI (the board's pages, from
+//! `asterism-plugin-webui`) on a TCP port of its own; see [`webui`].
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -53,6 +56,7 @@ pub mod control;
 pub mod lookup;
 pub mod pcap;
 pub mod registration;
+pub mod webui;
 
 use lookup::HostLookup;
 
@@ -267,6 +271,9 @@ pub struct HostConfig {
     /// `[announce]`: audio announcements.
     #[serde(default)]
     pub announce: announce::AnnounceSettings,
+    /// The LAN web UI (off by default on the host).
+    #[serde(default)]
+    pub webui: webui::WebUiSettings,
 }
 
 impl HostConfig {
@@ -710,6 +717,8 @@ pub struct Host {
     pcap: Option<pcap::PcapWriter>,
     quit: bool,
     registration: Option<registration::RegistrationThread>,
+    webui: Option<(webui::SharedSnapshot, SocketAddr)>,
+    last_snapshot_ms: u64,
 }
 
 impl std::fmt::Debug for Host {
@@ -847,6 +856,23 @@ impl Host {
             }
             None => None,
         };
+        let webui = if cfg.webui.enable {
+            let shared: webui::SharedSnapshot =
+                Arc::new(std::sync::Mutex::new(Some(node.snapshot())));
+            let addr = webui::spawn(
+                &cfg.webui,
+                cfg.node,
+                socket.local_addr()?.port(),
+                shared.clone(),
+                opts.log,
+            )?;
+            if opts.log {
+                eprintln!("asterism-host: web UI on http://{addr}/");
+            }
+            Some((shared, addr))
+        } else {
+            None
+        };
         Ok(Host {
             socket,
             node,
@@ -864,6 +890,8 @@ impl Host {
             pcap: None,
             quit: false,
             registration,
+            webui,
+            last_snapshot_ms: 0,
         })
     }
 
@@ -916,6 +944,11 @@ impl Host {
         let r = f(&mut self.node, now, &mut out);
         self.drain_events();
         r
+    }
+
+    /// Where the web UI listens, when `[webui] enable` is set.
+    pub fn webui_addr(&self) -> Option<SocketAddr> {
+        self.webui.as_ref().map(|(_, a)| *a)
     }
 
     /// The bound address.
@@ -1181,6 +1214,14 @@ impl Host {
             }
             self.drain_events();
             self.poll_control();
+            if let Some((shared, _)) = &self.webui {
+                if now.saturating_sub(self.last_snapshot_ms) >= 1000 {
+                    self.last_snapshot_ms = now;
+                    if let Ok(mut s) = shared.try_lock() {
+                        *s = Some(self.node.snapshot());
+                    }
+                }
+            }
         }
         let wait = self.next_tick_ms.saturating_sub(self.now_ms()).max(1);
         self.socket

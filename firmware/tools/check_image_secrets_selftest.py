@@ -31,6 +31,7 @@ DUMMY = {
     "wifi_pass": "selftest-passphrase-not-real-41d9",
     "node_password": "selftest-node-password-b06a",
     "test_client_secret": "selftest-client-secret-not-real-93f2e8",
+    "web_admin_password": "selftest-admin-password-5be1",
 }
 # Client accounts ([[client]] tables): the check names them by position.
 DUMMY_CLIENTS = {

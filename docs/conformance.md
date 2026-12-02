@@ -33,12 +33,13 @@ runs them all: `test_links.py` against the VM and scripted peers,
 with an MD5 client (TOK-02, CLI-01, HAR-CALL-01) and against one with
 `auth = "none"` (TOK-02, AUTH-00), then `test_clients.py` with its own
 `asterism-host`s holding several client accounts (CLI-03, AUTH-01, on
-`ASL3_DUT_PORT` + 4). Give mode names (`links`, `registration`, `md5`,
-`none`, `clients`) to run only those; all but `links` run without the VM.
-Unlike a plain
+`ASL3_DUT_PORT` + 4), and last `test_webui.py` against an `asterism-host`
+with the web UI on (WEB-01 to WEB-03). Give mode names (`links`,
+`registration`, `md5`, `none`, `clients`, `webui`) to run only those; all
+but `links` run without the VM. Unlike a plain
 `conformance` run, a scenario that skips fails it, except AUTH-00 in the MD5
 run and CLI-01 and HAR-CALL-01 in the `auth = "none"` run. Reports, traces and
-pcaps go to `conformance/reports/suite/<links|registration|md5|none|clients>/` (or
+pcaps go to `conformance/reports/suite/<links|registration|md5|none|clients|webui>/` (or
 `$SUITE_REPORTS`). It reads the VM's ports from `ASL3_IAX_PORT` and
 `ASL3_DUT_PORT`, so it works with a second VM on other ports.
 
@@ -105,6 +106,9 @@ here. "VM" marks scenarios that need the ASL3 reference peer. Status is
 | TOT-01 | Time-out timer | PTT drops at 180 s ± 0.5 s | | Planned |
 | ID-01 | CW ID cadence | An ID within every 600 s of transmit activity | | Planned |
 | AUD-01 | Loopback audio quality | Speech and a 1 kHz tone looped through the DUT: μ-law loopback MOS ≥ 3.8 on the host build, SNR and THD on the tone, one-way latency ≤ 250 ms on Ethernet hardware (first targets, to be tuned) | yes | Planned |
+| WEB-01 | Web UI on a managed `asterism-host` (`[webui]`): status page open, admin pages behind login | Status 200 with the default-password warning; settings redirect to login; gzipped assets; a public DNS name in `Host` refused | | Implemented |
+| WEB-02 | Web UI login, CSRF and secrets | Login refused without its CSRF token and with a wrong password; a settings POST refused without the session's CSRF token or from another Origin; a saved secret shows only as Set and never appears in a response or the export | | Implemented |
+| WEB-03 | Web UI default-password gate | The firmware page refuses updates while the password is the default; after a change the gate opens and the old password no longer logs in | | Implemented |
 | FUZZ-01 | Frame parser fuzzing, time-boxed | No panics | | Implemented: `parse_frame`, `parse_ies` and `dns_wire` run 3 minutes each on every pull request and 30 minutes weekly (`.github/workflows/fuzz.yml`, `fuzz` command); a crash fails the job and uploads the reproducer. See [Development](development.md#fuzzing) |
 | HAR-CALL-01 | Harness smoke test: client call | Connect, 2 s tone, PING/LAGRQ answered, clean HANGUP (skips with `ASTERISM_DUT_AUTH=none` or no credentials) | | Implemented |
 

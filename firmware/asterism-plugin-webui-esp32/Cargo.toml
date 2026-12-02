@@ -1,0 +1,19 @@
+[package]
+name = "asterism-plugin-webui-esp32"
+version.workspace = true
+description = "Asterism LAN web UI on ESP-IDF's esp_http_server: the pages of asterism-plugin-webui, settings stored in NVS as provisioning stores them"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+harness = false # no test harness on the device
+
+[dependencies]
+esp-idf-svc = { workspace = true, features = ["std"] }
+log.workspace = true
+anyhow.workspace = true
+asterism-platform-esp32.workspace = true
+asterism-plugin-webui.workspace = true

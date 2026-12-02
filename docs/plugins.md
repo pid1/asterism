@@ -13,6 +13,7 @@ builds for `wasm32v1-none` as well as the host and the ESP32.
 | `asterism-plugin-reg-asl-http` | (see its crate docs) | HTTPS node registration; maintained separately |
 | `asterism-plugin-display-status` | (none; a status snapshot in, a framebuffer out) | The status screen for a 296 × 128 1-bit panel and the e-ink refresh policy |
 | `asterism-plugin-announce` | `announce::Voice` | Announcement audio: speech from a phrase bank, tones and CW without one |
+| `asterism-plugin-webui` | (none; an HTTP request in, a response out, through its own `Backend` trait) | The LAN web UI without the HTTP server: LAN-only and Host checks, sessions, CSRF, admin password hashing, settings schema, export and import, HTML pages |
 
 With no `Auth` plugin the core's `DenyAll` rejects every inbound call.
 
@@ -21,6 +22,49 @@ Board-specific plugins live in the firmware workspace and use ESP-IDF:
 | Crate | Board | What it does |
 |---|---|---|
 | `firmware/asterism-plugin-display-e290` | Heltec Vision Master E290 | Drives the e-ink panel (SSD1680) with `asterism-plugin-display-status`; behind the `display` feature of `asterism-e290`, off by default, not yet verified on hardware |
+| `firmware/asterism-plugin-webui-esp32` | every board | Serves `asterism-plugin-webui` with ESP-IDF's `esp_http_server` on port 80; stores settings in NVS as `provision` does; on unless `webui = "false"`; not yet verified on hardware |
+
+## webui: the LAN web UI
+
+`asterism-plugin-webui` holds everything about the [web
+UI](configuration.md#the-web-ui) that does not depend on a platform, so it is
+tested on a laptop and behaves the same everywhere. The platform parses an
+HTTP request into a `Request` (method, target, peer address, `Host`,
+`Cookie`, `Origin`, body), calls `WebUi::handle`, and sends back the
+`Response`. Through the `Backend` trait it supplies the status, a clock, a
+secure RNG, storage for settings (`store`, a list of NVS-style writes) and a
+restart.
+
+- `lan`: the source must be private or link-local
+  (`asterism_plugin_auth_asl_node::is_lan_address`, the rule of the same-NAT
+  check); loopback only where the platform allows it; the `Host` header must
+  be an IP address or a local name; a POST's `Origin`, when sent, must be
+  this host.
+- `password`: PBKDF2-HMAC-SHA256 records
+  (`pbkdf2-sha256$iterations$salt$hash`) through a `Kdf` the platform
+  provides (pure Rust on the host; the SHA accelerator, sliced, on the
+  board), the default password recognised by a constant-time comparison
+  with no hashing. A login hashes at most once and a password change at
+  most twice (tests count them).
+- `session`: the session table (4 sessions) and the login limit (5 wrong
+  passwords per device, 20 in all, per 10 minutes).
+- `settings`: one schema for the page, validation, NVS writes, export and
+  import; a test checks it against `provision.py`'s `KEYS`.
+- `html` and `assets`: the pages, a stylesheet and a small script, gzipped
+  at build time. `tests/budget.rs` (and `build.rs` for the assets) keeps
+  pages and assets within 150 KB; today they are about 17 KB.
+- `WebUi::update_gate`: the check the firmware-update pages will call; it
+  refuses while the admin password is the default.
+
+Client accounts (issue #27) plug in where `EXTENSION POINT` is marked in
+`html.rs` and `lib.rs`: a navigation entry and routes behind the same
+session and CSRF checks.
+
+On a board, `asterism-plugin-webui-esp32` runs the server task at priority
+5 on core 0 (the node thread runs at 20 on core 1), with its stack and page
+buffers in PSRAM; NVS writes run on a short-lived thread with an
+internal-RAM stack, as flash writes require. `asterism-host` serves the same
+pages with `[webui] enable = true`.
 
 ## display-status: the status screen
 

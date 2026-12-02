@@ -14,6 +14,8 @@
 #          (TOK-02, AUTH-00)
 #   clients  scenarios/test_clients.py: managed asterism-host with several
 #          client accounts (CLI-03, AUTH-01); needs no VM
+#   webui  scenarios/test_webui.py: managed asterism-host with the LAN web UI
+#          on (WEB-01 to WEB-03; no VM needed)
 #
 # Unlike a plain `conformance` run, a scenario that skips here fails the run
 # (except the skips each mode expects), so a VM that is down cannot pass
@@ -26,7 +28,7 @@
 #   ASL3_SSH_PORT, ASL3_CACHE   passed through to reference/asl3/ssh
 #   SUITE_REPORTS      report directory
 #
-# Usage: conformance/run-dut-suite [links|registration|md5|none|clients ...] [-- pytest args]
+# Usage: conformance/run-dut-suite [links|registration|md5|none|clients|webui ...] [-- pytest args]
 set -uo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -35,12 +37,12 @@ cd "$REPO" || exit 1
 modes=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    links | registration | md5 | none | clients) modes+=("$1"); shift ;;
+    links | registration | md5 | none | clients | webui) modes+=("$1"); shift ;;
     --) shift; break ;;
-    *) echo "unknown argument: $1 (modes: links registration md5 none clients; pytest args after --)" >&2; exit 2 ;;
+    *) echo "unknown argument: $1 (modes: links registration md5 none clients webui; pytest args after --)" >&2; exit 2 ;;
   esac
 done
-[ ${#modes[@]} -gt 0 ] || modes=(links registration md5 none clients)
+[ ${#modes[@]} -gt 0 ] || modes=(links registration md5 none clients webui)
 
 IAX_PORT="${ASL3_IAX_PORT:-4569}"
 DUT_PORT="${ASL3_DUT_PORT:-4570}"
@@ -134,6 +136,11 @@ run_mode() {
     clients)
       (cd conformance && ASTERISM_HOST_BIN="$HOST_BIN" ASTERISM_DUT_PORT=$((DUT_PORT + 4)) \
         python -m pytest scenarios/test_clients.py --conformance-report "$report" "$@")
+      rc=$?
+      check_report "$report" || rc=1 ;;
+    webui)
+      (cd conformance && ASTERISM_HOST_BIN="$HOST_BIN" python -m pytest scenarios/test_webui.py \
+        --conformance-report "$report" "$@")
       rc=$?
       check_report "$report" || rc=1 ;;
   esac

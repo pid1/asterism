@@ -1,0 +1,442 @@
+//! # asterism-plugin-webui-esp32
+//!
+//! The LAN web UI on an ESP32-S3: ESP-IDF's `esp_http_server` (through
+//! esp-idf-svc) on port 80, answering every request with
+//! [`asterism_plugin_webui::WebUi`], which holds all the logic (LAN-only
+//! check, sessions, CSRF, password hashing, pages).
+//!
+//! What this crate adds, and why:
+//!
+//! - **Its own low-priority task**: the HTTP server task runs at priority 5
+//!   on core 0, while the node thread runs at priority 20 on core 1, so
+//!   serving a page cannot delay the 20 ms audio tick. The node publishes
+//!   its status with `try_lock`; this side only reads it.
+//! - **Stack and buffers in PSRAM**: the server task's 10 KiB stack is
+//!   allocated from PSRAM, and pages and request bodies are built in
+//!   buffers larger than `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL` (16 KiB),
+//!   which ESP-IDF's `malloc` places in PSRAM ([`PSRAM_ALLOC`]); a buffer
+//!   of exactly 16 KiB would still come from internal RAM.
+//!   Internal RAM holds only the server's own small structures and the
+//!   session table.
+//! - **NVS on an internal stack**: flash operations disable the cache and
+//!   must not run on a PSRAM stack, so settings are read once at start (on
+//!   the caller's task), and every write runs on a short-lived thread with
+//!   an internal-RAM stack that ends when the write does.
+//! - **Same storage as provisioning**: settings go to NVS namespace
+//!   `asterism` under the keys and types `provision` uses, and the firmware
+//!   reads them at the next boot. The admin password record is stored under
+//!   `webui_admin` in the same namespace; `provision` sets it from
+//!   `web_admin_password` or reads it back and keeps it.
+
+mod kdf;
+
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use asterism_platform_esp32::config::{DeviceConfig, NAMESPACE};
+use asterism_platform_esp32::sys::{self, StackIn, ThreadSpec};
+use asterism_platform_esp32::StatusFeed;
+use asterism_plugin_webui::settings::{
+    Kind, SecretState, Settings, Value, Write, ADMIN_NVS_KEY, FIELDS,
+};
+use asterism_plugin_webui::status::{Registration, StatusView};
+use asterism_plugin_webui::{Backend, Method, Request, StoreError, UiConfig, WebUi, MAX_BODY};
+use esp_idf_svc::hal::cpu::Core;
+use esp_idf_svc::handle::RawHandle;
+use esp_idf_svc::http::server::{Configuration, EspHttpConnection, EspHttpServer};
+use esp_idf_svc::http::Method as HttpMethod;
+use esp_idf_svc::io::Write as _;
+use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs, NvsDefault};
+use log::{info, warn};
+
+/// Stack of the HTTP server task (in PSRAM). Rendering builds pages on the
+/// heap; the stack holds the parser, one PBKDF2 state and locals.
+const SERVER_STACK: usize = 10 * 1024;
+/// Stack of the short-lived NVS writer and restart threads (internal RAM).
+const HELPER_STACK: usize = 4 * 1024;
+/// Capacity of the page and request-body buffers: just over
+/// `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL`. ESP-IDF's `malloc` serves a
+/// request of *up to and including* that size from internal RAM first and
+/// only a larger one from PSRAM, so a buffer of exactly 16 KiB (as before)
+/// cost 16 KiB of internal heap per page, and a POST twice that (the body
+/// and the page at once). Growing such a buffer (`realloc`) stays above the
+/// limit, so it stays in PSRAM.
+const PSRAM_ALLOC: usize = esp_idf_svc::sys::CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL as usize + 1;
+const _: () = assert!(PSRAM_ALLOC >= 16 * 1024);
+/// Open client connections at once. With `lru_purge_enable`, a new
+/// connection closes the least recently used one. Kept small: lwIP has 10
+/// sockets in all, and the node, DNS, registration and validation need
+/// theirs.
+const MAX_CONNECTIONS: usize = 3;
+
+/// The running web UI. Dropping it stops the server.
+pub struct WebUiServer {
+    _server: EspHttpServer<'static>,
+}
+
+struct State {
+    ui: WebUi,
+    backend: FirmwareBackend,
+}
+
+struct FirmwareBackend {
+    nvs: EspDefaultNvsPartition,
+    feed: StatusFeed,
+    node_number: Option<String>,
+    callsign: Option<String>,
+    iax_port: u16,
+    kdf: kdf::BoardKdf,
+}
+
+impl Backend for FirmwareBackend {
+    fn status(&mut self) -> StatusView {
+        let view = StatusView {
+            node_number: self.node_number.clone(),
+            callsign: self.callsign.clone(),
+            registration: Some(Registration::from_state(self.feed.registration().as_ref())),
+            lan_address: self.feed.ip().map(|ip| ip.to_string()),
+            iax_port: self.iax_port,
+            ..StatusView::default()
+        };
+        match self.feed.snapshot() {
+            Some(s) => view.with_snapshot(&s),
+            None => view,
+        }
+    }
+
+    fn kdf(&self) -> &dyn asterism_plugin_webui::password::Kdf {
+        &self.kdf
+    }
+
+    fn now_ms(&mut self) -> u64 {
+        sys::now_ms()
+    }
+
+    fn fill_random(&mut self, buf: &mut [u8]) {
+        // The hardware RNG is true random while Wi-Fi runs, which it does
+        // whenever the web UI does.
+        sys::random(buf);
+    }
+
+    fn store(&mut self, writes: &[Write]) -> Result<(), StoreError> {
+        // Saving writes flash, which stalls the audio tick: never during a
+        // call, link or call setup (from the node's last status, at most a
+        // second old).
+        if self.feed.snapshot().is_some_and(|s| {
+            s.calls > 0
+                || s.pending > 0
+                || !s.connecting.is_empty()
+                || s.legs.iter().any(|l| l.peer.is_some())
+        }) {
+            info!("webui: save refused: a call or link is up");
+            return Err(StoreError::Busy("a call is up; save when the node is idle"));
+        }
+        let nvs = self.nvs.clone();
+        let writes = writes.to_vec();
+        let keys: Vec<&str> = writes.iter().map(|w| w.key()).collect();
+        let result = on_internal_stack(move || -> Result<(), esp_idf_svc::sys::EspError> {
+            let store = EspNvs::<NvsDefault>::new(nvs, NAMESPACE, true)?;
+            for w in &writes {
+                match w {
+                    Write::Str(k, v) => store.set_str(k, v)?,
+                    Write::U16(k, v) => store.set_u16(k, *v)?,
+                    Write::U8(k, v) => store.set_u8(k, *v)?,
+                    Write::Erase(k) => {
+                        store.remove(k)?;
+                    }
+                }
+            }
+            Ok(())
+        });
+        match result {
+            Some(Ok(())) => {
+                // Key names only: values may be secrets.
+                info!("webui: stored {}", keys.join(", "));
+                Ok(())
+            }
+            Some(Err(e)) => {
+                warn!("webui: storing {} failed: {e}", keys.join(", "));
+                Err(StoreError::Failed)
+            }
+            None => {
+                warn!("webui: could not start the NVS writer");
+                Err(StoreError::Failed)
+            }
+        }
+    }
+
+    fn restart(&mut self) {
+        info!("webui: restart requested");
+        let spawned = sys::spawn(
+            ThreadSpec {
+                name: c"webui-restart",
+                core: Core::Core0,
+                priority: 5,
+                stack: HELPER_STACK,
+                stack_in: StackIn::Internal,
+            },
+            || {
+                // Let the "Restarting" page reach the browser first.
+                std::thread::sleep(Duration::from_secs(1));
+                esp_idf_svc::hal::reset::restart();
+            },
+        );
+        if let Err(e) = spawned {
+            warn!("webui: restart thread: {e}");
+        }
+    }
+}
+
+/// Runs `f` on a new thread whose stack is in internal RAM (required for
+/// flash operations) and waits for it. `None` if the thread could not run.
+fn on_internal_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    sys::spawn(
+        ThreadSpec {
+            name: c"webui-nvs",
+            core: Core::Core0,
+            priority: 5,
+            stack: HELPER_STACK,
+            stack_in: StackIn::Internal,
+        },
+        f,
+    )
+    .ok()?
+    .join()
+    .ok()
+}
+
+/// What the web UI needs from NVS at start.
+struct Stored {
+    settings: Settings,
+    admin: Option<String>,
+    enabled: bool,
+}
+
+/// Reads the settings (secrets as set or not set only) and the admin
+/// record. Call on a task with an internal-RAM stack (the main task).
+fn load(nvs: &EspDefaultNvsPartition) -> anyhow::Result<Stored> {
+    let mut settings = Settings::new();
+    let store = match EspNvs::<NvsDefault>::new(nvs.clone(), NAMESPACE, false) {
+        Ok(s) => s,
+        Err(e) if e.code() == esp_idf_svc::sys::ESP_ERR_NVS_NOT_FOUND => {
+            return Ok(Stored {
+                settings,
+                admin: None,
+                enabled: true,
+            })
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let mut buf = vec![0u8; 1024];
+    for f in FIELDS {
+        let v = match f.kind {
+            Kind::Text => store
+                .get_str(f.nvs, &mut buf)?
+                .filter(|s| !s.is_empty())
+                .map(|s| Value::Text(s.to_owned())),
+            // The length only (it counts the terminating NUL); the value
+            // is never read here.
+            Kind::Secret => store.str_len(f.nvs)?.map(|n| {
+                Value::Secret(if n <= 1 {
+                    SecretState::Empty
+                } else {
+                    SecretState::Set
+                })
+            }),
+            Kind::Port => store.get_u16(f.nvs)?.map(Value::Port),
+            Kind::Flag { .. } => store.get_u8(f.nvs)?.map(|b| Value::Flag(b != 0)),
+            Kind::Gpio => store.get_u8(f.nvs)?.map(Value::Gpio),
+        };
+        if let Some(v) = v {
+            // An empty optional secret reads as not set, as the firmware
+            // treats it.
+            if v == Value::Secret(SecretState::Empty) && f.name != "wifi_pass" {
+                continue;
+            }
+            settings.set(f.name, v);
+        }
+    }
+    let admin = store.get_str(ADMIN_NVS_KEY, &mut buf)?.map(str::to_owned);
+    let enabled = settings.flag("webui");
+    Ok(Stored {
+        settings,
+        admin,
+        enabled,
+    })
+}
+
+/// The TCP peer's address of a request.
+fn peer(conn: &mut EspHttpConnection<'_>) -> Option<IpAddr> {
+    let raw = conn.raw_connection().ok()?;
+    // SAFETY: the request handle is live for this handler call.
+    let fd = unsafe { esp_idf_svc::sys::httpd_req_to_sockfd(raw.handle()) };
+    if fd < 0 {
+        return None;
+    }
+    // lwIP's sockaddr_storage is 28 bytes; u32s keep it aligned.
+    let mut ss = [0u32; 8];
+    let mut len = core::mem::size_of_val(&ss) as esp_idf_svc::sys::socklen_t;
+    // SAFETY: `ss` is writable for `len` bytes; lwIP writes at most `len`.
+    let rc = unsafe { esp_idf_svc::sys::lwip_getpeername(fd, ss.as_mut_ptr().cast(), &mut len) };
+    if rc != 0 {
+        return None;
+    }
+    let mut b = [0u8; 32];
+    for (chunk, w) in b.chunks_mut(4).zip(ss.iter()) {
+        chunk.copy_from_slice(&w.to_ne_bytes());
+    }
+    // lwIP layout: len, family, port (2), then the address: IPv4 at 4,
+    // IPv6 at 8 (after flowinfo). AF_INET is 2, AF_INET6 10.
+    match b[1] {
+        2 => Some(IpAddr::V4(Ipv4Addr::new(b[4], b[5], b[6], b[7]))),
+        10 => {
+            let mut a = [0u8; 16];
+            a.copy_from_slice(&b[8..24]);
+            let v6 = Ipv6Addr::from(a);
+            Some(match v6.to_ipv4_mapped() {
+                Some(v4) => IpAddr::V4(v4),
+                None => IpAddr::V6(v6),
+            })
+        }
+        _ => None,
+    }
+}
+
+fn handle(
+    state: &Mutex<State>,
+    mut req: esp_idf_svc::http::server::Request<&mut EspHttpConnection<'_>>,
+) -> anyhow::Result<()> {
+    let Some(source) = peer(req.connection()) else {
+        req.into_status_response(400)?;
+        return Ok(());
+    };
+    let method = match req.method() {
+        HttpMethod::Get => Method::Get,
+        HttpMethod::Post => Method::Post,
+        _ => Method::Other,
+    };
+    let target = req.uri().to_owned();
+    let host = req.header("Host").map(str::to_owned);
+    let cookie = req.header("Cookie").map(str::to_owned);
+    let origin = req.header("Origin").map(str::to_owned);
+    let length = req
+        .header("Content-Length")
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .unwrap_or(0);
+    if length > MAX_BODY {
+        req.into_response(
+            413,
+            Some("Content Too Large"),
+            &[("Content-Type", "text/plain")],
+        )?
+        .write_all(b"Content too large.\n")?;
+        return Ok(());
+    }
+    let mut body = Vec::with_capacity(if length > 0 { PSRAM_ALLOC } else { 0 });
+    body.resize(length, 0);
+    let mut got = 0;
+    while got < length {
+        let n = req.read(&mut body[got..])?;
+        if n == 0 {
+            break;
+        }
+        got += n;
+    }
+    body.truncate(got);
+    let resp = {
+        let mut guard = state
+            .lock()
+            .map_err(|_| anyhow::anyhow!("web UI state poisoned"))?;
+        let State { ui, backend } = &mut *guard;
+        ui.handle(
+            &Request {
+                method,
+                target: &target,
+                source,
+                host: host.as_deref(),
+                cookie: cookie.as_deref(),
+                origin: origin.as_deref(),
+                body: &body,
+            },
+            backend,
+        )
+    };
+    let mut headers: Vec<(&str, &str)> = Vec::with_capacity(resp.headers.len() + 1);
+    headers.push(("Content-Type", resp.content_type));
+    for (k, v) in &resp.headers {
+        headers.push((k, v.as_str()));
+    }
+    let mut out = req.into_response(resp.status, Some(resp.reason()), &headers)?;
+    out.write_all(resp.body())?;
+    Ok(())
+}
+
+/// Starts the web UI unless the `webui` setting is off. Call after Wi-Fi
+/// and the node are up, from a task with an internal-RAM stack (the main
+/// task): it reads NVS. `board` names the board in the page footer.
+pub fn start(
+    nvs: &EspDefaultNvsPartition,
+    cfg: &DeviceConfig,
+    feed: StatusFeed,
+    board: &'static str,
+) -> anyhow::Result<Option<WebUiServer>> {
+    let stored = load(nvs)?;
+    if !stored.enabled {
+        info!("webui: off (webui = false); turn it on with provision");
+        return Ok(None);
+    }
+    let default_password = stored.admin.is_none();
+    // Checks the accelerated password hash and measures it (about a
+    // quarter of a second, sliced).
+    let kdf = kdf::BoardKdf::start();
+    let ui = WebUi::new(
+        UiConfig {
+            allow_loopback: false,
+            can_restart: true,
+            board,
+            version: env!("CARGO_PKG_VERSION"),
+            page_capacity: PSRAM_ALLOC,
+        },
+        stored.settings,
+        stored.admin.as_deref(),
+    );
+    let state = Arc::new(Mutex::new(State {
+        ui,
+        backend: FirmwareBackend {
+            nvs: nvs.clone(),
+            feed,
+            node_number: cfg.node_number.clone(),
+            callsign: cfg.callsign.clone(),
+            iax_port: cfg.iax_port,
+            kdf,
+        },
+    }));
+    let conf = Configuration {
+        http_port: 80,
+        core: Some(Core::Core0),
+        task_caps: esp_idf_svc::sys::MALLOC_CAP_SPIRAM | esp_idf_svc::sys::MALLOC_CAP_8BIT,
+        stack_size: SERVER_STACK,
+        max_open_sockets: MAX_CONNECTIONS,
+        max_uri_handlers: 3,
+        max_resp_headers: 12,
+        lru_purge_enable: true,
+        uri_match_wildcard: true,
+        ..Configuration::default()
+    };
+    let mut server = EspHttpServer::new(&conf)?;
+    for method in [HttpMethod::Get, HttpMethod::Post, HttpMethod::Head] {
+        let st = state.clone();
+        server.fn_handler("/*", method, move |req| handle(&st, req))?;
+    }
+    info!(
+        "webui: on, port 80, local network only{}",
+        if default_password {
+            "; WARNING: the admin password is the default, change it"
+        } else {
+            ""
+        }
+    );
+    sys::log_heap("after web UI start");
+    Ok(Some(WebUiServer { _server: server }))
+}
