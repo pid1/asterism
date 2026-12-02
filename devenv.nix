@@ -185,9 +185,13 @@ in
       if [ "$provision" = 1 ]; then python tools/provision.py --check; fi
       cargo build --release -p "$crate" "''${cargo_args[@]}"
       out=target/xtensa-esp32s3-espidf/release
+      # The app goes to ota_0; otadata is erased so the bootloader boots
+      # exactly what was flashed (left over from updates, it could name
+      # ota_1 or an aborted image instead).
       espflash flash --non-interactive \
         --bootloader "$out/bootloader.bin" \
         --partition-table partitions.csv \
+        --target-app-partition ota_0 --erase-parts otadata \
         "$out/$crate"
       if [ "$provision" = 1 ]; then python tools/provision.py; fi
     '';

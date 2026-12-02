@@ -53,55 +53,67 @@ impl Slot {
         self.handle.is_some()
     }
 
+    /// This slot's index (0 for `ota_0`).
+    fn index(&self) -> u32 {
+        // SAFETY: `part` is a valid static descriptor.
+        unsafe {
+            (*self.part)
+                .subtype
+                .wrapping_sub(sys::esp_partition_subtype_t_ESP_PARTITION_SUBTYPE_APP_OTA_MIN)
+        }
+    }
+
     /// Before the first write: if `otadata` points at this slot (an update
     /// installed here waits for a restart), erases that entry so the
     /// bootloader goes back to the running slot's, and a half-written slot
     /// is never booted as the pending update. Returns whether an entry was
     /// erased.
     pub fn clear_pending_entry(&self) -> Result<bool, i32> {
-        // SAFETY: plain queries and reads into local, correctly sized
-        // buffers; the otadata partition descriptor is static.
-        unsafe {
-            let od = sys::esp_partition_find_first(
-                sys::esp_partition_type_t_ESP_PARTITION_TYPE_DATA,
-                sys::esp_partition_subtype_t_ESP_PARTITION_SUBTYPE_DATA_OTA,
-                core::ptr::null(),
+        let Some(od) = Otadata::find() else {
+            return Ok(false);
+        };
+        let entries = od.read()?;
+        match slots::entry_to_clear(entries, app_count(), self.index()) {
+            None => Ok(false),
+            Some(i) => od.erase(i).map(|()| true),
+        }
+    }
+
+    /// Before this slot is set as the boot partition: erases an active
+    /// entry that names this slot and, if no valid entry then names the
+    /// running slot, makes one for it (boot partition, marked valid). See
+    /// [`slots::prepare_activation`] for why.
+    fn prepare_otadata(&self) -> Result<(), i32> {
+        let Some(od) = Otadata::find() else {
+            return Ok(());
+        };
+        let Some(running) = running_index() else {
+            return Ok(());
+        };
+        let entries = od.read()?;
+        let p = slots::prepare_activation(entries, app_count(), running, self.index());
+        if let Some(i) = p.erase {
+            log::warn!(
+                "update: otadata entry {i} still named {} although ota_{running} is running; erased so ota_{running} stays the fallback",
+                self.label()
             );
-            if od.is_null() {
-                return Ok(false);
+            od.erase(i)?;
+        }
+        if p.adopt_running {
+            log::warn!("update: no valid otadata entry names the running slot ota_{running}; writing one first");
+            // SAFETY: the running partition is a valid static descriptor.
+            let e =
+                unsafe { sys::esp_ota_set_boot_partition(sys::esp_ota_get_running_partition()) };
+            if e != sys::ESP_OK {
+                return Err(e);
             }
-            let mut raw: [sys::esp_ota_select_entry_t; 2] = core::mem::zeroed();
-            for (i, e) in raw.iter_mut().enumerate() {
-                let r = sys::esp_partition_read(
-                    od,
-                    i * OTADATA_SECTOR,
-                    (e as *mut sys::esp_ota_select_entry_t).cast(),
-                    core::mem::size_of::<sys::esp_ota_select_entry_t>(),
-                );
-                if r != sys::ESP_OK {
-                    return Err(r);
-                }
-            }
-            let entries = [0, 1].map(|i| OtaEntry {
-                seq: raw[i].ota_seq,
-                valid: sys::bootloader_common_ota_select_valid(&raw[i]),
-            });
-            let count = u32::from(sys::esp_ota_get_app_partition_count());
-            let target = (*self.part)
-                .subtype
-                .wrapping_sub(sys::esp_partition_subtype_t_ESP_PARTITION_SUBTYPE_APP_OTA_MIN);
-            match slots::entry_to_clear(entries, count, target) {
-                None => Ok(false),
-                Some(i) => {
-                    let r = sys::esp_partition_erase_range(od, i * OTADATA_SECTOR, OTADATA_SECTOR);
-                    if r == sys::ESP_OK {
-                        Ok(true)
-                    } else {
-                        Err(r)
-                    }
-                }
+            // SAFETY: plain call; marks the (now active) running entry valid.
+            let e = unsafe { sys::esp_ota_mark_app_valid_cancel_rollback() };
+            if e != sys::ESP_OK {
+                return Err(e);
             }
         }
+        Ok(())
     }
 
     /// Writes the next bytes of the image (opening the slot first if
@@ -143,13 +155,33 @@ impl Slot {
         if e != sys::ESP_OK {
             return Err(e);
         }
+        // Make sure an entry for the running slot survives, so a new image
+        // that fails is rolled back to it (slots::prepare_activation).
+        self.prepare_otadata()?;
         // SAFETY: valid partition holding a validated image.
         let e = unsafe { sys::esp_ota_set_boot_partition(self.part) };
-        if e == sys::ESP_OK {
-            Ok(())
-        } else {
-            Err(e)
+        if e != sys::ESP_OK {
+            return Err(e);
         }
+        // The invariant: a valid entry still names the running slot, so a
+        // failing new image is rolled back to it. If not, undo the switch
+        // rather than leave a board that could only boot the new image.
+        if let (Some(od), Some(running)) = (Otadata::find(), running_index()) {
+            let entries = od.read()?;
+            if !slots::fallback_intact(entries, app_count(), running) {
+                log::error!(
+                    "update: after selecting {}, no otadata entry names the running ota_{running}; switching back and refusing the install",
+                    self.label()
+                );
+                // SAFETY: as in prepare_otadata.
+                unsafe {
+                    sys::esp_ota_set_boot_partition(sys::esp_ota_get_running_partition());
+                    sys::esp_ota_mark_app_valid_cancel_rollback();
+                }
+                return Err(sys::ESP_ERR_INVALID_STATE);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -193,6 +225,79 @@ pub fn running_label() -> Option<String> {
                 .to_string_lossy()
                 .into_owned()
         })
+    }
+}
+
+/// The number of OTA app slots.
+fn app_count() -> u32 {
+    // SAFETY: plain query.
+    u32::from(unsafe { sys::esp_ota_get_app_partition_count() })
+}
+
+/// The running slot's index (0 for `ota_0`), if it is an OTA slot.
+fn running_index() -> Option<u32> {
+    // SAFETY: plain query; static descriptor.
+    unsafe {
+        let p = sys::esp_ota_get_running_partition();
+        if p.is_null() {
+            return None;
+        }
+        let i = (*p)
+            .subtype
+            .wrapping_sub(sys::esp_partition_subtype_t_ESP_PARTITION_SUBTYPE_APP_OTA_MIN);
+        (i < 16).then_some(i)
+    }
+}
+
+/// The `otadata` partition: two entries, one flash sector each.
+struct Otadata(*const sys::esp_partition_t);
+
+impl Otadata {
+    fn find() -> Option<Otadata> {
+        // SAFETY: plain query; descriptors are static.
+        let od = unsafe {
+            sys::esp_partition_find_first(
+                sys::esp_partition_type_t_ESP_PARTITION_TYPE_DATA,
+                sys::esp_partition_subtype_t_ESP_PARTITION_SUBTYPE_DATA_OTA,
+                core::ptr::null(),
+            )
+        };
+        (!od.is_null()).then_some(Otadata(od))
+    }
+
+    /// Both entries, with ESP-IDF's own validity check (sequence set, CRC,
+    /// state neither invalid nor aborted).
+    fn read(&self) -> Result<[OtaEntry; 2], i32> {
+        // SAFETY: reads into local, correctly sized buffers.
+        unsafe {
+            let mut raw: [sys::esp_ota_select_entry_t; 2] = core::mem::zeroed();
+            for (i, e) in raw.iter_mut().enumerate() {
+                let r = sys::esp_partition_read(
+                    self.0,
+                    i * OTADATA_SECTOR,
+                    (e as *mut sys::esp_ota_select_entry_t).cast(),
+                    core::mem::size_of::<sys::esp_ota_select_entry_t>(),
+                );
+                if r != sys::ESP_OK {
+                    return Err(r);
+                }
+            }
+            Ok([0, 1].map(|i| OtaEntry {
+                seq: raw[i].ota_seq,
+                valid: sys::bootloader_common_ota_select_valid(&raw[i]),
+            }))
+        }
+    }
+
+    fn erase(&self, i: usize) -> Result<(), i32> {
+        // SAFETY: erases one sector inside the otadata partition.
+        let r =
+            unsafe { sys::esp_partition_erase_range(self.0, i * OTADATA_SECTOR, OTADATA_SECTOR) };
+        if r == sys::ESP_OK {
+            Ok(())
+        } else {
+            Err(r)
+        }
     }
 }
 
