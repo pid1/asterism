@@ -364,7 +364,13 @@ def read_nvs(offset: int, size: int, port: str | None, flasher: str, out: Path) 
         if port:
             cmd += ["--port", port]
         cmd += [hex(offset), hex(size), str(out)]
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    # Under the port lock as well: espflash run while a monitor holds the
+    # port fails, and on the E290 it left the chip in download mode.
+    try:
+        with PortLock(ports_for(port), "provision", check_open=True):
+            r = subprocess.run(cmd, capture_output=True, text=True)
+    except PortBusy as e:
+        raise ProvisionError(str(e)) from None
     if r.returncode != 0 or not out.exists():
         raise ProvisionError(
             f"could not read the board's NVS partition to keep its web UI admin password ({flasher} exit {r.returncode}). "
