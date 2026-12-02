@@ -34,6 +34,9 @@ import sys
 import zlib
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from portlock import PortBusy, PortLock, ports_for  # noqa: E402
+
 FIRMWARE = Path(__file__).resolve().parent.parent
 PARTITIONS = FIRMWARE / "partitions.csv"
 LABEL = "phrases"
@@ -160,7 +163,14 @@ def run(cmd: list[str], dry_run: bool) -> None:
     print(" ".join(cmd))
     if dry_run:
         return
-    r = subprocess.run(cmd)
+    # One user of the port at a time: a monitor reading the port would stall
+    # the flasher (portlock.py).
+    port = cmd[cmd.index("--port") + 1] if "--port" in cmd else None
+    try:
+        with PortLock(ports_for(port), "flash-phrases", check_open=True):
+            r = subprocess.run(cmd)
+    except PortBusy as e:
+        raise PhrasesError(str(e)) from None
     if r.returncode != 0:
         raise PhrasesError(f"{cmd[0]} failed (exit {r.returncode})")
 

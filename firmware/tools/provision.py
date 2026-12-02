@@ -72,6 +72,9 @@ import sys
 import tempfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from portlock import PortBusy, PortLock, ports_for  # noqa: E402
+
 FIRMWARE = Path(__file__).resolve().parent.parent
 DEFAULT_SECRETS = FIRMWARE / "secrets.toml"
 PARTITIONS = FIRMWARE / "partitions.csv"
@@ -361,7 +364,13 @@ def read_nvs(offset: int, size: int, port: str | None, flasher: str, out: Path) 
         if port:
             cmd += ["--port", port]
         cmd += [hex(offset), hex(size), str(out)]
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    # Under the port lock as well: espflash run while a monitor holds the
+    # port fails, and on the E290 it left the chip in download mode.
+    try:
+        with PortLock(ports_for(port), "provision", check_open=True):
+            r = subprocess.run(cmd, capture_output=True, text=True)
+    except PortBusy as e:
+        raise ProvisionError(str(e)) from None
     if r.returncode != 0 or not out.exists():
         raise ProvisionError(
             f"could not read the board's NVS partition to keep its web UI admin password ({flasher} exit {r.returncode}). "
@@ -994,7 +1003,13 @@ def flash_image(image: Path, offset: int, port: str | None, flasher: str) -> Non
         if port:
             cmd += ["--port", port]
         cmd += [hex(offset), str(image)]
-    r = subprocess.run(cmd)
+    # One user of the port at a time: a monitor reading the port would stall
+    # the flasher (portlock.py).
+    try:
+        with PortLock(ports_for(port), "provision", check_open=True):
+            r = subprocess.run(cmd)
+    except PortBusy as e:
+        raise ProvisionError(str(e)) from None
     if r.returncode != 0:
         raise ProvisionError(f"{flasher} failed to write the NVS image (exit {r.returncode})")
 

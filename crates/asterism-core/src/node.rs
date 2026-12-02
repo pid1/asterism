@@ -526,8 +526,12 @@ pub struct NodeCounters {
     pub rate_limited: u64,
     /// NEWs dropped because too many calls were not yet Up.
     pub pending_full: u64,
-    /// NEWs dropped because the source is blocked after failed logins.
+    /// NEWs dropped because their source is blocked after failed logins
+    /// (each re-sent NEW counts, so one blocked client usually adds several).
     pub blocked: u64,
+    /// Times a source (an IPv4 address or an IPv6 /64) was blocked after
+    /// failed logins.
+    pub sources_blocked: u64,
     /// Failed authentications.
     pub auth_failures: u64,
     /// Events dropped because the queue was full.
@@ -1432,6 +1436,7 @@ impl<A: Auth> Node<A> {
         e.level += 1;
         if e.level >= limit {
             e.blocked_until = now_ms.saturating_add(window);
+            self.counters.sources_blocked += 1;
             e.level = 0;
             e.since = now_ms;
         }

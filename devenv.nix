@@ -185,7 +185,9 @@ in
       if [ "$provision" = 1 ]; then python tools/provision.py --check; fi
       cargo build --release -p "$crate" "''${cargo_args[@]}"
       out=target/xtensa-esp32s3-espidf/release
-      espflash flash --non-interactive \
+      # Under the port lock: refuses while `monitor` (or anything else) has
+      # the port open, instead of stalling (portlock.py, #62).
+      python tools/portlock.py run --purpose flash -- espflash flash --non-interactive \
         --bootloader "$out/bootloader.bin" \
         --partition-table partitions.csv \
         "$out/$crate"

@@ -303,7 +303,7 @@ impl Running {
         if let Some(snap) = &st.snapshot {
             let c = &snap.counters;
             info!(
-                "status: {} legs up, {} calls ({} pending), max retransmit queue {}; datagrams {} parse errors {} tokens {} bad tokens {} rate limited {} auth failures {} blocked {}; config problems {}",
+                "status: {} legs up, {} calls ({} pending), max retransmit queue {}; datagrams {} parse errors {} tokens {} bad tokens {} rate limited {} auth failures {} sources blocked {} (NEWs dropped {}); config problems {}",
                 snap.legs.len(),
                 snap.calls,
                 snap.pending,
@@ -314,6 +314,7 @@ impl Running {
                 c.bad_tokens,
                 c.rate_limited,
                 c.auth_failures,
+                c.sources_blocked,
                 c.blocked,
                 snap.config_problems,
             );

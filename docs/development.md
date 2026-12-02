@@ -55,7 +55,7 @@ toolchain from scratch, delete `firmware/.embuild` and `firmware/target`.
 | `flash [board] [--no-provision] [cargo options]` | Builds, flashes bootloader, `partitions.csv` and the app with espflash, then runs `provision`. `--no-provision` flashes the app only. `board` as for `build-firmware`; other options (such as `--features display`) go to cargo |
 | `provision` | `firmware/tools/provision.py`: writes the settings from `firmware/secrets.toml` (asking for missing ones on a terminal) into the `nvs` partition with `espflash write-bin` (or esptool). `--secrets PATH`, `--port P`, `--check`, `--flasher`, `--reset-admin-password` (otherwise it reads the board's NVS first and keeps the web UI admin password unless `web_admin_password` sets one). It also compares the board's settings with the file's and names, without values, what writing would discard; it asks on a terminal, `--yes` skips the question, and without a terminal it refuses unless `--yes`. `--export FILE` saves the board's non-secret settings in `secrets.toml` form. Also runs without devenv from a virtual environment with `firmware/tools/requirements-provision.txt` |
 | `flash-phrases <bank>` | `firmware/tools/flash_phrases.py`: checks an announcement phrase bank (magic, version, CRC-32, fits) and writes it at the `phrases` partition's offset with `espflash write-bin` (or esptool); nothing else on the board changes. `--erase` erases the partition, `--where` prints offset and size, `--dry-run` prints the command only, `--port P`, `--flasher`. A synthetic test bank (tones, not speech): `cargo run -p asterism-plugin-announce --example phrasebank -- synth-bank test-bank.bin`. Also runs without devenv (standard library plus espflash or esptool) |
-| `monitor` | Shows the board's serial output without restarting it (`firmware/tools/monitor.py`); `--reset` restarts it through `espflash reset` first, so the output starts with the boot log. `--seconds N` stops after N seconds, `--log FILE` saves a copy, `--port P` picks the port. Ctrl+C quits |
+| `monitor` | Shows the board's serial output without restarting it (`firmware/tools/monitor.py`); `--reset` restarts it through `espflash reset` first, so the output starts with the boot log. `--seconds N` stops after N seconds, `--log FILE` saves a copy, `--port P` picks the port. Ctrl+C quits. Holds the port lock while it runs, so `flash`, `provision` and `flash-phrases` refuse instead of stalling (see Serial console) |
 
 Run any of them without entering the shell with `devenv shell -- <command>`.
 
@@ -201,10 +201,26 @@ dead several times on macOS: the bootloader's log ran to `boot: Disabling RNG
 early entropy source...`, nothing followed, and the port answered nothing
 more (no console, no reset, no flashing) until the board was unplugged, while
 the node itself kept running. Ten `espflash reset` cycles and ten
-attach/detach cycles of the new `monitor` did not reproduce it (#62; the
-cause is not known). `espflash monitor` is not used either: on macOS it
+attach/detach cycles of the new `monitor` did not reproduce it, but it has
+since followed two espflash resets about 2 s apart, so keep resets few and
+at least 10 s apart (#62; the cause is not known). `espflash monitor` is not
+used either: on macOS it
 leaves DTR asserted, which restarts the ESP32-S3 into its ROM download mode
 (`boot:0x0 (DOWNLOAD(USB/UART0))`, "waiting for download").
+**One tool on the port at a time.** macOS lets two processes open the
+port. If `monitor` is reading it while espflash writes to the board, espflash
+stalls, because the monitor takes the replies espflash waits for (one
+`flash` sat for over an hour). So `monitor` holds an advisory lock on the
+port for as long as it runs (`firmware/tools/portlock.py`: `flock` on
+`$TMPDIR/asterism-port-<port>.lock`, released when the process exits, even
+on a crash), and `flash`, `provision` and `flash-phrases` take the same lock while
+espflash runs. A tool that finds the port taken refuses at once and names the holder,
+for example `provision: error: /dev/cu.usbmodem1101 is in use by monitor
+(pid 4242). Stop it first (Ctrl+C in its terminal), then try again.` Before
+writing, `flash` and `provision` also ask `lsof` whether any other process
+(`screen`, a monitor started some other way) has the port open. Stop the
+monitor, flash, then start it again.
+
 The cost is that backtraces are not decoded; decode one with
 `xtensa-esp32s3-elf-addr2line` from `firmware/.embuild` against
 `firmware/target/xtensa-esp32s3-espidf/release/asterism-<board>`.
