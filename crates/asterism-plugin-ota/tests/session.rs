@@ -45,7 +45,18 @@ fn app_image(len: usize, chip: u16) -> Vec<u8> {
     img[0] = 0xE9;
     img[1] = 5;
     img[12..14].copy_from_slice(&chip.to_le_bytes());
+    set_image_version(&mut img, "0.0.0");
     img
+}
+
+/// Writes an app descriptor (magic word and version) where ESP-IDF puts it.
+fn set_image_version(img: &mut [u8], v: &str) {
+    if img.len() < 80 {
+        return;
+    }
+    img[32..36].copy_from_slice(&0xABCD_5432u32.to_le_bytes());
+    img[48..80].fill(0);
+    img[48..48 + v.len()].copy_from_slice(v.as_bytes());
 }
 
 fn package_with(
@@ -55,6 +66,11 @@ fn package_with(
     image: &[u8],
     declared: Option<u32>,
 ) -> Vec<u8> {
+    // The image says it is the version it is signed as (a release build's
+    // app descriptor carries the crate version).
+    let mut image = image.to_vec();
+    set_image_version(&mut image, version);
+    let image = &image[..];
     let sha: [u8; 32] = Sha256::digest(image).into();
     let m = Manifest::new(
         board,
@@ -111,7 +127,8 @@ fn upload(
 
 #[test]
 fn good_signature_installs_and_writes_exactly_the_image() {
-    let img = app_image(20_000, 9);
+    let mut img = app_image(20_000, 9);
+    set_image_version(&mut img, "0.3.0");
     for chunk in [1, 7, 183, 184, 185, 4096, 1 << 20] {
         let mut slot = Slot::default();
         let v = run(
@@ -657,4 +674,71 @@ fn a_pending_update_is_replaced_only_on_an_admins_confirmation() {
             Err(Refusal::NotAllowedHere)
         );
     }
+}
+
+#[test]
+fn the_image_must_be_the_version_its_manifest_signs() {
+    // One image (it says 0.1.0) signed as 0.3.1: refused before any write,
+    // so the version checked against the running one is the version that
+    // will run.
+    let mut img = app_image(5000, 9);
+    set_image_version(&mut img, "0.1.0");
+    let sha: [u8; 32] = Sha256::digest(&img).into();
+    let m = Manifest::new(
+        BOARD,
+        &Version::parse("0.3.1").unwrap(),
+        img.len() as u32,
+        &sha,
+        &public_key_for(&OWN_SEED),
+    )
+    .unwrap()
+    .sign(&OWN_SEED);
+    let mut p = m.as_bytes().to_vec();
+    p.extend_from_slice(&img);
+    let mut slot = Slot::default();
+    let e = upload(&p, Options::default(), &mut slot).unwrap_err();
+    assert_eq!(
+        e,
+        Error::VersionMismatch {
+            manifest: Version::parse("0.3.1").unwrap(),
+            image: "0.1.0".into()
+        }
+    );
+    assert!(e.to_string().contains("signed as version 0.3.1"), "{e}");
+    assert!(
+        e.to_string().contains("image inside it is version 0.1.0"),
+        "{e}"
+    );
+    assert!(slot.data.is_empty());
+    // An image with no app descriptor has no version of its own: refused.
+    let mut img = app_image(5000, 9);
+    img[32..36].fill(0);
+    let sha: [u8; 32] = Sha256::digest(&img).into();
+    let m = Manifest::new(
+        BOARD,
+        &Version::parse("0.3.1").unwrap(),
+        5000,
+        &sha,
+        &public_key_for(&OWN_SEED),
+    )
+    .unwrap()
+    .sign(&OWN_SEED);
+    let mut p = m.as_bytes().to_vec();
+    p.extend_from_slice(&img);
+    assert!(matches!(
+        upload(&p, Options::default(), &mut Slot::default()),
+        Err(Error::Header(
+            asterism_plugin_ota::image::HeaderError::NoAppDescriptor
+        ))
+    ));
+    // A bare image (override) reports the version its descriptor holds.
+    let mut bare = app_image(5000, 9);
+    set_image_version(&mut bare, "0.1.7");
+    let both = Options {
+        allow_unsigned: true,
+        allow_older: true,
+        replace_pending: false,
+    };
+    let v = upload(&bare, both, &mut Slot::default()).unwrap();
+    assert_eq!(v.accepted.version.unwrap().as_str(), "0.1.7");
 }

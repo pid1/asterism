@@ -137,6 +137,14 @@ fn image_and_version(a: &Args) -> Res<(Vec<u8>, Version, String)> {
     // The same header check a board runs before writing.
     asterism_plugin_ota::image::check_header(&image, CHIP_ID_ESP32S3)
         .map_err(|e| format!("--image: {e}"))?;
+    // A board refuses a package whose image says it is another version.
+    let own =
+        asterism_plugin_ota::image::app_version(&image).map_err(|e| format!("--image: {e}"))?;
+    if Version::parse(own).ok() != Some(version) {
+        return Err(format!(
+            "--image says it is version {own}, not --version {version}: sign each build only as its own version"
+        ));
+    }
     if image.len() as u64 > u64::from(SLOT_SIZE) {
         return Err(format!(
             "--image is {} bytes, the slot holds {SLOT_SIZE}",

@@ -20,6 +20,9 @@ use std::time::Duration;
 use asterism_platform_esp32::config::DeviceConfig;
 use asterism_platform_esp32::{sys, wifi, Running};
 use asterism_plugin_ota_esp32::{BootCheck, Ota, OtaSetup};
+
+// The app descriptor carries the crate version, which signed updates check.
+asterism_plugin_ota_esp32::app_desc!();
 use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::gpio::PinDriver;
 use esp_idf_svc::hal::peripherals::Peripherals;
