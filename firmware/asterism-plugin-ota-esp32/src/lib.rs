@@ -47,7 +47,7 @@
 //! No thread runs while nothing is happening: the self-test, the one-shot
 //! trigger and the auto-update timer run from the main task's once-a-second
 //! hook ([`Ota::each_second`]). An update runs on a transient `ota` thread
-//! (core 0, priority 3, 12 KB stack in internal RAM, as flash writes
+//! (core 0, priority 3, 16 KB stack in internal RAM, as flash writes
 //! require) that exits when the update ends. Image bytes are written in
 //! 4 KB pieces, one sector erase at a time. No call or link is up while
 //! they are (see the maintenance lock above): an erase stalls the other
@@ -93,6 +93,18 @@ const CONFIG_NAMESPACE: &str = asterism_platform_esp32::config::NAMESPACE;
 const PIECE: usize = 4096;
 /// How long an upload may go quiet before it is abandoned.
 const UPLOAD_IDLE: Duration = Duration::from_secs(60);
+/// The `ota` thread's stack, in internal RAM (flash writes need it there).
+///
+/// The deepest path is the Ed25519 check of the manifest, which runs from
+/// the first chunk: `run_job` → `Session::feed` → `Manifest::verify` →
+/// `verify_strict` → `vartime_double_base_mul` (3.9 KB frame) →
+/// `NafLookupTable5::from` (2 KB), about 8.5 KB of Rust frames on the
+/// Xtensa build (`-Z emit-stack-sizes`), plus the thread start, logging and
+/// the task's context save area. 12 KB left too little: a board overflowed
+/// it on an upload. 16 KB leaves about 6 KB spare by that count; the
+/// actual least free stack is logged after every update and shown on the
+/// status line (`ota`).
+pub const OTA_STACK: usize = 16 * 1024;
 /// The longest an update may hold the maintenance lock (and keep new
 /// calls out): the fetch deadline, for uploads too.
 const UPDATE_DEADLINE: Duration = Duration::from_millis(fetch::DOWNLOAD_DEADLINE_MS);
@@ -395,6 +407,18 @@ fn run_job(
     guard: Guard<'static>,
 ) {
     let result = run_job_inner(inner, source, gate, options, input);
+    // The deepest point is behind us (signature check, flash writes,
+    // verification or its failure): record how much stack was left.
+    psys::record_stack_high_water(psys::StackSlot::Ota);
+    info!(
+        "update: ota thread least free stack {} of {OTA_STACK} bytes ({})",
+        psys::stack_free_now(),
+        match &result {
+            Ok(Some(_)) => "installed",
+            Ok(None) => "nothing to install",
+            Err(_) => "stopped",
+        }
+    );
     // New calls and links are let in again.
     drop(guard);
     let restart = match &result {
@@ -444,7 +468,10 @@ fn run_job_inner(
     );
     let session =
         Session::new(inner.policy(source, options, slot_size), gate).map_err(OtaError::Update)?;
-    let mut job = Job {
+    // On the heap: the session (manifest, header and hash state) and the
+    // writer stay out of this thread's stack, which the signature check
+    // needs.
+    let mut job = Box::new(Job {
         inner,
         session,
         writer: Writer {
@@ -453,7 +480,7 @@ fn run_job_inner(
             total: None,
         },
         error: None,
-    };
+    });
     let deadline = Instant::now() + UPDATE_DEADLINE;
     match input {
         Input::Upload(rx) => loop {
@@ -470,7 +497,7 @@ fn run_job_inner(
                     }
                 }
                 Ok(Msg::Finish(reply)) => {
-                    let r = job.finish();
+                    let r = (*job).finish();
                     let _ = reply.send(r.clone());
                     return r.map(Some);
                 }
@@ -487,8 +514,13 @@ fn run_job_inner(
         Input::Fetch { url, redirects } => {
             inner.set_phase(Phase::Checking);
             info!("update: fetching from {}", http::host_of(&url));
-            http::get(&url, redirects, fetch::max_package_len(slot_size), &mut job)
-                .map_err(|e| OtaError::Failed(format!("{e:#}")))?;
+            http::get(
+                &url,
+                redirects,
+                fetch::max_package_len(slot_size),
+                &mut *job,
+            )
+            .map_err(|e| OtaError::Failed(format!("{e:#}")))?;
             match job.error.take() {
                 Some(Error::NotNewer { running, image }) => {
                     info!("update: the latest release is {image}; running {running}: up to date");
@@ -496,7 +528,7 @@ fn run_job_inner(
                     Ok(None)
                 }
                 Some(e) => Err(OtaError::Update(e)),
-                None => job.finish().map(Some),
+                None => (*job).finish().map(Some),
             }
         }
     }
@@ -708,7 +740,7 @@ impl Ota {
                 priority: 3,
                 // Internal RAM: flash writes need it. TLS (mbedTLS buffers
                 // in PSRAM) and the Ed25519 check run on this stack too.
-                stack: 12 * 1024,
+                stack: OTA_STACK,
                 stack_in: StackIn::Internal,
             },
             move || run_job(&inner, source, gate, options, input, guard),
