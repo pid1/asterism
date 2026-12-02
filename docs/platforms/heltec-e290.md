@@ -26,6 +26,7 @@ The reference board for Asterism's first version. Firmware crate:
 | Calls from the internet through a port forward | Verified once (the login above) |
 | AllStarLink DNS node lookup (TXT over UDP, 32-entry TTL cache) | Verified on hardware |
 | DTMF commands `*1`, `*2`, `*3`, `*70` from the test client (`test_may_command`) | Verified on hardware (`*76` in host tests only) |
+| Announcements (`*70` status, links up, down and failed; `announce`, `announce_mode`) | Verified on hardware 2026-12-01: audience `local` (the requesting client and the node's clients hear them, a linked node hears nothing); tones and CW with no phrase bank in flash; a synthetic test bank written with `flash-phrases` plays instead. **No voice phrase bank is shipped** (the clips are not recorded yet), so real boards play tones and CW |
 | Client accounts (`[[client]]`, NVS `cl0_*` to `cl7_*`), per-client `may_command`, revocation | **Not yet run on hardware.** Firmware builds; decoding and checks unit-tested on the host (`asterism-device-config`), CLI-03 against `asterism-host` |
 | Inbound node lists (`inbound_allow`, `inbound_deny`) | **Not yet run on hardware.** Unit-tested on the host; the same `asl-node` plugin as `asterism-host` |
 | Outbound node link to an ASL3 3.10.9 node, transceive and monitor | Verified on hardware |

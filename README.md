@@ -60,7 +60,8 @@ Today:
   or failing, as tones and CW (20 WPM), only to the client that asked or the
   clients on the node by default, and never over anyone talking. Spoken
   announcements need a phrase bank of recorded words, which is not shipped
-  yet.
+  yet (the phrase-bank partition and `flash-phrases` work; tones and CW
+  verified on an E290).
 - **Keeps credentials out of the firmware.** Wi-Fi and the node password are
   written to the board's flash at install time; the image is the same for
   everyone. (That storage is not encrypted yet.)
