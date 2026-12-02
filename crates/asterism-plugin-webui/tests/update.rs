@@ -667,5 +667,9 @@ fn a_second_upload_while_one_streams_is_refused_unread() {
     assert!(!streamed, "refused before the body is read");
     assert_eq!(r.status, 409);
     assert!(text(&r).contains("already being uploaded"), "{}", text(&r));
-    assert_eq!(log.borrow().began.len(), before, "the updater was not asked");
+    assert_eq!(
+        log.borrow().began.len(),
+        before,
+        "the updater was not asked"
+    );
 }
