@@ -296,10 +296,13 @@ and why. The page offers:
   replace it. The upload runs on its own worker (ESP-IDF's async request
   API), not on the web server's task, so pages keep loading while it
   streams, and a second upload started meanwhile is answered at once (409,
-  "an update is already being uploaded or fetched"). A refused upload's
-  answer is sent first; what the browser is still sending is then read and
-  discarded (at most one upload's size, 30 s) before the connection is
-  closed.
+  "an update is already being uploaded or fetched"). Everything that needs
+  no body (login, CSRF token, password gate, size, another update running
+  or waiting) is checked before the body: a refused request is answered at
+  once and its connection closed without reading the body (a client still
+  sending may see the connection reset after the answer). An accepted
+  upload that stops early is answered first, then at most 64 KB (2 s) of
+  what is still in flight is read before the connection is closed.
 - **Fetch and install**: the latest release from GitHub, with an "install
   it even if it is older" box.
 - **Automatic updates**: on or off, with what it contacts. Takes effect at

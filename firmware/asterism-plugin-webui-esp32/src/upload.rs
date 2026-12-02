@@ -11,11 +11,29 @@
 //! server task goes on serving pages and answering a second upload with
 //! 409 "an update is already being uploaded" (before reading its body).
 //!
-//! Workers: at most [`MAX_WORKERS`] at once (one upload and one refusal);
-//! more are answered 503 at once. Each has a PSRAM stack (it never touches
-//! flash: the `ota` thread writes the slot), so the internal RAM a worker
-//! costs is its task control block (about 350 B) and the async copy of the
-//! request (about 1 KB of headers and bookkeeping, freed when it ends).
+//! The request is checked on the server task first (session, CSRF, the
+//! password gate, size, another update running or pending: none of it
+//! needs the body). A refused request is answered there and its connection
+//! is shut for reading and closed, so nothing is left for the server to
+//! read. That matters: when a handler returns with body bytes unread,
+//! ESP-IDF's `httpd_req_delete` reads and discards them on the server task,
+//! 32 bytes per `recv` (`CONFIG_HTTPD_PURGE_BUF_LEN`), until the declared
+//! length has arrived. A refused 1.8 MB upload from a fast LAN client kept
+//! the server task (priority 5, CPU 0) busy long enough to starve IDLE0 and
+//! trip the task watchdog; an unauthenticated client could do it.
+//!
+//! Only an accepted upload goes to the worker: at most [`MAX_WORKERS`] (one)
+//! at a time, more are answered 503 on the spot. The worker has a PSRAM
+//! stack (it never touches flash: the `ota` thread writes the slot), so the
+//! internal RAM it costs is its task control block (about 350 B) and the
+//! async copy of the request (about 1 KB), freed when it ends. When the
+//! upload stops early (refused manifest, failure), the worker answers, then
+//! reads at most [`DRAIN_BYTES`] more or for [`DRAIN_TIME`] (blocking
+//! reads, each with the server's 5 s timeout), then shuts the connection for
+//! reading and closes it. That is enough for the data already in flight
+//! from a browser, so the answer arrives before the connection closes; a
+//! client that keeps sending past it sees the connection reset after the
+//! answer.
 
 use std::ffi::{CStr, CString};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -32,14 +50,16 @@ use log::{info, warn};
 
 use crate::State;
 
-/// Upload workers at once.
-pub const MAX_WORKERS: usize = 2;
+/// Upload workers at once: one accepted upload.
+pub const MAX_WORKERS: usize = 1;
 /// A worker's stack (PSRAM): the request checks, JSON and the read loop.
 const WORKER_STACK: usize = 10 * 1024;
-/// Most body bytes discarded after a refusal: one full upload.
-const DRAIN_MAX: usize = 4 * 1024 * 1024;
-/// Longest spent discarding them (after the reply has been sent).
-const DRAIN_TIME: Duration = Duration::from_secs(30);
+/// Most body bytes a worker reads and discards after answering an upload
+/// that stopped early: about one TCP window, what a client already has in
+/// flight when the answer goes out.
+pub const DRAIN_BYTES: usize = 64 * 1024;
+/// Longest a worker spends on that.
+pub const DRAIN_TIME: Duration = Duration::from_secs(2);
 
 static WORKERS: AtomicUsize = AtomicUsize::new(0);
 
@@ -157,15 +177,32 @@ fn busy_reply(req: *mut sys::httpd_req_t, status: &CStr, msg: &str) {
     }
 }
 
-/// Asks the server to close this connection once the reply is out.
+/// Ends the connection after the reply: shut for reading (lwIP then
+/// discards whatever else arrives and `recv` returns 0, so ESP-IDF's
+/// leftover-body purge stops at once instead of reading the rest 32 bytes at
+/// a time), then the server closes it.
 fn close(req: *mut sys::httpd_req_t) {
     // SAFETY: the request is live; the close is queued to the server task.
     unsafe {
         let fd = sys::httpd_req_to_sockfd(req);
         if fd >= 0 {
+            sys::lwip_shutdown(fd, sys::SHUT_RD as i32);
             sys::httpd_sess_trigger_close((*req).handle, fd);
         }
     }
+}
+
+/// Answers on the server task and ends the connection: nothing is read.
+fn refuse_now(req: *mut sys::httpd_req_t, resp: &Response, started: Instant) {
+    if let Err(e) = send(req, resp) {
+        warn!("webui: firmware upload reply not sent (error {e})");
+    }
+    close(req);
+    info!(
+        "webui: firmware upload refused {} after {} ms, body not read",
+        resp.status,
+        started.elapsed().as_millis()
+    );
 }
 
 /// Reads up to `buf.len()` body bytes; `None` on error, timeout or end.
@@ -207,13 +244,47 @@ pub unsafe extern "C" fn entry(req: *mut sys::httpd_req_t) -> sys::esp_err_t {
         // SAFETY: plain field of the live request.
         length: unsafe { (*req).content_len },
     };
+    let started = Instant::now();
+    // Checked here, on the server task: none of it needs the body.
+    let declared = (head.length > 0).then_some(head.length as u64);
+    let authorized = match state.lock() {
+        Ok(mut guard) => {
+            let State { ui, backend } = &mut *guard;
+            let r = Request {
+                method: Method::Post,
+                target: &head.target,
+                source: head.source,
+                host: head.host.as_deref(),
+                cookie: head.cookie.as_deref(),
+                origin: head.origin.as_deref(),
+                body: &[],
+            };
+            ui.authorize_upload(&r, head.csrf.as_deref(), declared, backend)
+                .map(|g| (g, backend.updater.clone()))
+        }
+        Err(_) => {
+            busy_reply(
+                req,
+                c"500 Internal Server Error",
+                "Not installed: the web UI failed.",
+            );
+            return sys::ESP_OK;
+        }
+    };
+    let (grant, updater) = match authorized {
+        Ok(ok) => ok,
+        Err(resp) => {
+            refuse_now(req, &resp, started);
+            return sys::ESP_OK;
+        }
+    };
     if WORKERS.fetch_add(1, Ordering::AcqRel) >= MAX_WORKERS {
         WORKERS.fetch_sub(1, Ordering::AcqRel);
-        warn!("webui: firmware upload refused: {MAX_WORKERS} uploads already being handled");
+        warn!("webui: firmware upload refused: an upload is already being handled");
         busy_reply(
             req,
-            c"503 Service Unavailable",
-            "Not installed: the node is already handling uploads. Wait for them to finish, then try again.",
+            c"409 Conflict",
+            "Not installed: an update is already being uploaded. Wait for it to finish, then try again.",
         );
         return sys::ESP_OK;
     }
@@ -239,7 +310,7 @@ pub unsafe extern "C" fn entry(req: *mut sys::httpd_req_t) -> sys::esp_err_t {
         },
         move || {
             let job = job;
-            work(&state, job.0, head);
+            work(&state, job.0, head, grant, updater, started);
             // SAFETY: the worker owns the copy and is done with it.
             unsafe { sys::httpd_req_async_handler_complete(job.0) };
             WORKERS.fetch_sub(1, Ordering::AcqRel);
@@ -259,34 +330,38 @@ pub unsafe extern "C" fn entry(req: *mut sys::httpd_req_t) -> sys::esp_err_t {
     sys::ESP_OK
 }
 
-/// One upload, on a worker: checked before its first byte, streamed into
-/// the update service, answered as soon as the outcome is known, then the
-/// unread rest of the body is discarded (bounded) and the connection closed.
-fn work(state: &Mutex<State>, req: *mut sys::httpd_req_t, head: Head) {
-    let started = Instant::now();
-    let declared = (head.length > 0).then_some(head.length as u64);
-    let authorized = match state.lock() {
-        Ok(mut guard) => {
-            let State { ui, backend } = &mut *guard;
-            let r = Request {
-                method: Method::Post,
-                target: &head.target,
-                source: head.source,
-                host: head.host.as_deref(),
-                cookie: head.cookie.as_deref(),
-                origin: head.origin.as_deref(),
-                body: &[],
-            };
-            Some(
-                ui.authorize_upload(&r, head.csrf.as_deref(), declared, backend)
-                    .map(|g| (g, backend.updater.clone())),
-            )
-        }
-        Err(_) => None,
-    };
+/// One accepted upload, on a worker: streamed into the update service,
+/// answered as soon as the outcome is known; if it stopped early, a little of
+/// the unread body is discarded (bounded) before the connection is ended.
+fn work(
+    state: &Mutex<State>,
+    req: *mut sys::httpd_req_t,
+    head: Head,
+    grant: asterism_plugin_webui::update::UploadGrant,
+    updater: Option<crate::OtaUpdater>,
+    started: Instant,
+) {
     let mut taken = 0usize;
-    let resp = match authorized {
-        None => {
+    let outcome = match updater {
+        Some(updater) => {
+            let mut buf = vec![0u8; crate::PSRAM_ALLOC];
+            let mut read = |b: &mut [u8]| {
+                let n = recv(req, b);
+                taken += n.unwrap_or(0);
+                n
+            };
+            run_upload(&updater, &grant, &mut buf, &mut read)
+        }
+        None => UploadOutcome::Failed(UpdateError::new("this build cannot update itself")),
+    };
+    info!(
+        "webui: firmware upload: {outcome:?} after {} ms, {taken} of {} body bytes read",
+        started.elapsed().as_millis(),
+        head.length
+    );
+    let resp = match state.lock() {
+        Ok(guard) => guard.ui.upload_response(&outcome),
+        Err(_) => {
             busy_reply(
                 req,
                 c"500 Internal Server Error",
@@ -294,60 +369,26 @@ fn work(state: &Mutex<State>, req: *mut sys::httpd_req_t, head: Head) {
             );
             return;
         }
-        Some(Err(r)) => r,
-        Some(Ok((grant, updater))) => {
-            let outcome = match updater {
-                Some(updater) => {
-                    let mut buf = vec![0u8; crate::PSRAM_ALLOC];
-                    let mut read = |b: &mut [u8]| {
-                        let n = recv(req, b);
-                        taken += n.unwrap_or(0);
-                        n
-                    };
-                    run_upload(&updater, &grant, &mut buf, &mut read)
-                }
-                None => UploadOutcome::Failed(UpdateError::new("this build cannot update itself")),
-            };
-            info!(
-                "webui: firmware upload: {outcome:?} after {} ms, {taken} of {} body bytes read",
-                started.elapsed().as_millis(),
-                head.length
-            );
-            match state.lock() {
-                Ok(guard) => guard.ui.upload_response(&outcome),
-                Err(_) => {
-                    busy_reply(
-                        req,
-                        c"500 Internal Server Error",
-                        "Not installed: the web UI failed.",
-                    );
-                    return;
-                }
-            }
-        }
     };
-    // The reply first: a client that reads while it sends sees it at once.
+    // The answer first: a client that reads while it sends sees it at once.
     if let Err(e) = send(req, &resp) {
         warn!("webui: firmware upload reply not sent (error {e})");
     }
+    // Then at most one window of what is still in flight, with blocking
+    // reads, so the connection does not close under the answer.
+    let mut left = head.length.saturating_sub(taken).min(DRAIN_BYTES);
+    let until = Instant::now() + DRAIN_TIME;
+    let mut buf = [0u8; 1024];
+    while left > 0 && Instant::now() < until {
+        match recv(req, &mut buf[..left.min(1024)]) {
+            Some(n) if n > 0 => left -= n,
+            _ => break,
+        }
+    }
+    close(req);
     info!(
         "webui: firmware upload answered {} after {} ms",
         resp.status,
         started.elapsed().as_millis()
     );
-    // Then what the client is still sending, within limits, so a client
-    // that reads only after sending everything is not reset before it does.
-    let left = head.length.saturating_sub(taken);
-    if left > 0 && left <= DRAIN_MAX {
-        let until = Instant::now() + DRAIN_TIME;
-        let mut buf = [0u8; 1024];
-        let mut left = left;
-        while left > 0 && Instant::now() < until {
-            match recv(req, &mut buf[..left.min(1024)]) {
-                Some(n) if n > 0 => left -= n,
-                _ => break,
-            }
-        }
-    }
-    close(req);
 }
