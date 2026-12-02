@@ -448,7 +448,7 @@ impl Job<'_> {
         let version = v.accepted.version.map(|v| v.to_string());
         let how = match v.accepted.signed {
             Signed::OwnKey => "signed with this board's key".to_string(),
-            Signed::NotOwnKey { key_id } => {
+            Signed::NotOwnKey { key_id, .. } => {
                 format!(
                     "OVERRIDE: not signed with this board's key (names key {})",
                     hex(&key_id)

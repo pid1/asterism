@@ -189,6 +189,8 @@ pub enum Signed {
     NotOwnKey {
         /// Key id written in the manifest.
         key_id: [u8; 8],
+        /// The id of the key this board trusts (its build's key).
+        trusted: [u8; 8],
     },
     /// A bare image with no manifest.
     Unsigned,
@@ -291,11 +293,10 @@ pub enum Error {
     Done,
 }
 
-fn hex8(id: &[u8; 8], f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    for b in id {
-        write!(f, "{b:02x}")?;
-    }
-    Ok(())
+/// A key id as people see it: its first 4 bytes in hex (8 digits), enough
+/// to tell keys apart in a message.
+pub fn short_key_id(id: &[u8; 8]) -> alloc::string::String {
+    id[..4].iter().map(|b| alloc::format!("{b:02x}")).collect()
 }
 
 impl fmt::Display for Error {
@@ -314,11 +315,17 @@ impl fmt::Display for Error {
             Error::NotSigned(Signed::Unsigned) => {
                 f.write_str("image is unsigned (installing it needs the admin override)")
             }
-            Error::NotSigned(Signed::NotOwnKey { key_id }) => {
-                f.write_str("image is not signed with this board's key (manifest names key ")?;
-                hex8(key_id, f)?;
-                f.write_str("; installing it needs the admin override)")
-            }
+            Error::NotSigned(Signed::NotOwnKey { key_id, trusted }) if key_id == trusted => write!(
+                f,
+                "the package names this board's key ({}) but its signature does not verify: it is damaged or forged",
+                short_key_id(trusted)
+            ),
+            Error::NotSigned(Signed::NotOwnKey { key_id, trusted }) => write!(
+                f,
+                "the package is signed with key {}; this board accepts only key {} (installing it anyway needs the admin override)",
+                short_key_id(key_id),
+                short_key_id(trusted)
+            ),
             Error::NotSigned(Signed::OwnKey) => f.write_str("signature check failed"),
             Error::Older { running, image: Some(v) } => write!(
                 f,
@@ -533,7 +540,10 @@ impl Session {
         let signed = if m.verify(&p.public_key) {
             Signed::OwnKey
         } else {
-            Signed::NotOwnKey { key_id: m.key_id() }
+            Signed::NotOwnKey {
+                key_id: m.key_id(),
+                trusted: manifest::key_id(&p.public_key),
+            }
         };
         if signed != Signed::OwnKey
             && !(p.options.allow_unsigned && matches!(p.source, Source::Upload | Source::Fetch))
