@@ -65,14 +65,14 @@ Today:
 - **Keeps credentials out of the firmware.** Wi-Fi and the node password are
   written to the board's flash at install time; the image is the same for
   everyone. (That storage is not encrypted yet.)
-
-Built but not yet verified on hardware:
-
 - **A web UI on your local network**: an open status page, and settings,
   config export and import and the admin password behind a login. It
   answers only private and link-local addresses. **Its admin password
   starts as `asterism`: change it first** (every page warns until you do).
-  See [the web UI](docs/configuration.md#the-web-ui).
+  Plain HTTP on your LAN; HTTPS is not offered. See
+  [the web UI](docs/configuration.md#the-web-ui).
+
+Built but not yet verified on hardware:
 
 - **An e-ink status screen** on the E290 (callsign, node number,
   registration, address, links and who was last heard), off by default

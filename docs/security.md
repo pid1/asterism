@@ -75,7 +75,12 @@ purpose. To report a vulnerability, see [SECURITY.md](../SECURITY.md).
   shared test vector and times it: if 20 000 iterations take more than
   300 ms, new passwords get the count that takes about 250 ms (never fewer
   than 5 000), stored in the record; existing records are always checked at
-  their own count. The boot log says which. Either way the hash runs in
+  their own count. The boot log says which. **Measured on an E290:** the
+  accelerated hash took 1336 ms for 20 000 iterations, so new passwords
+  there use 5 000 iterations (about 330 ms); a password change caused no
+  watchdog reset. Fewer iterations make an offline guess at a stolen
+  record cheaper; the record is only on the board's flash (readable with
+  the board in hand, as NVS is not encrypted yet). Either way the hash runs in
   slices of 256 iterations with a 1 ms sleep between them, so it never
   holds core 0 for more than a few milliseconds and cannot starve other
   tasks or trip the watchdog; the node's audio runs on core 1. The default
