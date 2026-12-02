@@ -75,8 +75,13 @@ bytes (the manifest):
    as a reinstall from the web UI or USB; an older one needs the downgrade
    confirmation; unattended updates take only newer ones.
 
-Then, as the image streams in: its header must be an ESP32-S3 app; it must
-not run past the size in the manifest; and at the end its SHA-256 must equal
+Then, as the image streams in: its header must be an ESP32-S3 app; the
+version in its app descriptor (Asterism builds put the crate version there)
+must be the manifest's, so the version checked against the running one is
+the version that will run ("the package is signed as version 0.1.1, but the
+image inside it is version 0.1.0"; `asterism-ota-tool sign` refuses to make
+such a package); it must not run past the size in the manifest; and at the
+end its SHA-256 must equal
 the manifest's. ESP-IDF then checks the image itself (segments, checksum,
 its own appended hash). Only after all of that is the new slot marked as
 the one to boot. Any failure leaves the running firmware as it was.

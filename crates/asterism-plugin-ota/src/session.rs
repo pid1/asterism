@@ -14,13 +14,14 @@
 //! 2. A bare app image (first byte 0xE9) has no manifest, so it is unsigned:
 //!    accepted only with the override, and treated as an older version (it
 //!    needs the downgrade confirmation too, since its version is unknown).
-//! 3. The image's own header must be an app for this chip before its first
-//!    byte is written.
+//! 3. The image's own header must be an app for this chip, and the version
+//!    in its app descriptor must be the manifest's, before its first byte
+//!    is written.
 //! 4. [`Session::finish`] checks the size and SHA-256 against the manifest.
 //!    Only an `Ok` from it lets the platform mark the slot bootable.
 //!
-//! The session holds at most a manifest and a header in memory (about
-//! 250 bytes plus the hash state), whatever the image size.
+//! The session holds at most a manifest and the image's first 80 bytes in
+//! memory (about 270 bytes plus the hash state), whatever the image size.
 
 use alloc::string::String;
 use core::fmt;
@@ -263,6 +264,14 @@ pub enum Error {
         /// The image's version.
         image: Version,
     },
+    /// The signed manifest names one version and the image itself says it
+    /// is another (the same image signed under a different version).
+    VersionMismatch {
+        /// The manifest's version.
+        manifest: Version,
+        /// The version in the image's app descriptor.
+        image: String,
+    },
     /// The image header is not an app for this chip.
     Header(HeaderError),
     /// More bytes than the manifest declared (or than the slot holds).
@@ -322,6 +331,10 @@ impl fmt::Display for Error {
             Error::NotNewer { running, image } => {
                 write!(f, "image {image} is not newer than the running {running}")
             }
+            Error::VersionMismatch { manifest, image } => write!(
+                f,
+                "the package is signed as version {manifest}, but the image inside it is version {image}; it was signed under the wrong version"
+            ),
             Error::Header(e) => write!(f, "{e}"),
             Error::Overrun => f.write_str("more data than the image size"),
             Error::Truncated { got, expected } => {
@@ -355,7 +368,7 @@ enum State {
     /// complete and checked.
     Image {
         accepted: Accepted,
-        header: [u8; image::HEADER_LEN],
+        header: [u8; image::PREFIX_LEN],
         header_have: usize,
         written: u64,
         hasher: Sha256,
@@ -470,7 +483,7 @@ impl Session {
             };
             self.state = State::Image {
                 accepted,
-                header: [0; image::HEADER_LEN],
+                header: [0; image::PREFIX_LEN],
                 header_have: 0,
                 written: 0,
                 hasher: Sha256::new(),
@@ -579,18 +592,36 @@ impl Session {
                 }
             });
         }
-        if *written == 0 && *header_have < image::HEADER_LEN {
-            let take = (image::HEADER_LEN - *header_have).min(data.len());
+        if *written == 0 && *header_have < image::PREFIX_LEN {
+            let take = (image::PREFIX_LEN - *header_have).min(data.len());
             header[*header_have..*header_have + take].copy_from_slice(&data[..take]);
             *header_have += take;
             data = &data[take..];
-            if *header_have < image::HEADER_LEN {
+            if *header_have < image::PREFIX_LEN {
                 return Ok(());
             }
             image::check_header(&header[..], chip_id).map_err(Error::Header)?;
+            // The image's own version must be the one the manifest signs:
+            // that is the version the older-version check used, and the one
+            // the board will report once the image runs.
+            match (accepted.version, image::app_version(&header[..])) {
+                (Some(m), Ok(v)) => {
+                    if Version::parse(v).ok() != Some(m) {
+                        return Err(Error::VersionMismatch {
+                            manifest: m,
+                            image: v.into(),
+                        });
+                    }
+                }
+                (Some(_), Err(e)) => return Err(Error::Header(e)),
+                // A bare image (override): its descriptor gives the version
+                // it reports, when there is one.
+                (None, Ok(v)) => accepted.version = Version::parse(v).ok(),
+                (None, Err(_)) => {}
+            }
             hasher.update(&header[..]);
             sink.write(&header[..]).map_err(Error::Sink)?;
-            *written = image::HEADER_LEN as u64;
+            *written = image::PREFIX_LEN as u64;
             *header_have = 0;
         }
         if !data.is_empty() {

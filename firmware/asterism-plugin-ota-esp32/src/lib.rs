@@ -53,6 +53,7 @@
 //! they are (see the maintenance lock above): an erase stalls the other
 //! core (the node's 20 ms tick) for tens of milliseconds.
 
+pub mod app_desc;
 pub mod boot;
 mod http;
 mod slot;

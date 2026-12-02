@@ -6,6 +6,14 @@
 
 /// Header length.
 pub const HEADER_LEN: usize = 24;
+/// Bytes from the start of an app image to the end of its app
+/// descriptor's version field: the image header, the first segment's
+/// header, then `esp_app_desc_t` up to `version` (magic word at 32, version
+/// at 48..80). The board holds these back until both checks have passed.
+pub const PREFIX_LEN: usize = 80;
+/// `ESP_APP_DESC_MAGIC_WORD`.
+pub const APP_DESC_MAGIC: u32 = 0xABCD_5432;
+const DESC_OFFSET: usize = HEADER_LEN + 8;
 /// First byte of every ESP-IDF image.
 pub const MAGIC: u8 = 0xE9;
 /// `esp_chip_id_t` for the ESP32-S3.
@@ -20,6 +28,9 @@ pub enum HeaderError {
     Segments(u8),
     /// Built for another chip.
     Chip(u16),
+    /// No app descriptor where ESP-IDF puts it, or its version field is not
+    /// text.
+    NoAppDescriptor,
 }
 
 impl core::fmt::Display for HeaderError {
@@ -28,6 +39,9 @@ impl core::fmt::Display for HeaderError {
             HeaderError::NotAnImage => f.write_str("not an ESP-IDF app image"),
             HeaderError::Segments(n) => write!(f, "image header has {n} segments"),
             HeaderError::Chip(id) => write!(f, "image is built for chip id {id}, not this chip"),
+            HeaderError::NoAppDescriptor => {
+                f.write_str("image has no ESP-IDF app descriptor (so no version of its own)")
+            }
         }
     }
 }
@@ -47,6 +61,31 @@ pub fn check_header(header: &[u8], chip_id: u16) -> Result<(), HeaderError> {
         return Err(HeaderError::Chip(id));
     }
     Ok(())
+}
+
+/// The version the image says it is (`esp_app_desc_t.version`, which
+/// Asterism builds set to the crate version), from the first
+/// [`PREFIX_LEN`] bytes of an app image.
+pub fn app_version(prefix: &[u8]) -> Result<&str, HeaderError> {
+    let p = prefix
+        .get(..PREFIX_LEN)
+        .ok_or(HeaderError::NoAppDescriptor)?;
+    let magic = u32::from_le_bytes([
+        p[DESC_OFFSET],
+        p[DESC_OFFSET + 1],
+        p[DESC_OFFSET + 2],
+        p[DESC_OFFSET + 3],
+    ]);
+    if magic != APP_DESC_MAGIC {
+        return Err(HeaderError::NoAppDescriptor);
+    }
+    let field = &p[DESC_OFFSET + 16..DESC_OFFSET + 48];
+    let len = field.iter().position(|&b| b == 0).unwrap_or(field.len());
+    let v = core::str::from_utf8(&field[..len]).map_err(|_| HeaderError::NoAppDescriptor)?;
+    if v.is_empty() || !v.is_ascii() {
+        return Err(HeaderError::NoAppDescriptor);
+    }
+    Ok(v)
 }
 
 #[cfg(test)]
