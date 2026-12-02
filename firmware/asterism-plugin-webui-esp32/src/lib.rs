@@ -45,7 +45,7 @@ use asterism_plugin_webui::settings::{
     Kind, SecretState, Settings, Value, Write, ADMIN_NVS_KEY, FIELDS,
 };
 use asterism_plugin_webui::status::{Registration, StatusView};
-use asterism_plugin_webui::update::{run_upload, Updater};
+use asterism_plugin_webui::update::Updater;
 use asterism_plugin_webui::{
     is_upload, Backend, Method, Request, StoreError, UiConfig, WebUi, MAX_BODY,
 };
@@ -59,6 +59,8 @@ use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs, NvsDefault};
 use log::{info, warn};
 pub use update::OtaUpdater;
 
+mod upload;
+
 /// Stack of the HTTP server task (in PSRAM). Rendering builds pages on the
 /// heap; the stack holds the parser, one PBKDF2 state and locals.
 const SERVER_STACK: usize = 10 * 1024;
@@ -71,13 +73,15 @@ const HELPER_STACK: usize = 4 * 1024;
 /// cost 16 KiB of internal heap per page, and a POST twice that (the body
 /// and the page at once). Growing such a buffer (`realloc`) stays above the
 /// limit, so it stays in PSRAM.
-const PSRAM_ALLOC: usize = esp_idf_svc::sys::CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL as usize + 1;
+pub(crate) const PSRAM_ALLOC: usize =
+    esp_idf_svc::sys::CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL as usize + 1;
 const _: () = assert!(PSRAM_ALLOC >= 16 * 1024);
 /// Open client connections at once. With `lru_purge_enable`, a new
-/// connection closes the least recently used one. Kept small: lwIP has 10
-/// sockets in all, and the node, DNS, registration and validation need
-/// theirs.
-const MAX_CONNECTIONS: usize = 3;
+/// connection closes the least recently used one (never one an upload
+/// worker is using). Kept small: lwIP has 10 sockets in all, and the node,
+/// DNS, registration and validation need theirs. Four: an upload, a second
+/// upload being refused, and the pages.
+const MAX_CONNECTIONS: usize = 4;
 
 /// The running web UI. Dropping it stops the server.
 pub struct WebUiServer {
@@ -383,9 +387,9 @@ fn handle(
         .and_then(|v| v.trim().parse::<usize>().ok())
         .unwrap_or(0);
     if is_upload(method, &target) {
-        return stream_upload(
-            state, req, method, target, source, host, cookie, origin, length,
-        );
+        // Served by `upload::entry`, registered before this wildcard.
+        req.into_status_response(404)?;
+        return Ok(());
     }
     if length > MAX_BODY {
         req.into_response(
@@ -433,139 +437,6 @@ fn handle(
     let mut out = req.into_response(resp.status, Some(resp.reason()), &headers)?;
     out.write_all(resp.body())?;
     Ok(())
-}
-
-/// Streams a firmware upload: checked before its first byte, then read in
-/// pieces of [`PSRAM_ALLOC`] bytes (one PSRAM buffer, just over the
-/// internal-first limit) into the update service, never held
-/// whole. The web UI's lock is not held while bytes flow.
-#[allow(clippy::too_many_arguments)]
-fn stream_upload(
-    state: &Mutex<State>,
-    mut req: esp_idf_svc::http::server::Request<&mut EspHttpConnection<'_>>,
-    method: Method,
-    target: String,
-    source: IpAddr,
-    host: Option<String>,
-    cookie: Option<String>,
-    origin: Option<String>,
-    length: usize,
-) -> anyhow::Result<()> {
-    let csrf = req.header("X-CSRF-Token").map(str::to_owned);
-    let declared = (length > 0).then_some(length as u64);
-    let started = std::time::Instant::now();
-    // Body bytes read so far (the rest is drained before the reply).
-    let mut taken: usize = 0;
-    let authorized = {
-        let mut guard = state
-            .lock()
-            .map_err(|_| anyhow::anyhow!("web UI state poisoned"))?;
-        let State { ui, backend } = &mut *guard;
-        let r = Request {
-            method,
-            target: &target,
-            source,
-            host: host.as_deref(),
-            cookie: cookie.as_deref(),
-            origin: origin.as_deref(),
-            body: &[],
-        };
-        ui.authorize_upload(&r, csrf.as_deref(), declared, backend)
-            .map(|g| (g, backend.updater.clone()))
-    };
-    let resp = match authorized {
-        Err(r) => r,
-        Ok((grant, Some(updater))) => {
-            let mut buf = vec![0u8; PSRAM_ALLOC];
-            let mut read = |b: &mut [u8]| {
-                let n = req.read(b).ok();
-                taken += n.unwrap_or(0);
-                n
-            };
-            let outcome = run_upload(&updater, &grant, &mut buf, &mut read);
-            info!(
-                "webui: firmware upload: {outcome:?} after {} ms, {taken} of {length} body bytes read",
-                started.elapsed().as_millis()
-            );
-            let guard = state
-                .lock()
-                .map_err(|_| anyhow::anyhow!("web UI state poisoned"))?;
-            guard.ui.upload_response(&outcome)
-        }
-        Ok((_, None)) => {
-            let guard = state
-                .lock()
-                .map_err(|_| anyhow::anyhow!("web UI state poisoned"))?;
-            guard
-                .ui
-                .upload_response(&asterism_plugin_webui::update::UploadOutcome::Failed(
-                    asterism_plugin_webui::update::UpdateError::new(
-                        "this build cannot update itself",
-                    ),
-                ))
-        }
-    };
-    // A refused or failed upload leaves body bytes unread. Most clients
-    // read the reply only after sending everything, so read (and discard)
-    // what is left, within limits, then reply and close the connection
-    // (the next "request" on it would be the rest of a file).
-    drain_body(&mut req, length.saturating_sub(taken));
-    let mut headers: Vec<(&str, &str)> = Vec::with_capacity(resp.headers.len() + 2);
-    headers.push(("Content-Type", resp.content_type));
-    headers.push(("Connection", "close"));
-    for (k, v) in &resp.headers {
-        headers.push((k, v.as_str()));
-    }
-    let mut out = req.into_response(resp.status, Some(resp.reason()), &headers)?;
-    out.write_all(resp.body())?;
-    close_after_reply(out.connection());
-    info!(
-        "webui: firmware upload answered {} after {} ms",
-        resp.status,
-        started.elapsed().as_millis()
-    );
-    Ok(())
-}
-
-/// Most body bytes discarded after a refusal: one full upload.
-const DRAIN_MAX: usize = 4 * 1024 * 1024;
-/// Longest spent discarding them.
-const DRAIN_TIME: std::time::Duration = std::time::Duration::from_secs(60);
-
-/// Reads and discards up to `left` body bytes (nothing if more than
-/// [`DRAIN_MAX`] are left: the connection is closed instead), stopping at
-/// [`DRAIN_TIME`] or when the client stops sending.
-fn drain_body(
-    req: &mut esp_idf_svc::http::server::Request<&mut EspHttpConnection<'_>>,
-    left: usize,
-) {
-    if left == 0 || left > DRAIN_MAX {
-        return;
-    }
-    let until = std::time::Instant::now() + DRAIN_TIME;
-    let mut buf = [0u8; 1024];
-    let mut left = left;
-    while left > 0 && std::time::Instant::now() < until {
-        match req.read(&mut buf[..left.min(1024)]) {
-            Ok(n) if n > 0 => left -= n,
-            _ => break,
-        }
-    }
-}
-
-/// Asks the server to close this connection once the reply is out.
-fn close_after_reply(conn: &mut EspHttpConnection<'_>) {
-    if let Ok(raw) = conn.raw_connection() {
-        let req = raw.handle();
-        // SAFETY: the request handle is live for this handler call; the
-        // server closes the session after the handler returns.
-        unsafe {
-            let fd = esp_idf_svc::sys::httpd_req_to_sockfd(req);
-            if fd >= 0 {
-                esp_idf_svc::sys::httpd_sess_trigger_close((*req).handle, fd);
-            }
-        }
-    }
 }
 
 /// Starts the web UI unless the `webui` setting is off. Call after Wi-Fi
@@ -617,13 +488,27 @@ pub fn start(
         task_caps: esp_idf_svc::sys::MALLOC_CAP_SPIRAM | esp_idf_svc::sys::MALLOC_CAP_8BIT,
         stack_size: SERVER_STACK,
         max_open_sockets: MAX_CONNECTIONS,
-        max_uri_handlers: 3,
+        max_uri_handlers: 4,
         max_resp_headers: 12,
         lru_purge_enable: true,
         uri_match_wildcard: true,
         ..Configuration::default()
     };
     let mut server = EspHttpServer::new(&conf)?;
+    // The upload route first (handlers match in registration order): a raw
+    // handler that passes the request to a worker (see `upload`).
+    let uri = esp_idf_svc::sys::httpd_uri_t {
+        uri: upload::PATH.as_ptr(),
+        method: esp_idf_svc::sys::http_method_HTTP_POST,
+        handler: Some(upload::entry),
+        // The server lives as long as the firmware: this reference is
+        // never released.
+        user_ctx: Arc::into_raw(state.clone()) as *mut core::ffi::c_void,
+    };
+    // SAFETY: the server handle is live; ESP-IDF copies the descriptor.
+    esp_idf_svc::sys::esp!(unsafe {
+        esp_idf_svc::sys::httpd_register_uri_handler(server.handle(), &uri)
+    })?;
     for method in [HttpMethod::Get, HttpMethod::Post, HttpMethod::Head] {
         let st = state.clone();
         server.fn_handler("/*", method, move |req| handle(&st, req))?;
