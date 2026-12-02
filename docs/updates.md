@@ -339,10 +339,12 @@ Static internal RAM grows by 280 bytes (131 312 to 131 592 bytes for the
 generic build: IRAM, DRAM data and BSS); the app image by about 140 KB
 (1.35 to 1.50 MB of the 3 MB slot).
 Nothing runs between updates. During an update a transient `ota` thread
-holds a 16 KB stack in internal RAM (flash writes need it there; its least
-free stack is logged after each update and on the status line) and about
-10 to 12 KB of buffers (4 KB pieces in flight; for a fetch, the HTTP
-client's 4 KB receive and 2 KB request buffers); a fetch adds a TLS session whose mbedTLS buffers (about
-40 to 50 KB) are in PSRAM (`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC`). All of it
-is freed when the update ends. These run-time figures are estimates; they
-have not been measured on a board yet.
+holds a 12 KB stack in internal RAM (flash writes need it there; its least
+free stack is logged after each update and on the status line). The
+manifest's Ed25519 check, the deepest code, runs on its own short-lived
+thread with a 12 KB stack in PSRAM, and the pieces of an upload queued for
+the slot writer (16 KB each, at most three) are in PSRAM too. A fetch adds
+the HTTP client's 4 KB receive and 2 KB request buffers (internal) and a
+TLS session whose mbedTLS buffers (about 40 to 50 KB) are in PSRAM
+(`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC`). All of it is freed when the update
+ends.

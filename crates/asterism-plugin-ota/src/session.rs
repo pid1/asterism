@@ -389,6 +389,17 @@ pub struct Session {
     policy: Policy,
     state: State,
     received: u64,
+    verifier: Verifier,
+}
+
+/// Checks a manifest's signature with a public key. The default is
+/// [`Manifest::verify`]; a platform may run it elsewhere (the board runs it
+/// on a short-lived thread whose stack is in PSRAM, so the slot writer's
+/// internal-RAM stack need not hold the Ed25519 frames).
+pub type Verifier = fn(&Manifest, &[u8; 32]) -> bool;
+
+fn direct_verify(m: &Manifest, key: &[u8; 32]) -> bool {
+    m.verify(key)
 }
 
 impl fmt::Debug for Session {
@@ -412,7 +423,16 @@ impl Session {
                 have: 0,
             },
             received: 0,
+            verifier: direct_verify,
         })
+    }
+
+    /// Uses `verifier` for the manifest's signature check instead of
+    /// checking it on the calling thread. It must return exactly what
+    /// [`Manifest::verify`] would.
+    pub fn with_verifier(mut self, verifier: Verifier) -> Session {
+        self.verifier = verifier;
+        self
     }
 
     /// Bytes received so far (manifest included).
@@ -537,7 +557,7 @@ impl Session {
         if size < MIN_IMAGE {
             return Err(Error::TooSmall { size: size.into() });
         }
-        let signed = if m.verify(&p.public_key) {
+        let signed = if (self.verifier)(m, &p.public_key) {
             Signed::OwnKey
         } else {
             Signed::NotOwnKey {
