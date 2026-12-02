@@ -133,6 +133,15 @@ impl Board {
         }
     }
 
+    /// `esp_ota_mark_app_invalid_rollback_and_reboot` (the self-test
+    /// failed): the active entry becomes INVALID, then a restart.
+    fn fail_self_test(&mut self) -> u32 {
+        if let Some(a) = self.active() {
+            self.otadata[a].st = St::Invalid;
+        }
+        self.restart()
+    }
+
     /// Installs `image` (loads, crashes) into the other slot the way the
     /// firmware does, with or without the preparation step.
     fn install(&mut self, crashes: bool, prepare: bool) {
@@ -435,4 +444,16 @@ proptest! {
             prop_assert_eq!(b.ends_on_after_failures(confirmed), confirmed, "{:?}", b.otadata);
         }
     }
+}
+
+#[test]
+fn a_failed_self_test_marks_the_image_invalid_and_goes_back() {
+    let mut b = board_on_slot_1();
+    b.install(false, true);
+    // The image runs but its self-test fails (no network, say): it never
+    // confirms itself, so model it by not letting restart() confirm it.
+    b.crashes[0] = true;
+    assert_eq!(b.restart(), 0);
+    assert_eq!(b.fail_self_test(), 1);
+    assert_eq!(b.restart(), 1);
 }
