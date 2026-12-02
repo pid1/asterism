@@ -234,20 +234,39 @@ fn signed_packages_install_and_others_are_refused() {
         "progress ends in the installed state"
     );
 
+    // Installed and waiting for a restart: another upload is refused before
+    // its body is read, and the page is asked to confirm a replacement.
+    let r = c
+        .upload("", Some(&csrf), &package(&SEED, "9.9.9", &img), None)
+        .unwrap();
+    assert_eq!(r.status, 409, "{}", r.body);
+    assert!(r.body.contains("\"needs\":\"replace\""), "{}", r.body);
+    assert!(r.body.contains("waiting for a restart"), "{}", r.body);
+
     // Another key: refused, the override is offered.
     let r = c
-        .upload("", Some(&csrf), &package(&OTHER, "9.9.9", &img), None)
+        .upload(
+            "?replace=1",
+            Some(&csrf),
+            &package(&OTHER, "9.9.9", &img),
+            None,
+        )
         .unwrap();
     assert_eq!(r.status, 409);
     assert!(r.body.contains("\"needs\":\"unsigned\""), "{}", r.body);
     // Older: refused, the downgrade confirmation is offered, then accepted.
     let r = c
-        .upload("", Some(&csrf), &package(&SEED, "0.0.1", &img), None)
+        .upload(
+            "?replace=1",
+            Some(&csrf),
+            &package(&SEED, "0.0.1", &img),
+            None,
+        )
         .unwrap();
     assert!(r.body.contains("\"needs\":\"older\""), "{}", r.body);
     let r = c
         .upload(
-            "?older=1",
+            "?older=1&replace=1",
             Some(&csrf),
             &package(&SEED, "0.0.1", &img),
             None,
@@ -258,7 +277,7 @@ fn signed_packages_install_and_others_are_refused() {
     // its version is unknown).
     let r = c
         .upload(
-            "?older=1&unsigned=1&confirm_unsigned=1",
+            "?older=1&unsigned=1&confirm_unsigned=1&replace=1",
             Some(&csrf),
             &img,
             None,
@@ -266,7 +285,9 @@ fn signed_packages_install_and_others_are_refused() {
         .unwrap();
     assert_eq!(r.status, 200, "{}", r.body);
     // Not an update at all.
-    let r = c.upload("", Some(&csrf), &vec![0u8; 5000], None).unwrap();
+    let r = c
+        .upload("?replace=1", Some(&csrf), &vec![0u8; 5000], None)
+        .unwrap();
     assert_eq!(r.status, 409);
 }
 

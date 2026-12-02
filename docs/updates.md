@@ -290,7 +290,10 @@ and why. The page offers:
   password gate and the declared size **before it reads the first byte**,
   then streams the body into the slot in 16 KB pieces (it is never held
   whole). The page shows how much has been sent. If the package is older,
-  the page says so and offers **Install the older version**.
+  the page says so and offers **Install the older version**. If an update
+  is already installed and waiting for a restart, the upload is refused
+  before its body is sent on, and the browser asks whether this file should
+  replace it.
 - **Fetch and install**: the latest release from GitHub, with an "install
   it even if it is older" box.
 - **Automatic updates**: on or off, with what it contacts. Takes effect at

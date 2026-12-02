@@ -994,11 +994,24 @@ impl WebUi {
         let options = Options {
             allow_older: q.get("older") == Some("1"),
             allow_unsigned: unsigned,
-            replace_pending: false,
+            replace_pending: q.get("replace") == Some("1"),
         };
-        let Some(max) = backend.updater().map(|u| u.status().max_upload) else {
+        let Some(status) = backend.updater().map(|u| u.status()) else {
             return refuse(404, "This build cannot update itself.");
         };
+        let max = status.max_upload;
+        // Refused before the body is read: an installed update waiting for
+        // a restart is replaced only on its own confirmation.
+        if matches!(status.phase, update::UpdatePhase::Installed { .. }) && !options.replace_pending
+        {
+            return Err(upload_json(
+                409,
+                false,
+                "Not installed: an update is already installed and waiting for a restart. Restart into it, or confirm that this file should replace it.",
+                Some(update::Needs::ReplacePending),
+                None,
+            ));
+        }
         let length = match content_length {
             Some(n) if n > 0 => n,
             _ => return refuse(411, "The upload has no length."),
@@ -1207,6 +1220,7 @@ fn upload_json(
     b.push_str(match needs {
         Some(update::Needs::Older) => "\"older\"",
         Some(update::Needs::Unsigned) => "\"unsigned\"",
+        Some(update::Needs::ReplacePending) => "\"replace\"",
         None => "null",
     });
     b.push_str(",\"version\":");

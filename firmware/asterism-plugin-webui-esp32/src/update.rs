@@ -26,6 +26,9 @@ pub struct OtaUpdater {
 fn map_err(e: OtaError) -> UpdateError {
     let needs = match &e {
         OtaError::Update(err) => needs_of(err),
+        OtaError::Refused(asterism_plugin_ota::Refusal::PendingInstall) => {
+            Some(asterism_plugin_webui::update::Needs::ReplacePending)
+        }
         _ => None,
     };
     UpdateError {

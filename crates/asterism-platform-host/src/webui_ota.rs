@@ -186,6 +186,19 @@ impl Updater for HostUpdater {
     ) -> Result<Box<dyn UploadSink>, UpdateError> {
         asterism_plugin_ota::authorize(Source::Upload, gate, options)
             .map_err(|r| UpdateError::new(r.to_string()))?;
+        // As on the boards: an installed update waiting for a restart is
+        // replaced only on its own confirmation.
+        let pending = self
+            .state
+            .lock()
+            .map(|s| matches!(s.phase, UpdatePhase::Installed { .. }))
+            .unwrap_or(false);
+        asterism_plugin_ota::check_pending(Source::Upload, pending, options).map_err(|r| {
+            UpdateError {
+                message: r.to_string(),
+                needs: Some(asterism_plugin_webui::update::Needs::ReplacePending),
+            }
+        })?;
         let policy = Policy {
             board: BOARD.into(),
             chip_id: CHIP_ID_ESP32S3,

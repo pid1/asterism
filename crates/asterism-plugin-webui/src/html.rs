@@ -723,7 +723,7 @@ While the password is the default, firmware cannot be installed from this page a
             max_kb
         );
         out.push_str("<label for=\"f-file\">Update package</label><input type=\"file\" id=\"f-file\" accept=\".bin,application/octet-stream\">\
-<div class=\"actions\"><button type=\"button\" data-action=\"upload\">Install</button></div>\
+<div class=\"actions\"><button type=\"button\" data-action=\"upload\" data-confirm-replace=\"An update is already installed and waiting for a restart. Replace it with this file?\">Install</button></div>\
 <div class=\"progress\" hidden><progress max=\"100\" value=\"0\"></progress><p class=\"progress-text\" role=\"status\"></p></div>\
 <p class=\"result\" role=\"status\" hidden></p>\
 <div class=\"confirm-older\" hidden><p><strong><span class=\"sym\" aria-hidden=\"true\">\u{26a0}</span> This package is older than the running firmware</strong> (or its version is unknown). Installing it is a downgrade.</p>\
@@ -766,7 +766,7 @@ While the password is the default, firmware cannot be installed from this page a
         let _ = write!(out, "\" data-max=\"{}\" hidden>", s.max_upload);
         out.push_str("<label for=\"f-file-unsigned\">Image or package</label><input type=\"file\" id=\"f-file-unsigned\" accept=\".bin,application/octet-stream\">\
 <label class=\"check\"><input type=\"checkbox\" data-role=\"accept\">I built this image, and I accept that this board will run code no key vouches for</label>\
-<div class=\"actions\"><button type=\"button\" class=\"secondary\" data-action=\"upload\" data-confirm=\"Install an image this board cannot verify?\">Install the unsigned image</button></div>\
+<div class=\"actions\"><button type=\"button\" class=\"secondary\" data-action=\"upload\" data-confirm=\"Install an image this board cannot verify?\" data-confirm-replace=\"An update is already installed and waiting for a restart. Replace it with this image?\">Install the unsigned image</button></div>\
 <div class=\"progress\" hidden><progress max=\"100\" value=\"0\"></progress><p class=\"progress-text\" role=\"status\"></p></div>\
 <p class=\"result\" role=\"status\" hidden></p>\
 <div class=\"confirm-older\" hidden><p><strong><span class=\"sym\" aria-hidden=\"true\">\u{26a0}</span> This image is older than the running firmware</strong> (or its version is unknown).</p>\
