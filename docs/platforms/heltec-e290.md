@@ -26,6 +26,7 @@ The reference board for Asterism's first version. Firmware crate:
 | Calls from the internet through a port forward | Verified once (the login above) |
 | AllStarLink DNS node lookup (TXT over UDP, 32-entry TTL cache) | Verified on hardware |
 | DTMF commands `*1`, `*2`, `*3`, `*70` from the test client (`test_may_command`) | Verified on hardware (`*76` in host tests only) |
+| Announcements (`*70` status, links up, down and failed; `announce`, `announce_mode`) | Verified on hardware 2026-12-01: audience `local` (the requesting client and the node's clients hear them, a linked node hears nothing); tones and CW with no phrase bank in flash; a synthetic test bank written with `flash-phrases` plays instead. **No voice phrase bank is shipped** (the clips are not recorded yet), so real boards play tones and CW |
 | Client accounts (`[[client]]`, NVS `cl0_*` to `cl7_*`), per-client `may_command`, revocation | **Not yet run on hardware.** Firmware builds; decoding and checks unit-tested on the host (`asterism-device-config`), CLI-03 against `asterism-host` |
 | Inbound node lists (`inbound_allow`, `inbound_deny`) | **Not yet run on hardware.** Unit-tested on the host; the same `asl-node` plugin as `asterism-host` |
 | Outbound node link to an ASL3 3.10.9 node, transceive and monitor | Verified on hardware |
@@ -36,7 +37,8 @@ The reference board for Asterism's first version. Firmware crate:
 | LED heartbeat | Firmware toggles the LED every second; not yet checked by eye |
 | E-ink status screen (`asterism-plugin-display-e290`, `display` feature, off by default) | Driven on hardware 2026-11-30: BUSY timing, full and partial refreshes, frames identical to the host render, deferral while keyed, no tick later than 5 ms. **What the panel shows has not been checked by eye yet** (see [Bring-up results](#bring-up-results-2026-11-30)) |
 | SX1262 mesh receive (Meshtastic, MeshCore) | Planned, optional |
-| BLE onboarding, encrypted NVS, web UI, OTA | Planned |
+| LAN web UI (`webui`: status page, settings, admin password, export and import) | Verified on hardware 2026-12-01: pages served on the LAN, status polled every 2 s during the soak (figures in the memory section), browsing every page adds about 2 KiB of internal heap and a save plus two password changes about 4 KiB more; admin password hash on the SHA accelerator (20 000 iterations in 1336 ms, so new passwords use 5 000), no watchdog reset; saves refused during calls; 54 of 54 saves accepted while the panel refreshed. Plain HTTP only: **HTTPS is not offered** |
+| BLE onboarding, encrypted NVS, OTA | Planned |
 
 ## Verified on hardware
 
@@ -281,9 +283,42 @@ fix; console read without restarting the board).
 | Least free stack: node thread, main task | 5.2 KB of 12 KB, 4.6 KB of 8 KB | 3.2 KB of 10 KB, 2.6 KB of 6 KB | 2.9 KB of 10 KB, 2.6 KB of 6 KB | same; display thread 4.9 KB of 8 KB (PSRAM) |
 
 **With the display feature off the node is under the 280 KiB budget; with
-it on it is 17.4 KiB over**: the display adds 9.8 KiB of static RAM (the SPI
+it on it was 17.4 KiB over** before the display's frames moved to PSRAM (below): the display adds 9.8 KiB of static RAM (the SPI
 driver's interrupt code in IRAM) and about 25 KiB of heap at peak (frame
 buffers under 16 KiB each, which ESP-IDF serves from internal RAM first).
+
+**Display frames in PSRAM (issue #76; verified on hardware).**
+Everything the `display` thread allocates now comes from PSRAM: the
+rendered frames, the two panel images (reused, no longer allocated per
+refresh) and the scene text. A global allocator in the display crate
+(`sys::PsramForChosenThreads`) does this for the threads that opt in, and
+only the display thread does; every other thread is served exactly as
+before. What stays internal, and why:
+
+- the SPI driver's interrupt code (IRAM, static, unchanged);
+- a 64-byte copy buffer, allocated by the main task: every command byte,
+  parameter and RAM byte is copied through it before it reaches the SPI
+  driver, because the driver's interrupt handler can run while the flash
+  cache is off (an NVS or update write), when PSRAM cannot be read. The
+  panel runs without DMA, so no DMA-capable buffer is needed.
+
+Measured on the E290 (2026-12-01) with this change, the announcements and
+the LAN web UI together, as node 123456, under a link and two clients with
+the web UI's status page polled every 2 s:
+
+| | Display off | Display on |
+|---|---|---|
+| Static IRAM + DRAM | 110.8 KiB | 120.7 KiB |
+| Internal heap used at peak | 155 KiB | 158 KiB |
+| **Internal RAM in use at peak** | **265.8 KiB** | **278.7 KiB** |
+| 20 ms ticks later than 5 ms | 1 (9.6 ms, in the minute the link and clients were set up); steady state worst 1.7 to 2.9 ms | 0 (worst 3.2 ms, across 6 panel refreshes) |
+
+**Both are under the 280 KiB budget, the display build only just: 1.3 KiB
+of margin.** Any feature that adds internal RAM with the display on needs
+its own room first; issue #76 stays open for that (the next step is the
+FreeRTOS and heap functions in flash, #83, not yet soaked). Web UI saves
+landing during panel refreshes (54 of 54 accepted, no reset) exercised the
+internal copy buffer with the flash cache off.
 
 The one received retransmission (third display-off run) was a full frame a
 peer re-sent once mid-run, not a call-setup frame; the board sent none, and
@@ -297,8 +332,7 @@ IRAM. They were left out after the "Tried" runs saw two first-call failures
 and a USB console hang. Both were later traced elsewhere: the call failures
 to the harness client (#58), the USB hang to the old `monitor`'s DTR/RTS
 restart (#62). So the reason no longer holds, but the settings have not been
-soaked again; they are the next step if the display build must fit (297.4 −
-16.6 = 280.8 KiB, still just over).
+soaked again (PR #83 turns them back on for that soak).
 
 The earlier figure of "about 330 KB" added the status line's old "used at
 peak", which counted ESP-IDF's internal DMA reserve twice: with PSRAM in the

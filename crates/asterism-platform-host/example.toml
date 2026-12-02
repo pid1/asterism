@@ -35,8 +35,24 @@ enforce_source_ip = true   # false matches ASL3, which does not check this
 # allow = ["654321"]       # only these nodes may link in
 # deny = []                # these never may
 
+# Audio announcements: *70 status and link changes, spoken from a phrase
+# bank or, without one, as tones and CW. On by default.
+[announce]
+enabled = true
+audience = "local"   # "local": the commanding leg and this node's clients; "all": every transceive leg
+# phrase_bank = "phrases.bin"   # built with `phrasebank build`; unset: tones and CW
+
 [[client]]
 username = "example-client"
 secret = "example-secret-not-real-0123456789"
 role = "transceive"   # or "monitor"
 may_command = true    # DTMF commands *1/*2/*3<node>, *70, *76 (default true)
+
+# The LAN web UI (the board's pages; see docs/configuration.md). Device
+# settings edited there are kept in memory and not applied by asterism-host.
+[webui]
+enable = false
+# bind = "127.0.0.1"
+# port = 8080
+# allow_loopback = true   # a board never serves loopback
+# import = "asterism-config.json"   # start from a config export

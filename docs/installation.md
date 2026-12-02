@@ -80,6 +80,22 @@ esp-idf-nvs-partition-gen 0.1.9, esptool 5.6.0).
 To update a board that is already provisioned, flash only the app image at
 `0x20000` (`asterism-esp32s3-generic-<version>-app.bin`); the settings stay.
 
+**Spoken announcements (optional).** Without a phrase bank the node
+announces with tones and CW. No bank ships with Asterism yet; if you have
+one (`phrases.bin`), write it into the `phrases` partition at offset
+**0x620000** (256 KiB). From the source directory with the same virtual
+environment, which checks the bank first:
+
+```sh
+.venv/bin/python firmware/tools/flash_phrases.py phrases.bin
+```
+
+or directly: `.venv/bin/esptool --chip esp32s3 write-flash 0x620000 phrases.bin`.
+`flash_phrases.py --erase` (or `esptool erase-region 0x620000 0x40000`)
+removes it again. Neither the merged image nor the app image touches that
+partition, so a bank survives firmware updates and a new board starts with
+it erased.
+
 ## Build, flash and provision from source
 
 ```sh
@@ -108,6 +124,7 @@ password back. Encrypted storage is planned for release builds.
 | `flash e290`, `flash generic` | Builds, flashes bootloader, partition table and app, then provisions |
 | `flash e290 --no-provision` | Flashes the app only; the settings already on the board stay |
 | `provision` | Writes the settings again without rebuilding or touching the app |
+| `flash-phrases <bank>` | Writes an announcement phrase bank into the `phrases` partition (0x620000); `--erase` removes it |
 
 ## What a good boot looks like
 

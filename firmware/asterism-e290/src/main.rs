@@ -57,7 +57,7 @@ fn main() -> anyhow::Result<()> {
         cfg.wifi_ssid.as_deref().unwrap_or_default(),
         cfg.wifi_pass.as_deref().unwrap_or_default(),
     );
-    let station = match wifi::Station::join(peripherals.modem, sys_loop, nvs, ssid, pass) {
+    let station = match wifi::Station::join(peripherals.modem, sys_loop, nvs.clone(), ssid, pass) {
         Ok(s) => s,
         Err(e) => {
             error!("Wi-Fi bring-up failed: {e:#}");
@@ -71,6 +71,13 @@ fn main() -> anyhow::Result<()> {
 
     let running = Running::start(&cfg, station)?;
     sys::log_heap("after node start");
+    // The LAN web UI (asterism-plugin-webui-esp32; `webui` setting, on by
+    // default). If it cannot start, the node runs on without it.
+    let _webui = asterism_plugin_webui_esp32::start(&nvs, &cfg, running.status_feed(), board::NAME)
+        .unwrap_or_else(|e| {
+            error!("webui: not started: {e:#}");
+            None
+        });
     let mut show_status = screen.each_second(&cfg, running.status_feed());
     running.service(move || {
         let _ = led.toggle();

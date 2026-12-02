@@ -71,6 +71,7 @@ use crate::text;
 use crate::token::{self, TokenKey};
 use crate::{auth, format, frame, ulaw, Frame};
 
+mod announce;
 mod dtmf;
 mod links;
 
@@ -921,6 +922,7 @@ pub struct Node<A: Auth> {
     lookup: alloc::boxed::Box<dyn NodeLookup + Send>,
     pending_cmds: Vec<dtmf::PendingCommand>,
     config_problems: u32,
+    announcer: Option<crate::announce::Announcer>,
 }
 
 impl<A: Auth> core::fmt::Debug for Node<A> {
@@ -960,6 +962,7 @@ impl<A: Auth> Node<A> {
             lookup: alloc::boxed::Box::new(StaticLookup::new()),
             pending_cmds: Vec::new(),
             config_problems: 0,
+            announcer: None,
         }
     }
 
@@ -1610,6 +1613,9 @@ impl<A: Auth> Node<A> {
         };
         let (kind, local, id) = (leg.kind, leg.call.local_call, leg.link_id());
         self.emit(e);
+        if kind == LegKind::Node {
+            self.announce_link(now_ms, announce::connected, &id);
+        }
         // A phone-mode client joining: ASL3 tells its node links
         // "T <me> CONNECTED,<me>,<client>" (client pcap frame 600).
         if kind == LegKind::Client {
@@ -1795,6 +1801,26 @@ impl<A: Auth> Node<A> {
         }
         bridge::mix(&inputs, &mut outputs);
 
+        // An announcement plays only while nobody is keyed (see
+        // crate::announce); `announcing` lists who hears this frame.
+        let mut ann = [0u8; FRAME_SAMPLES];
+        let ann_on = match self.announcer.as_mut() {
+            Some(a) => {
+                let (legs, locals) = (&self.legs, &self.locals);
+                a.step(
+                    frame_ms,
+                    keyed_count > 0,
+                    |t, aud| announce::resolve(legs, locals, t, aud),
+                    &mut ann,
+                )
+            }
+            None => false,
+        };
+        let announcing: &[LegId] = match (&self.announcer, ann_on) {
+            (Some(a), true) => a.targets(),
+            _ => &[],
+        };
+
         let mut idx = 0;
         for leg in self.legs.iter_mut().filter(|l| l.is_up()) {
             // Whether this leg was counted above, not whether it is still
@@ -1802,7 +1828,9 @@ impl<A: Auth> Node<A> {
             // burst, and re-checking here made the talker hear one frame of
             // "the others" (silence) followed by UNKEY right after it unkeyed.
             let own = usize::from(active_flags.get(idx).copied().unwrap_or(false));
-            let others = leg.mode.send && !leg.closing && keyed_count.saturating_sub(own) > 0;
+            let hears_ann = announcing.contains(&LegId(leg.call.local_call));
+            let others =
+                leg.mode.send && !leg.closing && (keyed_count.saturating_sub(own) > 0 || hears_ann);
             let action = leg.tx.step(others);
             match action {
                 TxAction::Idle => {}
@@ -1816,6 +1844,9 @@ impl<A: Auth> Node<A> {
                     leg.call.send_reliable(now_ms, FrameKind::Cng(0), &[], out);
                     leg.call.end_voice_burst();
                 }
+                TxAction::Start | TxAction::Audio if hears_ann => {
+                    leg.call.send_voice(now_ms, frame_ms, &ann, out);
+                }
                 TxAction::Start | TxAction::Audio => {
                     let mut enc = [0u8; FRAME_SAMPLES];
                     if let Some(pcm) = outputs.get(idx) {
@@ -1828,8 +1859,14 @@ impl<A: Auth> Node<A> {
         }
         for l in &mut self.locals {
             let own = usize::from(inputs.get(idx).is_some_and(Option::is_some));
-            let others = keyed_count.saturating_sub(own) > 0;
+            let hears_ann = announcing.contains(&l.id);
+            let others = keyed_count.saturating_sub(own) > 0 || hears_ann;
             match l.leg.tx.step(others) {
+                TxAction::Start | TxAction::Audio if hears_ann => {
+                    let mut pcm = [0i16; FRAME_SAMPLES];
+                    ulaw::decode_slice(&ann, &mut pcm);
+                    l.leg.deliver(pcm);
+                }
                 TxAction::Start | TxAction::Audio => {
                     if let Some(pcm) = outputs.get(idx) {
                         l.leg.deliver(*pcm);
@@ -1870,6 +1907,13 @@ impl<A: Auth> Node<A> {
                         self.links_dirty = true;
                         if !leg.closing {
                             remdisc.push(leg.link_id());
+                        }
+                    }
+                    if leg.kind == LegKind::Node {
+                        if leg.was_up {
+                            self.announce_link(now_ms, announce::disconnected, &leg.link_id());
+                        } else if !leg.closing {
+                            self.announce_link(now_ms, announce::failed, &leg.link_id());
                         }
                     }
                 }

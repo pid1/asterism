@@ -18,6 +18,7 @@
 //! Configuration comes from NVS ([`config`]); the image holds no
 //! credentials.
 
+pub mod announce;
 pub mod config;
 pub mod events;
 pub mod https;
@@ -185,6 +186,8 @@ impl Running {
         if cfg.echo_test {
             info!("echo test leg: on (a single caller hears itself 1 s after it unkeys)");
         }
+        let (announcer, announce_line) = announce::setup(cfg);
+        info!("{announce_line}");
         node::spawn_thread(NodeSetup {
             config: NodeConfig {
                 node_number: node_number.clone(),
@@ -201,6 +204,7 @@ impl Running {
             command_policy,
             config_problems: cfg.access.problems.len() as u32,
             own_public: own_public.clone(),
+            announcer,
         })?;
 
         let registration = match cfg.node_password.as_deref() {

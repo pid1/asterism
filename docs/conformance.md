@@ -12,7 +12,7 @@ Details of the peer and every RFC ambiguity are in
 |---|---|---|
 | Self-tests | `conformance` | Nothing. Every DUT scenario skips |
 | Scenarios against a running DUT | `ASTERISM_DUT=127.0.0.1:4571 ASTERISM_DUT_USER=... ASTERISM_DUT_SECRET=... ASTERISM_DUT_NODE=1997 conformance scenarios` | Any IAX2 node you started (TOK-02, CLI-01, AUTH-00, HAR-CALL-01) |
-| Link scenarios with a managed DUT | `ASTERISM_HOST_BIN=$PWD/target/debug/asterism-host ASTERISM_ASL3=127.0.0.1:4569 conformance scenarios/test_links.py` | A built `asterism-host`; the ASL3 VM for the scenarios marked VM below |
+| Link scenarios with a managed DUT | `ASTERISM_HOST_BIN=$PWD/target/debug/asterism-host ASTERISM_ASL3=127.0.0.1:4569 conformance scenarios/test_links.py scenarios/test_announce.py` | A built `asterism-host`; the ASL3 VM for the scenarios marked VM below |
 | Registration scenarios | `ASTERISM_HOST_BIN=$PWD/target/debug/asterism-host conformance scenarios/test_registration.py` | A built `asterism-host` (the registration mock starts itself; no VM) |
 | Client-account scenarios with a managed DUT | `conformance-suite clients` (or `ASTERISM_HOST_BIN=... conformance scenarios/test_clients.py`) | A built `asterism-host`; no VM (CLI-03, AUTH-01) |
 | Every DUT scenario, as CI runs it | `conformance-suite` | The ASL3 VM running (`reference/asl3/up`) |
@@ -33,12 +33,13 @@ runs them all: `test_links.py` against the VM and scripted peers,
 with an MD5 client (TOK-02, CLI-01, HAR-CALL-01) and against one with
 `auth = "none"` (TOK-02, AUTH-00), then `test_clients.py` with its own
 `asterism-host`s holding several client accounts (CLI-03, AUTH-01, on
-`ASL3_DUT_PORT` + 4). Give mode names (`links`, `registration`, `md5`,
-`none`, `clients`) to run only those; all but `links` run without the VM.
-Unlike a plain
+`ASL3_DUT_PORT` + 4), and last `test_webui.py` against an `asterism-host`
+with the web UI on (WEB-01 to WEB-03). Give mode names (`links`,
+`registration`, `md5`, `none`, `clients`, `webui`) to run only those; all
+but `links` run without the VM. Unlike a plain
 `conformance` run, a scenario that skips fails it, except AUTH-00 in the MD5
 run and CLI-01 and HAR-CALL-01 in the `auth = "none"` run. Reports, traces and
-pcaps go to `conformance/reports/suite/<links|registration|md5|none|clients>/` (or
+pcaps go to `conformance/reports/suite/<links|registration|md5|none|clients|webui>/` (or
 `$SUITE_REPORTS`). It reads the VM's ports from `ASL3_IAX_PORT` and
 `ASL3_DUT_PORT`, so it works with a second VM on other ports.
 
@@ -92,6 +93,8 @@ here. "VM" marks scenarios that need the ASL3 reference peer. Status is
 | LNK-04 | Monitor-only link (`*2`) | No DUT audio reaches ASL3; ASL3 audio reaches a client on the DUT | yes | Implemented |
 | LNK-05 | Disconnect from either side | `!!DISCONNECT!!`, HANGUP 400 ms later, ACKed; both sides' link lists update | yes | Implemented |
 | TXT-01 | Link list and keyed TEXT messages | The DUT's link text matches the commanding side of the ASL3 capture; ASL3's telemetry and link list are parsed | yes | Implemented |
+| ANN-01 | A client sends `*70` (announcements on, no phrase bank) | The client receives the announcement as audio (tones and CW); the status event is still emitted; a second client on the DUT receives no audio (audience `local`) | | Implemented |
+| ANN-02 | A node links in to a DUT with a client, then hangs up | The client hears the link come up and go down; the linked node receives no announcement audio but still gets its link-list TEXT (audience `local`); with audience `all` the node hears it too | | Implemented |
 | BR-01 | Three legs: a client and ASL3 nodes 1998 and 1999 | Each leg hears the other two and not itself | yes | Implemented |
 | BR-02 | Ninth leg when the cap is 8 | REJECTed cleanly after authentication (cause 34) | | Implemented |
 | BR-03 | Load: 8 legs talking for 10 minutes | No underruns; jitter and CPU within budget (on hardware) | | Planned |
@@ -103,6 +106,9 @@ here. "VM" marks scenarios that need the ASL3 reference peer. Status is
 | TOT-01 | Time-out timer | PTT drops at 180 s ± 0.5 s | | Planned |
 | ID-01 | CW ID cadence | An ID within every 600 s of transmit activity | | Planned |
 | AUD-01 | Loopback audio quality | Speech and a 1 kHz tone looped through the DUT: μ-law loopback MOS ≥ 3.8 on the host build, SNR and THD on the tone, one-way latency ≤ 250 ms on Ethernet hardware (first targets, to be tuned) | yes | Planned |
+| WEB-01 | Web UI on a managed `asterism-host` (`[webui]`): status page open, admin pages behind login | Status 200 with the default-password warning; settings redirect to login; gzipped assets; a public DNS name in `Host` refused | | Implemented |
+| WEB-02 | Web UI login, CSRF and secrets | Login refused without its CSRF token and with a wrong password; a settings POST refused without the session's CSRF token or from another Origin; a saved secret shows only as Set and never appears in a response or the export | | Implemented |
+| WEB-03 | Web UI default-password gate | The firmware page refuses updates while the password is the default; after a change the gate opens and the old password no longer logs in | | Implemented |
 | FUZZ-01 | Frame parser fuzzing, time-boxed | No panics | | Implemented: `parse_frame`, `parse_ies` and `dns_wire` run 3 minutes each on every pull request and 30 minutes weekly (`.github/workflows/fuzz.yml`, `fuzz` command); a crash fails the job and uploads the reproducer. See [Development](development.md#fuzzing) |
 | HAR-CALL-01 | Harness smoke test: client call | Connect, 2 s tone, PING/LAGRQ answered, clean HANGUP (skips with `ASTERISM_DUT_AUTH=none` or no credentials) | | Implemented |
 
@@ -113,12 +119,16 @@ procedure and results are in
 
 TOK-02, CLI-01, AUTH-00 and HAR-CALL-01 run against any DUT you started
 (`ASTERISM_DUT`). The other implemented scenarios are in
-`scenarios/test_links.py`, `scenarios/test_registration.py` and
-`scenarios/test_clients.py` and start their own `asterism-host`. CLI-03 and
-AUTH-01 exercise the `iaxclient` plugin and the core on the host; the board
-builds its client accounts into the same plugin from NVS
-(`crates/asterism-device-config`, unit-tested), but neither scenario has been
-run against a board yet.
+`scenarios/test_links.py`, `scenarios/test_announce.py`,
+`scenarios/test_registration.py` and `scenarios/test_clients.py` and start
+their own `asterism-host`. Managed DUTs run with announcements off (the
+harness writes `[announce] enabled = false`) because link and bridge
+scenarios count the audio each leg receives; the ANN scenarios and TXT-01
+turn them on, so TXT-01 also shows the link TEXT is unchanged with an
+announcer installed. CLI-03 and AUTH-01 exercise the `iaxclient` plugin and
+the core on the host; the board builds its client accounts into the same
+plugin from NVS (`crates/asterism-device-config`, unit-tested), but neither
+scenario has been run against a board yet.
 
 ## Registration mock
 

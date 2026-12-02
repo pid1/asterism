@@ -47,14 +47,15 @@ toolchain from scratch, delete `firmware/.embuild` and `firmware/target`.
 | `check-firmware` | `cargo clippy -D warnings` on the firmware workspace, then on `asterism-e290` with `--features display` |
 | `tests` | `cargo test --workspace` (host); extra arguments are passed on. Not `test`, which is a shell builtin. `devenv test` runs `check` then `tests` |
 | `conformance` | `python -m pytest` in `conformance/`; extra arguments are passed on |
-| `conformance-suite [links\|registration\|md5\|none\|clients] [-- pytest args]` | Builds `asterism-host` and runs every DUT scenario against it, the running ASL3 reference VM and the local registration mock (only `links` needs the VM), failing on unexpected skips (`conformance/run-dut-suite`); what CI's `links (ASL3 reference peer)` job runs. See [Conformance](conformance.md#ways-to-run-it) |
+| `conformance-suite [links\|registration\|md5\|none\|clients\|webui] [-- pytest args]` | Builds `asterism-host` and runs every DUT scenario against it, the running ASL3 reference VM and the local registration mock (only `links` needs the VM), failing on unexpected skips (`conformance/run-dut-suite`); what CI's `links (ASL3 reference peer)` job runs. See [Conformance](conformance.md#ways-to-run-it) |
 | `fuzz [target\|all] [seconds] [libFuzzer options]` | Runs a cargo-fuzz target for `seconds` (default 60): `parse_frame` (default), `parse_ies`, `dns_wire`, or `all` of them in turn. Extra options go to libFuzzer. See [Fuzzing](#fuzzing); what CI's `fuzz` jobs run |
 | `deny [checks]` | `cargo deny check` on the host, `firmware/` and `fuzz/` workspaces with the one `deny.toml`: `advisories`, `licenses` and `sources` by default, or the checks you name. Uses the host toolchain for all three, so firmware needs no `esp-setup`. What CI's `deny` job runs |
 | `esp-setup` | Installs the Xtensa Rust toolchain with espup |
 | `build-firmware [board] [cargo options]` | Release build of a board's crate: `e290` (default, `firmware/asterism-e290`) or `generic` (`firmware/asterism-esp32s3-generic`); cargo options such as `--features display` are passed on. Writes the app image `<crate>.bin`, `partitions.bin` and `<crate>-merged.bin` (bootloader, partition table and app, flashed at 0x0). Then `firmware/tools/check_image_secrets.py` fails if the ELF, app image, merged image or bootloader contains a credential from `firmware/secrets.toml`, and `check_image_secrets_selftest.py` plants dummy credentials in copies of the images and fails unless the check catches every one. Last, `firmware/tools/ram_report.py` prints the image's static internal RAM (IRAM and DRAM), so a change shows up in review (`--top N` lists the largest symbols) |
 | `flash [board] [--no-provision] [cargo options]` | Builds, flashes bootloader, `partitions.csv` and the app with espflash, then runs `provision`. `--no-provision` flashes the app only. `board` as for `build-firmware`; other options (such as `--features display`) go to cargo |
-| `provision` | `firmware/tools/provision.py`: writes the settings from `firmware/secrets.toml` (asking for missing ones on a terminal) into the `nvs` partition with `espflash write-bin` (or esptool). `--secrets PATH`, `--port P`, `--check`, `--flasher`. Also runs without devenv from a virtual environment with `firmware/tools/requirements-provision.txt` |
-| `monitor` | Shows the board's serial output without restarting it (`firmware/tools/monitor.py`); `--reset` restarts it through `espflash reset` first, so the output starts with the boot log. `--seconds N` stops after N seconds, `--log FILE` saves a copy, `--port P` picks the port. Ctrl+C quits. Holds the port lock while it runs, so `flash` and `provision` refuse instead of stalling (see Serial console) |
+| `provision` | `firmware/tools/provision.py`: writes the settings from `firmware/secrets.toml` (asking for missing ones on a terminal) into the `nvs` partition with `espflash write-bin` (or esptool). `--secrets PATH`, `--port P`, `--check`, `--flasher`, `--reset-admin-password` (otherwise it reads the board's NVS first and keeps the web UI admin password unless `web_admin_password` sets one). It also compares the board's settings with the file's and names, without values, what writing would discard; it asks on a terminal, `--yes` skips the question, and without a terminal it refuses unless `--yes`. `--export FILE` saves the board's non-secret settings in `secrets.toml` form. Also runs without devenv from a virtual environment with `firmware/tools/requirements-provision.txt` |
+| `flash-phrases <bank>` | `firmware/tools/flash_phrases.py`: checks an announcement phrase bank (magic, version, CRC-32, fits) and writes it at the `phrases` partition's offset with `espflash write-bin` (or esptool); nothing else on the board changes. `--erase` erases the partition, `--where` prints offset and size, `--dry-run` prints the command only, `--port P`, `--flasher`. A synthetic test bank (tones, not speech): `cargo run -p asterism-plugin-announce --example phrasebank -- synth-bank test-bank.bin`. Also runs without devenv (standard library plus espflash or esptool) |
+| `monitor` | Shows the board's serial output without restarting it (`firmware/tools/monitor.py`); `--reset` restarts it through `espflash reset` first, so the output starts with the boot log. `--seconds N` stops after N seconds, `--log FILE` saves a copy, `--port P` picks the port. Ctrl+C quits. Holds the port lock while it runs, so `flash`, `provision` and `flash-phrases` refuse instead of stalling (see Serial console) |
 
 Run any of them without entering the shell with `devenv shell -- <command>`.
 
@@ -163,9 +164,22 @@ ESP-IDF build in `firmware/target` serves every crate. Board differences
 | `nvs_keys` | 4 KB | Keys for encrypted NVS (planned) |
 | `ota_0` | 3 MB | App slot A (development builds flash here) |
 | `ota_1` | 3 MB | App slot B (OTA, planned) |
+| `phrases` | 256 KB at 0x620000 | Announcement phrase bank, raw (subtype `undefined`), memory-mapped at boot; written by `flash-phrases`. Erased or invalid: tones and CW |
 
-The remaining flash is unallocated. A LittleFS partition for audio clips and
+The remaining flash (about 9.6 MB) is unallocated. A LittleFS partition for
 web assets is planned.
+
+`phrases` was added after the app slots, so every earlier offset is
+unchanged: `flash` writes the new table with the app (espflash is given
+`partitions.csv`), and NVS settings survive. The firmware images never reach
+it: the merged image ends well below 0x620000 (`build-firmware` checks this
+with `flash_phrases.py --check-image`), so flashing firmware leaves a bank,
+or an erased partition, as it was. A board that had something else at that
+address (an older layout) reads it as no bank, because it fails the magic
+and CRC check, and uses tones and CW; `flash-phrases --erase` clears it.
+The subtype is `undefined` (0x06), ESP-IDF's subtype for custom data,
+because espflash 4.7 cannot read a table with a numeric custom subtype such
+as 0x40; the firmware finds the partition by its label.
 
 The bootloader logs `E (29) boot: ota data partition invalid and no factory,
 will try all partitions` on every boot. That is expected: `flash` does not
@@ -199,8 +213,8 @@ stalls, because the monitor takes the replies espflash waits for (one
 `flash` sat for over an hour). So `monitor` holds an advisory lock on the
 port for as long as it runs (`firmware/tools/portlock.py`: `flock` on
 `$TMPDIR/asterism-port-<port>.lock`, released when the process exits, even
-on a crash), and `flash` and `provision` take the same lock while espflash
-runs. A tool that finds the port taken refuses at once and names the holder,
+on a crash), and `flash`, `provision` and `flash-phrases` take the same lock while
+espflash runs. A tool that finds the port taken refuses at once and names the holder,
 for example `provision: error: /dev/cu.usbmodem1101 is in use by monitor
 (pid 4242). Stop it first (Ctrl+C in its terminal), then try again.` Before
 writing, `flash` and `provision` also ask `lsof` whether any other process

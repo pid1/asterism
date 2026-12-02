@@ -12,6 +12,14 @@
 //! display update, deep sleep. Partial updates use display mode 2, which
 //! drives each pixel from its old value (RAM 0x26) to its new one (RAM
 //! 0x24); full updates use display mode 1 with RAM 0x26 bypassed.
+//!
+//! The panel images may live in PSRAM (the display thread allocates
+//! there). SPI runs without DMA, and the SPI driver's interrupt handler is
+//! in IRAM and may run while the flash cache is off (during an NVS or OTA
+//! flash write), when PSRAM cannot be read. So RAM data is never handed to
+//! the driver in place: it is copied through [`Chunk`], a 64-byte buffer
+//! (the SPI FIFO's size without DMA) allocated in internal RAM by
+//! [`Panel::new`], which runs on the main task.
 
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -27,6 +35,12 @@ const SOURCES: usize = HEIGHT as usize; // 128
 const GATES: usize = WIDTH as usize; // 296
 /// Bytes per gate line in the controller's RAM.
 const LINE_BYTES: usize = SOURCES / 8; // 16
+/// Bytes in one of the controller's RAMs: one whole panel image.
+pub const RAM_BYTES: usize = GATES * LINE_BYTES; // 4736
+/// Bytes per SPI transfer of RAM data.
+const CHUNK: usize = 64;
+/// The internal-RAM buffer each transfer is copied through.
+type Chunk = Box<[u8; CHUNK]>;
 
 /// First byte of the controller RAM window (one byte = eight sources).
 /// Zero on the E290 as built: with 1, a real panel showed an eight-pixel
@@ -71,6 +85,7 @@ pub struct Panel {
     rst: PinDriver<'static, Output>,
     busy: PinDriver<'static, Input>,
     vext: PinDriver<'static, Output>,
+    chunk: Chunk,
 }
 
 /// How long one update took.
@@ -86,6 +101,8 @@ pub struct Timing {
 
 impl Panel {
     /// Takes the pins; the panel stays unpowered until the first update.
+    /// Call it from a thread whose allocations are internal (not the
+    /// display thread): the SPI copy buffer is allocated here.
     pub fn new(
         spi: SpiDeviceDriver<'static, SpiDriver<'static>>,
         dc: PinDriver<'static, Output>,
@@ -99,26 +116,27 @@ impl Panel {
             rst,
             busy,
             vext,
+            chunk: Box::new([0; CHUNK]),
         }
     }
 
-    /// Shows `frame`. For a partial update `previous` is what the panel
-    /// shows now; a partial update without it is done in full.
+    /// Shows `new`, a panel image from [`to_panel_into`]. For a partial
+    /// update `previous` is the image the panel shows now; a partial update
+    /// without it is done in full.
     pub fn update(
         &mut self,
         kind: RefreshKind,
-        frame: &Framebuffer,
-        previous: Option<&Framebuffer>,
+        new: &[u8],
+        previous: Option<&[u8]>,
     ) -> anyhow::Result<Timing> {
         let start = Instant::now();
         self.power_on()?;
         self.init()?;
         let init = start.elapsed();
 
-        let new = to_panel(frame);
         let (sequence, old) = match (kind, previous) {
-            (RefreshKind::Partial, Some(p)) => (SEQUENCE_PARTIAL, to_panel(p)),
-            _ => (SEQUENCE_FULL, new.clone()),
+            (RefreshKind::Partial, Some(p)) => (SEQUENCE_PARTIAL, p),
+            _ => (SEQUENCE_FULL, new),
         };
         let red_ram = if sequence == SEQUENCE_FULL {
             0x40 // bypass RAM 0x26 as 0: mode 1 drives from the BW RAM alone
@@ -128,8 +146,8 @@ impl Panel {
         // Byte 2: S8 to S167 are the source outputs in use.
         self.command(cmd::UPDATE_CONTROL_1, &[red_ram, 0x80])?;
         let t = Instant::now();
-        self.write_ram(cmd::WRITE_RED, &old)?;
-        self.write_ram(cmd::WRITE_BW, &new)?;
+        self.write_ram(cmd::WRITE_RED, old)?;
+        self.write_ram(cmd::WRITE_BW, new)?;
         let write = t.elapsed();
 
         self.command(cmd::UPDATE_CONTROL_2, &[sequence])?;
@@ -183,19 +201,28 @@ impl Panel {
         Ok(())
     }
 
+    /// Writes a whole RAM; [`Panel::command`] copies the image through the
+    /// internal chunk buffer (it may be in PSRAM; see the module notes).
     fn write_ram(&mut self, ram: u8, data: &[u8]) -> anyhow::Result<()> {
         self.command(cmd::RAM_X_COUNTER, &[RAM_X_START])?;
         self.command(cmd::RAM_Y_COUNTER, &[0x00, 0x00])?;
         self.command(ram, data)
     }
 
-    /// One command byte (DC low) and its parameters (DC high).
+    /// One command byte (DC low) and its parameters (DC high), both sent
+    /// from the internal chunk buffer (the display thread's stack is in
+    /// PSRAM). Parameters are a few bytes; RAM data goes through
+    /// [`Panel::write_ram`].
     fn command(&mut self, command: u8, data: &[u8]) -> anyhow::Result<()> {
         self.dc.set_low()?;
-        self.spi.write(&[command])?;
+        self.chunk[0] = command;
+        self.spi.write(&self.chunk[..1])?;
         if !data.is_empty() {
             self.dc.set_high()?;
-            self.spi.write(data)?;
+            for part in data.chunks(CHUNK) {
+                self.chunk[..part.len()].copy_from_slice(part);
+                self.spi.write(&self.chunk[..part.len()])?;
+            }
         }
         Ok(())
     }
@@ -221,7 +248,14 @@ impl Panel {
 /// gate line `x`, and landscape row `y` is source `127 - y`. With
 /// [`ROTATE_180`] both are reversed.
 pub fn to_panel(frame: &Framebuffer) -> Vec<u8> {
-    let mut out = vec![0u8; GATES * LINE_BYTES];
+    let mut out = vec![0u8; RAM_BYTES];
+    to_panel_into(frame, &mut out);
+    out
+}
+
+/// [`to_panel`] into `out` ([`RAM_BYTES`] long), allocating nothing.
+pub fn to_panel_into(frame: &Framebuffer, out: &mut [u8]) {
+    assert_eq!(out.len(), RAM_BYTES);
     for gate in 0..GATES {
         for byte in 0..LINE_BYTES {
             let mut b = 0u8;
@@ -239,5 +273,4 @@ pub fn to_panel(frame: &Framebuffer) -> Vec<u8> {
             out[gate * LINE_BYTES + byte] = b;
         }
     }
-    out
 }

@@ -64,6 +64,11 @@ class DutConfig:
     #: [registration_mock]: {"url": ..., "password": ..., "timeout_ms": ..., ...}. The host then
     #: registers with a local mock (regmock.py); ``insecure_plain_http = true`` is added here.
     registration_mock: dict | None = None
+    # [announce]. Off here unless a scenario turns it on (asterism-host's own
+    # default is on): link and bridge scenarios count the audio each leg
+    # receives, and an announcement is audio. The ANN scenarios test it.
+    announce: bool = False
+    announce_audience: str = "local"
 
     def toml(self) -> str:
         auth = ", ".join(json.dumps(a) for a in self.auth)
@@ -79,6 +84,9 @@ class DutConfig:
             f"enforce_source_ip = {'true' if self.enforce_source_ip else 'false'}",
             f"allow_same_nat = {'true' if self.allow_same_nat else 'false'}",
             *([f"public_ip = {json.dumps(self.public_ip)}"] if self.public_ip else []),
+            "[announce]",
+            f"enabled = {'true' if self.announce else 'false'}",
+            f"audience = {json.dumps(self.announce_audience)}",
         ]
         for user, secret, may in self.clients:
             lines += ["[[client]]", f"username = {json.dumps(user)}", f"secret = {json.dumps(secret)}",
