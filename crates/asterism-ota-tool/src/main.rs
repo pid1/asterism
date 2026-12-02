@@ -256,6 +256,7 @@ fn cmd_verify(a: &Args) -> Res<()> {
         options: Options {
             allow_older: a.has("--allow-older"),
             allow_unsigned: a.has("--allow-unsigned"),
+            replace_pending: false,
         },
     };
     let gate = Gate {
