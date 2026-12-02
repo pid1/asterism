@@ -351,8 +351,8 @@ worst was 1.2 to 2.1 ms.
 
 **The two settings first left out, now on (soaked 2026-12-02).**
 `CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH` and
-`CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH` move another 16.6 KiB out of IRAM
-(23.6 KiB with the display). They were left out after the "Tried" runs saw
+`CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH` move about another 16 KiB out of
+IRAM (about 24 KiB with the display). They were left out after the "Tried" runs saw
 two first-call failures (in two of five soaks) and a USB console hang.
 Both were later traced elsewhere: the call failures to the harness client
 (#58, fixed), the USB hang to the old `monitor`'s DTR/RTS restart (#62).
