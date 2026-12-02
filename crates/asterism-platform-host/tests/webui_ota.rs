@@ -348,3 +348,133 @@ fn an_upload_cut_off_midway_installs_nothing() {
     let r = c.upload("", Some(&csrf), &pkg, None).unwrap();
     assert_eq!(r.status, 200, "{}", r.body);
 }
+
+/// Sends an upload without reading the reply; returns the open connection.
+fn upload_unanswered(c: &Client, query: &str, csrf: &str, body: &[u8]) -> TcpStream {
+    let mut s = TcpStream::connect(c.addr).unwrap();
+    let cookies: Vec<String> = c.cookies.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    let head = format!(
+        "POST /firmware/upload{query} HTTP/1.1\r\nHost: {}\r\nContent-Length: {}\r\nCookie: {}\r\nContent-Type: application/octet-stream\r\nX-CSRF-Token: {csrf}\r\n\r\n",
+        c.addr,
+        body.len(),
+        cookies.join("; ")
+    );
+    s.write_all(head.as_bytes()).unwrap();
+    s.write_all(body).unwrap();
+    s
+}
+
+fn reply_of(mut s: TcpStream) -> Reply {
+    let mut out = Vec::new();
+    s.read_to_end(&mut out).unwrap();
+    let text = String::from_utf8_lossy(&out).into_owned();
+    let (h, b) = text.split_once("\r\n\r\n").expect("a reply");
+    Reply {
+        status: h.split_whitespace().nth(1).unwrap().parse().unwrap(),
+        body: b.to_string(),
+    }
+}
+
+#[test]
+fn a_second_upload_before_the_first_is_answered() {
+    let addr = server();
+    let mut c = Client::new(addr);
+    c.login("asterism");
+    c.change_password();
+    let csrf = c.csrf();
+    let img = app_image(40_000);
+    // The first upload is sent whole; its reply is not read yet.
+    let first = upload_unanswered(&c, "", &csrf, &package(&SEED, "9.9.9", &img));
+    // The second starts at once.
+    let second = c
+        .upload("", Some(&csrf), &package(&SEED, "9.9.8", &img), None)
+        .expect("the second upload is answered");
+    // Both get an answer: the first installed, the second refused because
+    // an update now waits for a restart (and the page is told to confirm).
+    let first = reply_of(first);
+    assert_eq!(first.status, 200, "{}", first.body);
+    assert!(first.body.contains("\"ok\":true"), "{}", first.body);
+    assert_eq!(second.status, 409, "{}", second.body);
+    assert!(
+        second.body.contains("\"needs\":\"replace\""),
+        "{}",
+        second.body
+    );
+    // Confirmed, the replacement goes in.
+    let third = c
+        .upload(
+            "?replace=1",
+            Some(&csrf),
+            &package(&SEED, "9.9.8", &img),
+            None,
+        )
+        .unwrap();
+    assert_eq!(third.status, 200, "{}", third.body);
+}
+
+#[test]
+fn every_refusal_says_why_and_what_would_allow_it() {
+    let addr = server();
+    let mut c = Client::new(addr);
+    c.login("asterism");
+    c.change_password();
+    let csrf = c.csrf();
+    let img = app_image(40_000);
+    let mut cases: Vec<(&str, Vec<u8>, &str, &str)> = vec![
+        (
+            "other key",
+            package(&OTHER, "9.9.9", &img),
+            "this board accepts only key",
+            "\"unsigned\"",
+        ),
+        (
+            "older",
+            package(&SEED, "0.0.1", &img),
+            "older than the running",
+            "\"older\"",
+        ),
+        ("unsigned", img.clone(), "unsigned", "\"unsigned\""),
+        (
+            "not an update",
+            vec![0u8; 5000],
+            "not an Asterism update",
+            "null",
+        ),
+    ];
+    // Another board's package.
+    {
+        let mut im = img.clone();
+        im[32..36].copy_from_slice(&0xABCD_5432u32.to_le_bytes());
+        im[48..53].copy_from_slice(b"9.9.9");
+        let sha: [u8; 32] = Sha256::digest(&im).into();
+        let m = Manifest::new(
+            "esp32s3-generic",
+            &Version::parse("9.9.9").unwrap(),
+            im.len() as u32,
+            &sha,
+            &public_key_for(&SEED),
+        )
+        .unwrap()
+        .sign(&SEED);
+        let mut p = m.as_bytes().to_vec();
+        p.extend_from_slice(&im);
+        cases.push(("other board", p, "built for board esp32s3-generic", "null"));
+    }
+    // A damaged image (hash).
+    {
+        let mut p = package(&SEED, "9.9.9", &img);
+        let n = p.len() - 10;
+        p[n] ^= 0xff;
+        cases.push(("bad hash", p, "SHA-256 does not match", "null"));
+    }
+    for (what, body, reason, needs) in cases {
+        let r = c.upload("", Some(&csrf), &body, None).unwrap();
+        assert_eq!(r.status, 409, "{what}: {}", r.body);
+        assert!(r.body.contains(reason), "{what}: {}", r.body);
+        assert!(
+            r.body.contains(&format!("\"needs\":{needs}")),
+            "{what}: {}",
+            r.body
+        );
+    }
+}
