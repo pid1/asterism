@@ -293,7 +293,13 @@ and why. The page offers:
   the page says so and offers **Install the older version**. If an update
   is already installed and waiting for a restart, the upload is refused
   before its body is sent on, and the browser asks whether this file should
-  replace it.
+  replace it. The upload runs on its own worker (ESP-IDF's async request
+  API), not on the web server's task, so pages keep loading while it
+  streams, and a second upload started meanwhile is answered at once (409,
+  "an update is already being uploaded or fetched"). A refused upload's
+  answer is sent first; what the browser is still sending is then read and
+  discarded (at most one upload's size, 30 s) before the connection is
+  closed.
 - **Fetch and install**: the latest release from GitHub, with an "install
   it even if it is older" box.
 - **Automatic updates**: on or off, with what it contacts. Takes effect at
