@@ -23,6 +23,7 @@ checks behavior against a real ASL3 reference peer (`reference/asl3`).
 |---|---|
 | `Cargo.toml` | Host workspace: `crates/*`, built with the pinned stable toolchain |
 | `crates/asterism-core` | Platform-agnostic core: IAX2, call tokens, μ-law, traits |
+| `crates/asterism-txqueue` | Lock-free single-producer single-consumer datagram ring: the ESP32 node thread queues what the core sends and the `udp-send` thread sends it (host-tested) |
 | `crates/asterism-device-config` | Device access settings (inbound node lists, client accounts) as stored in NVS: decoding and validation, host-tested |
 | `firmware/` | Separate Cargo workspace for ESP32 boards (Xtensa `esp` toolchain, ESP-IDF via embuild) |
 | `firmware/asterism-e290` | Heltec Vision Master E290 firmware |

@@ -32,19 +32,29 @@ pub fn wire(s: &str) -> Vec<u8> {
     v
 }
 
+/// Concatenates `parts` into one string, allocated once (no `format!`:
+/// these run on the audio thread when a leg comes up).
+fn concat(parts: &[&str]) -> String {
+    let mut s = String::with_capacity(parts.iter().map(|p| p.len()).sum());
+    for p in parts {
+        s.push_str(p);
+    }
+    s
+}
+
 /// `T <me> COMPLETE` (link pcap frame 13).
 pub fn telemetry_complete(me: &str) -> String {
-    alloc::format!("T {me} COMPLETE")
+    concat(&["T ", me, " COMPLETE"])
 }
 
 /// `T <me> CONNECTED,<me>,<other>` (link pcap frame 15; client pcap 600).
 pub fn telemetry_connected(me: &str, other: &str) -> String {
-    alloc::format!("T {me} CONNECTED,{me},{other}")
+    concat(&["T ", me, " CONNECTED,", me, ",", other])
 }
 
 /// `T <me> REMDISC,<other>` (client pcap 2844; srcip pcap 1990).
 pub fn telemetry_remdisc(me: &str, other: &str) -> String {
-    alloc::format!("T {me} REMDISC,{other}")
+    concat(&["T ", me, " REMDISC,", other])
 }
 
 /// Mode letter of a link-list entry.

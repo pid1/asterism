@@ -2,9 +2,11 @@
 //!
 //! Runs the Asterism node core on an ESP32 with ESP-IDF (std):
 //!
-//! - **node thread** (core 1, priority 20, task watchdog): owns the UDP
-//!   socket and the [`asterism_core::Node`], ticks it every 20 ms from
-//!   `esp_timer`, never blocks on HTTPS;
+//! - **node thread** (core 1, priority 20, task watchdog): owns the
+//!   [`asterism_core::Node`], receives on the UDP socket, ticks the node
+//!   every 20 ms from `esp_timer`, never blocks on HTTPS or on sending;
+//! - **udp-send** (core 0, priority 12): sends what the node thread queued
+//!   ([`sender`]);
 //! - **asl-validate** (core 0, low priority): HTTPS token checks for
 //!   `allstar-public` logins, over bounded channels;
 //! - **asl-register** (core 0, low priority): HTTPS registration with
@@ -25,6 +27,8 @@ pub mod https;
 pub mod lookup;
 pub mod node;
 pub mod registration;
+pub mod sender;
+pub mod setup_trace;
 pub mod sys;
 pub mod validator;
 pub mod wifi;
@@ -43,7 +47,7 @@ use log::{info, warn};
 
 use crate::config::DeviceConfig;
 use crate::lookup::DeviceLookup;
-use crate::node::{NodeSetup, NodeStats};
+use crate::node::{LogMsg, NodeSetup, NodeStats};
 
 /// Log lines queued from the node thread before they are dropped.
 const LOG_QUEUE: usize = 64;
@@ -52,7 +56,7 @@ const STATUS_EVERY: Duration = Duration::from_secs(60);
 
 /// The running node, serviced by the caller's task.
 pub struct Running {
-    log: Receiver<String>,
+    log: Receiver<LogMsg>,
     stats: Arc<Mutex<NodeStats>>,
     registration: Option<registration::Shared>,
     station: wifi::Station,
@@ -72,7 +76,10 @@ pub struct StatusFeed {
 impl StatusFeed {
     /// The core's latest snapshot (published once a second).
     pub fn snapshot(&self) -> Option<StatusSnapshot> {
-        self.stats.lock().ok().and_then(|s| s.snapshot.clone())
+        self.stats
+            .lock()
+            .ok()
+            .and_then(|s| s.snapshot.as_deref().cloned())
     }
 
     /// The registration state; `None` when no node password is set.
@@ -249,7 +256,7 @@ impl Running {
         let mut seconds: u64 = 0;
         loop {
             match self.log.recv_timeout(Duration::from_millis(250)) {
-                Ok(line) => info!("{line}"),
+                Ok(msg) => info!("{}", msg.render()),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => {
                     warn!("node thread has stopped");
@@ -284,7 +291,7 @@ impl Running {
             None => registration::describe(&RegState::Unregistered) + " (no password)",
         };
         info!(
-            "status: up {} s, ticks {} late>5ms {} max late {} us (last minute {} us) skipped {}, rx {} tx {} retransmits tx {} rx {}, send errors {}, log dropped {}, validation timeouts {}; registration {reg}; Wi-Fi power save {}",
+            "status: up {} s, ticks {} late>5ms {} max late {} us (last minute {} us) skipped {}, rx {} tx {} retransmits tx {} rx {}, send errors {}, tx queue dropped {} max {} of {} B, log dropped {}, validation timeouts {}; registration {reg}; Wi-Fi power save {}",
             sys::now_ms() / 1000,
             st.ticks,
             st.late_ticks,
@@ -296,6 +303,9 @@ impl Running {
             st.tx_retransmits,
             st.rx_retransmits,
             st.send_errors,
+            st.tx_queue_dropped,
+            st.tx_queue_max,
+            st.tx_queue_capacity,
             st.log_dropped,
             st.validation_timeouts,
             wifi::power_save_status(),
@@ -353,7 +363,7 @@ impl Running {
         sys::record_stack_high_water(sys::StackSlot::Main);
         let stack = sys::stack_free_min()
             .iter()
-            .zip(["node", "validate", "register", "dns", "main"])
+            .zip(["node", "validate", "register", "dns", "main", "send"])
             .map(|(v, n)| match v {
                 Some(b) => format!("{n} {b}"),
                 None => format!("{n} -"),

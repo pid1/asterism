@@ -780,18 +780,25 @@ impl Leg {
     /// lists phone-mode clients; else CALLING NUMBER if not empty or "0";
     /// else USERNAME.
     fn link_id(&self) -> String {
+        let mut s = String::new();
+        self.push_link_id(&mut s);
+        s
+    }
+
+    /// Appends [`Leg::link_id`] to `out` without allocating its own string.
+    fn push_link_id(&self, out: &mut String) {
         if self.kind == LegKind::Node {
-            return self.calling_number.clone();
+            out.push_str(&self.calling_number);
+            return;
         }
         let callsign = self.calling_name.rsplit('/').next().unwrap_or("");
         if !callsign.is_empty() {
-            let mut s = String::from(callsign);
-            s.push_str("-P");
-            s
+            out.push_str(callsign);
+            out.push_str("-P");
         } else if !self.calling_number.is_empty() && self.calling_number != "0" {
-            self.calling_number.clone()
+            out.push_str(&self.calling_number);
         } else {
-            self.username.clone()
+            out.push_str(&self.username);
         }
     }
 
@@ -1934,23 +1941,43 @@ impl<A: Auth> Node<A> {
         }
     }
 
+    /// Sends every listed leg the link list of the others (the same bytes
+    /// as [`link_list_text`]). Each entry is built once, into one buffer,
+    /// and each leg's payload in one reused buffer: a handful of
+    /// allocations however many legs there are.
     fn send_link_lists(&mut self, now_ms: u64, out: &mut dyn Transmit) {
         self.last_links_ms = now_ms;
-        let up: Vec<(u16, LegRole, String)> = self
-            .legs
-            .iter()
-            .filter(|l| l.is_listed())
-            .map(|l| (l.call.local_call, l.role, l.link_id()))
-            .collect();
+        // Entries ("T1998", "RASTTEST-P") back to back, and where each is.
+        let mut entries = String::new();
+        let mut spans: Vec<(u16, core::ops::Range<usize>)> = Vec::new();
+        for l in self.legs.iter().filter(|l| l.is_listed()) {
+            let start = entries.len();
+            entries.push(
+                match l.role {
+                    LegRole::Transceive => text::LinkMode::Transceive,
+                    LegRole::MonitorOnly => text::LinkMode::Monitor,
+                }
+                .letter(),
+            );
+            l.push_link_id(&mut entries);
+            spans.push((l.call.local_call, start..entries.len()));
+        }
+        let mut payload: Vec<u8> = Vec::with_capacity(entries.len() + spans.len() + 3);
         for leg in self.legs.iter_mut().filter(|l| l.is_listed()) {
             let me = leg.call.local_call;
-            let text = link_list_text(
-                up.iter()
-                    .filter(|(id, _, _)| *id != me)
-                    .map(|(_, role, s)| (*role, s.as_str())),
-            );
+            payload.clear();
+            payload.extend_from_slice(b"L ");
+            let mut first = true;
+            for (_, r) in spans.iter().filter(|(id, _)| *id != me) {
+                if !first {
+                    payload.push(b',');
+                }
+                first = false;
+                payload.extend_from_slice(&entries.as_bytes()[r.clone()]);
+            }
+            payload.push(0);
             leg.call
-                .send_reliable(now_ms, FrameKind::Text(0), &text, out);
+                .send_reliable(now_ms, FrameKind::Text(0), &payload, out);
         }
     }
 

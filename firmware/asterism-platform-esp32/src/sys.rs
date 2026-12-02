@@ -101,6 +101,24 @@ pub fn watchdog_feed() {
     unsafe { sys::esp_task_wdt_reset() };
 }
 
+/// `len` zeroed bytes in PSRAM, or `None` if PSRAM has no room. Freed
+/// normally when dropped.
+pub fn psram_bytes(len: usize) -> Option<Box<[u8]>> {
+    if len == 0 {
+        return None;
+    }
+    // SAFETY: plain allocation; checked for null below.
+    let p = unsafe { sys::heap_caps_calloc(len, 1, sys::MALLOC_CAP_SPIRAM | sys::MALLOC_CAP_8BIT) };
+    if p.is_null() {
+        return None;
+    }
+    // SAFETY: `p` points to `len` initialised (zeroed) bytes with alignment
+    // 1, from ESP-IDF's heap; dropping the box frees it through the global
+    // allocator, whose `dealloc` calls ESP-IDF's `free`, which releases
+    // PSRAM blocks too.
+    Some(unsafe { Box::from_raw(core::ptr::slice_from_raw_parts_mut(p.cast::<u8>(), len)) })
+}
+
 /// Heap figures for one capability class, in bytes.
 #[derive(Debug, Clone, Copy)]
 pub struct Heap {
@@ -212,9 +230,11 @@ pub enum StackSlot {
     Dns = 3,
     /// The main task (event logger).
     Main = 4,
+    /// The UDP sender.
+    Send = 5,
 }
 
-const SLOTS: usize = 5;
+const SLOTS: usize = 6;
 #[allow(clippy::declare_interior_mutable_const)]
 const UNKNOWN: AtomicU32 = AtomicU32::new(u32::MAX);
 static STACK_FREE_MIN: [AtomicU32; SLOTS] = [UNKNOWN; SLOTS];
@@ -228,7 +248,7 @@ pub fn record_stack_high_water(slot: StackSlot) {
 }
 
 /// Least free stack (bytes) seen per thread: node, validate, register,
-/// dns, main. `None` until that thread has recorded it.
+/// dns, main, send. `None` until that thread has recorded it.
 pub fn stack_free_min() -> [Option<u32>; SLOTS] {
     let mut out = [None; SLOTS];
     for (o, a) in out.iter_mut().zip(STACK_FREE_MIN.iter()) {

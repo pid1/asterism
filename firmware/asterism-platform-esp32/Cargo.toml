@@ -28,3 +28,4 @@ asterism-plugin-auth-asl-public.workspace = true
 asterism-plugin-auth-iaxclient.workspace = true
 asterism-plugin-lookup-asl-dns.workspace = true
 asterism-plugin-reg-asl-http.workspace = true
+asterism-txqueue.workspace = true
