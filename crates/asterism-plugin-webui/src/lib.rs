@@ -652,6 +652,7 @@ impl WebUi {
                 let options = Options {
                     allow_older: form.has("older"),
                     allow_unsigned: false,
+                    replace_pending: false,
                 };
                 let r = match backend.updater() {
                     Some(u) => u.fetch_latest(gate, options),
@@ -993,6 +994,7 @@ impl WebUi {
         let options = Options {
             allow_older: q.get("older") == Some("1"),
             allow_unsigned: unsigned,
+            replace_pending: false,
         };
         let Some(max) = backend.updater().map(|u| u.status().max_upload) else {
             return refuse(404, "This build cannot update itself.");
