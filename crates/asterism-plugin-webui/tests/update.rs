@@ -93,6 +93,16 @@ impl Updater for FakeUpdater {
             can_fetch: true,
         }
     }
+    fn check(
+        &self,
+        gate: Gate,
+        _options: Options,
+        _prefix: &[u8],
+        _size: u64,
+    ) -> Result<Option<String>, UpdateError> {
+        refuse_gate(gate)?;
+        Ok(Some("0.2.0".into()))
+    }
     fn begin_upload(
         &self,
         gate: Gate,

@@ -352,6 +352,9 @@ impl WebUi {
 
     /// Answers one request.
     pub fn handle(&mut self, req: &Request<'_>, backend: &mut dyn Backend) -> Response {
+        if req.method == Method::Post && split_target(req.target).0 == "/firmware/check" {
+            return self.check_upload(req, backend);
+        }
         if !lan::source_allowed(req.source, self.cfg.allow_loopback) {
             self.stats.refused_source = self.stats.refused_source.saturating_add(1);
             return plain(
@@ -934,6 +937,59 @@ impl WebUi {
         content_length: Option<u64>,
         backend: &mut dyn Backend,
     ) -> Result<UploadGrant, Response> {
+        self.authorize_at(
+            req,
+            csrf_header,
+            content_length,
+            backend,
+            "/firmware/upload",
+        )
+    }
+
+    /// The firmware page's preflight (`POST /firmware/check?size=N&...`,
+    /// body: the file's first bytes, CSRF token in the query): every check
+    /// the upload makes before its body ([`WebUi::authorize_upload`]), then
+    /// the update service's decision on those bytes. Answers exactly what the
+    /// upload would (status, message, `needs`), so the page can show a
+    /// refusal or ask for a confirmation before sending the file: a browser
+    /// that is still sending cannot read the upload's own early refusal.
+    /// Advisory: the upload checks everything again.
+    pub fn check_upload(&mut self, req: &Request<'_>, backend: &mut dyn Backend) -> Response {
+        let (_, query) = split_target(req.target);
+        let size = Form::parse(query.as_bytes())
+            .get("size")
+            .and_then(|v| v.parse::<u64>().ok());
+        let grant = match self.authorize_at(req, None, size, backend, "/firmware/check") {
+            Ok(g) => g,
+            Err(r) => return r,
+        };
+        let Some(u) = backend.updater() else {
+            return upload_json(404, false, "This build cannot update itself.", None, None);
+        };
+        match u.check(grant.gate, grant.options, req.body, grant.length) {
+            Ok(v) => {
+                let msg = match &v {
+                    Some(v) => alloc::format!("Ready to install Asterism {v}."),
+                    None => String::from("Ready to install the image."),
+                };
+                upload_json(200, true, &msg, None, v.as_deref())
+            }
+            Err(e) => {
+                let mut msg = String::from("Not installed: ");
+                msg.push_str(&e.message);
+                upload_json(409, false, &msg, e.needs, None)
+            }
+        }
+    }
+
+    fn authorize_at(
+        &mut self,
+        req: &Request<'_>,
+        csrf_header: Option<&str>,
+        content_length: Option<u64>,
+        backend: &mut dyn Backend,
+        route: &str,
+    ) -> Result<UploadGrant, Response> {
         let refuse = |status: u16, msg: &str| Err(upload_json(status, false, msg, None, None));
         if !lan::source_allowed(req.source, self.cfg.allow_loopback) {
             self.stats.refused_source = self.stats.refused_source.saturating_add(1);
@@ -952,7 +1008,7 @@ impl WebUi {
             );
         }
         let (path, query) = split_target(req.target);
-        if req.method != Method::Post || path != "/firmware/upload" {
+        if req.method != Method::Post || path != route {
             return refuse(404, "Not found.");
         }
         if !lan::origin_allowed(req.origin, req.host) {

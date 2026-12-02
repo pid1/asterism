@@ -229,6 +229,49 @@ impl Updater for HostUpdater {
         }))
     }
 
+    fn check(
+        &self,
+        gate: Gate,
+        options: Options,
+        prefix: &[u8],
+        size: u64,
+    ) -> Result<Option<String>, UpdateError> {
+        asterism_plugin_ota::authorize(Source::Upload, gate, options)
+            .map_err(|r| UpdateError::new(r.to_string()))?;
+        let (pending, busy) = self
+            .state
+            .lock()
+            .map(|s| (matches!(s.phase, UpdatePhase::Installed { .. }), s.busy))
+            .unwrap_or((false, true));
+        if busy {
+            return Err(UpdateError::new("another update is in progress"));
+        }
+        asterism_plugin_ota::check_pending(Source::Upload, pending, options).map_err(|r| {
+            UpdateError {
+                message: r.to_string(),
+                needs: Some(asterism_plugin_webui::update::Needs::ReplacePending),
+            }
+        })?;
+        let policy = Policy {
+            board: BOARD.into(),
+            chip_id: CHIP_ID_ESP32S3,
+            running: running(),
+            public_key: self.key,
+            slot_size: SLOT_SIZE,
+            source: Source::Upload,
+            options,
+        };
+        asterism_plugin_ota::preflight(
+            policy,
+            gate,
+            prefix,
+            size,
+            asterism_plugin_ota::session::direct_verify,
+        )
+        .map(|a| a.version.map(|v| v.as_str().to_string()))
+        .map_err(|e| err(&e))
+    }
+
     fn fetch_latest(&self, gate: Gate, _options: Options) -> Result<(), UpdateError> {
         Self::gate(gate)?;
         Err(UpdateError::new("asterism-host cannot download releases"))
