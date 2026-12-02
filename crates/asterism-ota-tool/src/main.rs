@@ -281,7 +281,7 @@ fn cmd_verify(a: &Args) -> Res<()> {
     let v = s.finish().map_err(|e| format!("refused: {e}"))?;
     let signed = match v.accepted.signed {
         Signed::OwnKey => "signed with this board's key".to_string(),
-        Signed::NotOwnKey { key_id } => format!(
+        Signed::NotOwnKey { key_id, .. } => format!(
             "NOT signed with this board's key (names key {})",
             hex(&key_id)
         ),

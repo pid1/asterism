@@ -182,14 +182,35 @@ fn wrong_key_is_refused_and_named() {
     let p = package_with(&OTHER_SEED, BOARD, "0.3.0", &app_image(5000, 9), None);
     let mut slot = Slot::default();
     let e = upload(&p, Options::default(), &mut slot).unwrap_err();
+    let package_key = manifest::key_id(&public_key_for(&OTHER_SEED));
+    let board_key = manifest::key_id(&public_key_for(&OWN_SEED));
     assert_eq!(
         e,
         Error::NotSigned(Signed::NotOwnKey {
-            key_id: manifest::key_id(&public_key_for(&OTHER_SEED))
+            key_id: package_key,
+            trusted: board_key,
         })
     );
-    assert!(e.to_string().contains("not signed with this board's key"));
+    // Says plainly which key the package names and which the board trusts.
+    let short = asterism_plugin_ota::session::short_key_id;
+    assert_eq!(
+        e.to_string(),
+        format!(
+            "the package is signed with key {}; this board accepts only key {} (installing it anyway needs the admin override)",
+            short(&package_key),
+            short(&board_key)
+        )
+    );
     assert!(slot.data.is_empty());
+    // A package that names this board's key but does not verify.
+    let mut p = package("0.3.0", &app_image(5000, 9));
+    p[manifest::BODY_LEN + 3] ^= 0x10;
+    let e = upload(&p, Options::default(), &mut Slot::default()).unwrap_err();
+    assert!(
+        e.to_string().contains("names this board's key")
+            && e.to_string().contains("damaged or forged"),
+        "{e}"
+    );
 }
 
 #[test]
