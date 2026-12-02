@@ -47,7 +47,7 @@
 //! No thread runs while nothing is happening: the self-test, the one-shot
 //! trigger and the auto-update timer run from the main task's once-a-second
 //! hook ([`Ota::each_second`]). An update runs on a transient `ota` thread
-//! (core 0, priority 3, 16 KB stack in internal RAM, as flash writes
+//! (core 0, priority 3, 12 KB stack in internal RAM, as flash writes
 //! require) that exits when the update ends. Image bytes are written in
 //! 4 KB pieces, one sector erase at a time. No call or link is up while
 //! they are (see the maintenance lock above): an erase stalls the other
@@ -73,7 +73,7 @@ use asterism_plugin_ota::schedule::AutoSchedule;
 use asterism_plugin_ota::selftest::{Observation, SelfTest, Verdict};
 use asterism_plugin_ota::slots;
 use asterism_plugin_ota::{
-    manifest, Error, Policy, Session, Signed, Sink, SinkError, Source, Version,
+    manifest, Error, Manifest, Policy, Session, Signed, Sink, SinkError, Source, Version,
 };
 pub use asterism_plugin_ota::{Gate, Options, Refusal};
 use asterism_plugin_reg_asl_http::RegState;
@@ -99,16 +99,46 @@ const PIECE: usize = 4096;
 const UPLOAD_IDLE: Duration = Duration::from_secs(60);
 /// The `ota` thread's stack, in internal RAM (flash writes need it there).
 ///
-/// The deepest path is the Ed25519 check of the manifest, which runs from
-/// the first chunk: `run_job` → `Session::feed` → `Manifest::verify` →
-/// `verify_strict` → `vartime_double_base_mul` (3.9 KB frame) →
-/// `NafLookupTable5::from` (2 KB), about 8.5 KB of Rust frames on the
-/// Xtensa build (`-Z emit-stack-sizes`), plus the thread start, logging and
-/// the task's context save area. 12 KB left too little: a board overflowed
-/// it on an upload. 16 KB leaves about 6 KB spare by that count; the
-/// actual least free stack is logged after every update and shown on the
-/// status line (`ota`).
-pub const OTA_STACK: usize = 16 * 1024;
+/// The deepest path used to be the Ed25519 check of the manifest
+/// (`vartime_double_base_mul` 3.9 KB and `NafLookupTable5::from` 2 KB frames
+/// on the Xtensa build): with it, a board measured 11.8 to 12 KB used of
+/// 16 KB. That check now runs on its own short-lived thread with a PSRAM
+/// stack ([`verify_off_stack`]), taking about 6.5 KB off this one, so 12 KB
+/// leaves about 6 KB spare. The least free stack is logged after every
+/// update and shown on the status line (`ota`).
+pub const OTA_STACK: usize = 12 * 1024;
+/// Stack of the signature-check thread (PSRAM; it touches no flash).
+const VERIFY_STACK: usize = 12 * 1024;
+/// Bytes per upload message: just over ESP-IDF's internal-first malloc
+/// limit, so each queued piece of an upload is allocated in PSRAM, not
+/// internal RAM (the slot writer reads from it; ESP-IDF copies through its
+/// own internal bounce buffer when writing flash from PSRAM).
+const MSG: usize = esp_idf_svc::sys::CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL as usize + 1;
+
+/// [`asterism_plugin_ota::session::Verifier`] for the board: checks the
+/// manifest's Ed25519 signature on a short-lived thread whose stack is in
+/// PSRAM, and waits for it. A failure to start the thread counts as a bad
+/// signature (the update is refused, never accepted).
+fn verify_off_stack(m: &Manifest, key: &[u8; 32]) -> bool {
+    let (m, key) = (*m, *key);
+    let t = spawn(
+        ThreadSpec {
+            name: c"ota-verify",
+            core: Core::Core0,
+            priority: 3,
+            stack: VERIFY_STACK,
+            stack_in: StackIn::Psram,
+        },
+        move || m.verify(&key),
+    );
+    match t {
+        Ok(h) => h.join().unwrap_or(false),
+        Err(e) => {
+            warn!("update: could not start the signature check ({e})");
+            false
+        }
+    }
+}
 /// The longest an update may hold the maintenance lock (and keep new
 /// calls out): the fetch deadline, for uploads too.
 const UPDATE_DEADLINE: Duration = Duration::from_millis(fetch::DOWNLOAD_DEADLINE_MS);
@@ -582,8 +612,9 @@ fn run_job_inner(
         slot_size / 1024,
         env!("CARGO_PKG_VERSION")
     );
-    let session =
-        Session::new(inner.policy(source, options, slot_size), gate).map_err(OtaError::Update)?;
+    let session = Session::new(inner.policy(source, options, slot_size), gate)
+        .map_err(OtaError::Update)?
+        .with_verifier(verify_off_stack);
     // On the heap: the session (manifest, header and hash state) and the
     // writer stay out of this thread's stack, which the signature check
     // needs.
@@ -728,8 +759,11 @@ impl Upload {
             .tx
             .clone()
             .ok_or(OtaError::Failed("upload already finished".into()))?;
-        for piece in chunk.chunks(PIECE) {
-            self.send(&tx, Msg::Data(piece.to_vec()))?;
+        for piece in chunk.chunks(MSG) {
+            // Capacity over the internal-first limit: the piece is in PSRAM.
+            let mut v = Vec::with_capacity(MSG);
+            v.extend_from_slice(piece);
+            self.send(&tx, Msg::Data(v))?;
         }
         Ok(())
     }

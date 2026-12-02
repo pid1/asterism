@@ -85,7 +85,8 @@ pub fn get(
                 bail!("the file is {n} bytes, more than the {max_len} an update can be");
             }
         }
-        let mut buf = vec![0u8; 4096];
+        // Over the internal-first malloc limit: in PSRAM.
+        let mut buf = vec![0u8; esp_idf_svc::sys::CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL as usize + 1];
         let mut total: u64 = 0;
         loop {
             if Instant::now() > deadline {
