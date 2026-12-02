@@ -478,3 +478,110 @@ fn every_refusal_says_why_and_what_would_allow_it() {
         );
     }
 }
+
+impl Client {
+    /// The firmware page's preflight: the file's first 264 bytes, its size
+    /// and the same flags as the upload.
+    fn check(&mut self, query: &str, csrf: &str, file: &[u8]) -> Reply {
+        let sep = if query.is_empty() { "?" } else { "&" };
+        let path = format!("/firmware/check{query}{sep}size={}&csrf={csrf}", file.len());
+        self.request(
+            "POST",
+            &path,
+            &[("Content-Type", "application/octet-stream".to_string())],
+            &file[..file.len().min(264)],
+            None,
+        )
+        .unwrap()
+    }
+}
+
+/// The preflight answers exactly what the upload of the same file would:
+/// status, message and `needs`, for every decision that needs no body.
+#[test]
+fn the_preflight_answers_as_the_upload_does() {
+    let addr = server();
+    let mut c = Client::new(addr);
+    c.login("asterism");
+    // The default password: both refused the same way.
+    let csrf = c.csrf();
+    let img = app_image(40_000);
+    let good = package(&SEED, "9.9.9", &img);
+    let pre = c.check("", &csrf, &good);
+    let up = c.upload("", Some(&csrf), &good, None).unwrap();
+    assert_eq!((pre.status, &pre.body), (up.status, &up.body));
+    c.change_password();
+    let csrf = c.csrf();
+    let other_board = {
+        let mut im = img.clone();
+        im[32..36].copy_from_slice(&0xABCD_5432u32.to_le_bytes());
+        im[48..53].copy_from_slice(b"9.9.9");
+        let sha: [u8; 32] = Sha256::digest(&im).into();
+        let m = Manifest::new(
+            "esp32s3-generic",
+            &Version::parse("9.9.9").unwrap(),
+            im.len() as u32,
+            &sha,
+            &public_key_for(&SEED),
+        )
+        .unwrap()
+        .sign(&SEED);
+        let mut p = m.as_bytes().to_vec();
+        p.extend_from_slice(&im);
+        p
+    };
+    let cases: Vec<(&str, Vec<u8>, &str)> = vec![
+        ("other key", package(&OTHER, "9.9.9", &img), ""),
+        ("older", package(&SEED, "0.0.1", &img), ""),
+        ("unsigned", img.clone(), ""),
+        (
+            "unsigned, override, not older",
+            img.clone(),
+            "?unsigned=1&confirm_unsigned=1",
+        ),
+        ("not an update", vec![0u8; 5000], ""),
+        ("other board", other_board, ""),
+    ];
+    for (what, file, query) in cases {
+        let pre = c.check(query, &csrf, &file);
+        let up = c.upload(query, Some(&csrf), &file, None).unwrap();
+        assert_eq!(pre.status, up.status, "{what}: {} / {}", pre.body, up.body);
+        assert_eq!(pre.body, up.body, "{what}");
+        assert!(pre.status >= 400, "{what} should be refused: {}", pre.body);
+    }
+    // Accepted: the preflight says so and names the version; the upload
+    // then installs it.
+    let pre = c.check("", &csrf, &good);
+    assert_eq!(pre.status, 200, "{}", pre.body);
+    assert!(
+        pre.body.contains("\"ok\":true") && pre.body.contains("9.9.9"),
+        "{}",
+        pre.body
+    );
+    let up = c.upload("", Some(&csrf), &good, None).unwrap();
+    assert_eq!(up.status, 200, "{}", up.body);
+    // Pending now: both ask to confirm the replacement.
+    let pre = c.check("", &csrf, &good);
+    let up = c.upload("", Some(&csrf), &good, None).unwrap();
+    assert_eq!((pre.status, &pre.body), (up.status, &up.body));
+    assert!(pre.body.contains("\"needs\":\"replace\""), "{}", pre.body);
+    // The preflight is advisory: a wrong size it would pass is still caught
+    // by the upload (here, a short body is refused by the preflight too).
+    let pre = c
+        .request(
+            "POST",
+            &format!(
+                "/firmware/check?replace=1&size={}&csrf={csrf}",
+                good.len() - 1
+            ),
+            &[],
+            &good[..264],
+            None,
+        )
+        .unwrap();
+    assert_eq!(pre.status, 409, "{}", pre.body);
+    // Not logged in: refused before anything.
+    let mut stranger = Client::new(addr);
+    let r = stranger.check("", "0", &good);
+    assert_eq!(r.status, 403, "{}", r.body);
+}

@@ -126,6 +126,18 @@ pub trait Updater {
         gate: Gate,
         options: Options,
     ) -> Result<Box<dyn UploadSink>, UpdateError>;
+    /// Would an upload of a `size`-byte file starting with `prefix` (its
+    /// first `asterism_plugin_ota::session::PREFLIGHT_LEN` bytes) be
+    /// accepted now? The upload's own decision, reason and `needs`, without
+    /// the body; returns the version it would install. Advisory: the upload
+    /// checks everything again.
+    fn check(
+        &self,
+        gate: Gate,
+        options: Options,
+        prefix: &[u8],
+        size: u64,
+    ) -> Result<Option<String>, UpdateError>;
     /// Fetches and installs the latest release in the background.
     fn fetch_latest(&self, gate: Gate, options: Options) -> Result<(), UpdateError>;
     /// Turns the daily unattended update on or off (takes effect at once).
