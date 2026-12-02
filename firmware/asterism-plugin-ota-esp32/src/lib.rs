@@ -954,6 +954,56 @@ impl Ota {
         })
     }
 
+    /// Would an upload of a `size`-byte file that starts with `prefix` (its
+    /// first [`asterism_plugin_ota::session::PREFLIGHT_LEN`] bytes) be
+    /// accepted right now? The same answer [`Ota::begin_upload`] and the
+    /// upload would give, without the body and without starting anything:
+    /// the gate, a running or pending update, a call or other maintenance,
+    /// then the manifest (board, size, key, signature, version, the image's
+    /// own version). Returns the version that would be installed. Advisory
+    /// only: the upload checks everything again.
+    pub fn check(
+        &self,
+        gate: Gate,
+        options: Options,
+        prefix: &[u8],
+        size: u64,
+    ) -> Result<Option<String>, OtaError> {
+        asterism_plugin_ota::authorize(Source::Upload, gate, options).map_err(OtaError::Refused)?;
+        if self.inner.boot.pending() {
+            return Err(OtaError::Unconfirmed);
+        }
+        let (pending, busy) = self
+            .inner
+            .state
+            .lock()
+            .map(|s| (s.pending.is_some(), s.busy))
+            .unwrap_or((false, true));
+        if busy {
+            return Err(OtaError::Refused(Refusal::Busy));
+        }
+        asterism_plugin_ota::check_pending(Source::Upload, pending, options)
+            .map_err(OtaError::Refused)?;
+        if let Some(a) = maintenance::current() {
+            return Err(OtaError::Maintenance(Busy::Other(a)));
+        }
+        if calls_up(&self.inner.feed) {
+            return Err(OtaError::Refused(Refusal::CallInProgress));
+        }
+        let slot_size = Slot::next()
+            .map_err(|e| OtaError::Failed(e.to_string()))?
+            .size();
+        let a = asterism_plugin_ota::preflight(
+            self.inner.policy(Source::Upload, options, slot_size),
+            gate,
+            prefix,
+            size,
+            verify_off_stack,
+        )
+        .map_err(OtaError::Update)?;
+        Ok(a.version.map(|v| v.to_string()))
+    }
+
     /// Starts an upload through the web UI.
     pub fn begin_upload(&self, gate: Gate, options: Options) -> Result<Upload, OtaError> {
         let guard = self.claim(Source::Upload, gate, options)?;
