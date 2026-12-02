@@ -26,6 +26,7 @@ The reference board for Asterism's first version. Firmware crate:
 | Calls from the internet through a port forward | Verified once (the login above) |
 | AllStarLink DNS node lookup (TXT over UDP, 32-entry TTL cache) | Verified on hardware |
 | DTMF commands `*1`, `*2`, `*3`, `*70` from the test client (`test_may_command`) | Verified on hardware (`*76` in host tests only) |
+| 8 legs at once (7 clients and a link) | Verified on hardware 2026-12-02 with UDP sends off the node thread: 0 ticks later than 5 ms, 0 datagrams dropped (see the memory section) |
 | Announcements (`*70` status, links up, down and failed; `announce`, `announce_mode`) | Verified on hardware 2026-12-01: audience `local` (the requesting client and the node's clients hear them, a linked node hears nothing); tones and CW with no phrase bank in flash; a synthetic test bank written with `flash-phrases` plays instead. **No voice phrase bank is shipped** (the clips are not recorded yet), so real boards play tones and CW |
 | Client accounts (`[[client]]`, NVS `cl0_*` to `cl7_*`), per-client `may_command`, revocation | **Not yet run on hardware.** Firmware builds; decoding and checks unit-tested on the host (`asterism-device-config`), CLI-03 against `asterism-host` |
 | Inbound node lists (`inbound_allow`, `inbound_deny`) | **Not yet run on hardware.** Unit-tested on the host; the same `asl-node` plugin as `asterism-host` |
@@ -319,6 +320,28 @@ its own room first; issue #76 stays open for that (the next step is the
 FreeRTOS and heap functions in flash, #83, not yet soaked). Web UI saves
 landing during panel refreshes (54 of 54 accepted, no reset) exercised the
 internal copy buffer with the flash cache off.
+
+**UDP sends off the node thread (2026-12-02, node 123456).** The node
+thread now copies each outgoing datagram into an 8 KiB send ring in PSRAM
+and a `udp-send` thread on core 0 sends it (see
+[Development](../development.md)). Measured on the E290:
+
+| | Before | With the send ring |
+|---|---|---|
+| Node-thread time for the frame that brings a leg up | 6.5 to 7.8 ms | 1.5 ms |
+| Five call-setup sequences | | 0 ticks later than 4 ms (worst 1.6 ms) |
+| 10-minute soak, link and two clients | | 0 late ticks (worst 2.8 ms); ring 0 dropped, high-water 592 of 8192 B |
+| **8 legs** (7 clients and a link), the first such run on hardware | | 0 late ticks, 0 dropped, high-water 2352 B |
+| Call setup, median | | 27 ms |
+| Internal RAM in use at peak, display on | 278.7 KiB | 120.7 static + 159 heap = **279.7 KiB: 0.3 KiB under the 280 KiB budget** |
+
+The 60 s status line reports the ring as `tx queue dropped N max M of
+8192 B` (datagrams refused because the ring was full, and its high-water
+mark). At the far end the board's voice frames were spaced 20.03 ms apart
+on average, as before; the spread (standard deviation 4.6 ms, worst gap
+84 ms, against 3.6 ms and 55 ms in a shorter run on `main`) has **not been
+shown to be different: a longer like-for-like capture is still owed.** No
+frame arrived late or was lost at the far end.
 
 The one received retransmission (third display-off run) was a full frame a
 peer re-sent once mid-run, not a call-setup frame; the board sent none, and
