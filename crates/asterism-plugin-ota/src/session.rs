@@ -398,8 +398,81 @@ pub struct Session {
 /// internal-RAM stack need not hold the Ed25519 frames).
 pub type Verifier = fn(&Manifest, &[u8; 32]) -> bool;
 
-fn direct_verify(m: &Manifest, key: &[u8; 32]) -> bool {
+/// [`Manifest::verify`], as a [`Verifier`].
+pub fn direct_verify(m: &Manifest, key: &[u8; 32]) -> bool {
     m.verify(key)
+}
+
+/// The most of a file [`preflight`] looks at: a manifest and the image's
+/// first [`image::PREFIX_LEN`] bytes (header and the app descriptor's
+/// version).
+pub const PREFLIGHT_LEN: usize = manifest::LEN + image::PREFIX_LEN;
+
+struct Discard;
+
+impl Sink for Discard {
+    fn write(&mut self, _: &[u8]) -> Result<(), SinkError> {
+        Ok(())
+    }
+}
+
+/// What an upload of a `total_len`-byte file starting with `prefix` (its
+/// first [`PREFLIGHT_LEN`] bytes, or all of it if shorter) would be told,
+/// decided without the rest: the same [`Session`] runs on those bytes, so
+/// the gate, board, size, signature, version and version-match decisions
+/// are the upload's own. Then the declared length must be exactly the
+/// manifest's image plus the manifest (or, for a bare image, fit the slot).
+/// Only what needs the whole image (its SHA-256, the stream ending early)
+/// is left to the upload.
+///
+/// Advisory: the upload itself runs every check again.
+pub fn preflight(
+    policy: Policy,
+    gate: Gate,
+    prefix: &[u8],
+    total_len: u64,
+    verifier: Verifier,
+) -> Result<Accepted, Error> {
+    let slot = policy.slot_size;
+    let mut s = Session::new(policy, gate)?.with_verifier(verifier);
+    let prefix = &prefix[..prefix.len().min(PREFLIGHT_LEN)];
+    // The caller must send what the decision needs.
+    if (prefix.len() as u64) < total_len.min(PREFLIGHT_LEN as u64) {
+        return Err(Error::Manifest(ManifestError::Short));
+    }
+    s.feed(prefix, &mut Discard)?;
+    let Some(a) = s.accepted() else {
+        return Err(match s.finish() {
+            Err(e) => e,
+            Ok(_) => Error::NotAnUpdate,
+        });
+    };
+    match a.image_size {
+        Some(n) => {
+            let want = manifest::LEN as u64 + u64::from(n);
+            if total_len < want {
+                return Err(Error::Truncated {
+                    got: total_len.saturating_sub(manifest::LEN as u64),
+                    expected: n,
+                });
+            }
+            if total_len > want {
+                return Err(Error::Overrun);
+            }
+        }
+        None => {
+            if total_len > u64::from(slot) {
+                return Err(Error::TooLarge {
+                    size: total_len,
+                    max: slot,
+                });
+            }
+            if total_len < u64::from(MIN_IMAGE) {
+                return Err(Error::TooSmall { size: total_len });
+            }
+        }
+    }
+    Ok(a)
 }
 
 impl fmt::Debug for Session {

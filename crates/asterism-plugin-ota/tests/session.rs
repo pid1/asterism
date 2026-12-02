@@ -5,7 +5,8 @@ use asterism_plugin_ota::image::CHIP_ID_ESP32S3;
 use asterism_plugin_ota::manifest::{self, public_key_for, Manifest, ManifestError};
 use asterism_plugin_ota::session::MIN_IMAGE;
 use asterism_plugin_ota::{
-    Error, Gate, Options, Policy, Refusal, Session, Signed, Sink, SinkError, Source, Version,
+    preflight, Error, Gate, Options, Policy, Refusal, Session, Signed, Sink, SinkError, Source,
+    Version,
 };
 use proptest::prelude::*;
 use sha2::{Digest, Sha256};
@@ -762,4 +763,194 @@ fn the_image_must_be_the_version_its_manifest_signs() {
     };
     let v = upload(&bare, both, &mut Slot::default()).unwrap();
     assert_eq!(v.accepted.version.unwrap().as_str(), "0.1.7");
+}
+
+/// The preflight gives the upload's own decision from the first bytes.
+#[test]
+fn preflight_decides_as_the_upload_does() {
+    use asterism_plugin_ota::session::{direct_verify, PREFLIGHT_LEN};
+    let img = app_image(5000, 9);
+    let mut versioned = img.clone();
+    set_image_version(&mut versioned, "0.1.0");
+    let mismatch = {
+        let sha: [u8; 32] = Sha256::digest(&versioned).into();
+        let m = Manifest::new(
+            BOARD,
+            &Version::parse("0.3.1").unwrap(),
+            versioned.len() as u32,
+            &sha,
+            &public_key_for(&OWN_SEED),
+        )
+        .unwrap()
+        .sign(&OWN_SEED);
+        let mut p = m.as_bytes().to_vec();
+        p.extend_from_slice(&versioned);
+        p
+    };
+    let over = Options {
+        allow_unsigned: true,
+        allow_older: false,
+        replace_pending: false,
+    };
+    let both = Options {
+        allow_unsigned: true,
+        allow_older: true,
+        replace_pending: false,
+    };
+    let older = Options {
+        allow_older: true,
+        ..Options::default()
+    };
+    let default_pw = Gate {
+        admin_logged_in: true,
+        admin_password_is_default: true,
+    };
+    let cases: Vec<(&str, Vec<u8>, Options, Gate)> = vec![
+        ("good", package("0.3.0", &img), Options::default(), ADMIN),
+        (
+            "same version",
+            package("0.2.0", &img),
+            Options::default(),
+            ADMIN,
+        ),
+        (
+            "other key",
+            package_with(&OTHER_SEED, BOARD, "0.3.0", &img, None),
+            Options::default(),
+            ADMIN,
+        ),
+        (
+            "other key, override",
+            package_with(&OTHER_SEED, BOARD, "0.3.0", &img, None),
+            over,
+            ADMIN,
+        ),
+        (
+            "other board",
+            package_with(&OWN_SEED, "e290", "0.3.0", &img, None),
+            Options::default(),
+            ADMIN,
+        ),
+        ("older", package("0.1.0", &img), Options::default(), ADMIN),
+        ("older, confirmed", package("0.1.0", &img), older, ADMIN),
+        ("bare", img.clone(), Options::default(), ADMIN),
+        ("bare, override", img.clone(), over, ADMIN),
+        ("bare, override and older", img.clone(), both, ADMIN),
+        ("version mismatch", mismatch, Options::default(), ADMIN),
+        (
+            "wrong chip",
+            package("0.3.0", &app_image(5000, 5)),
+            Options::default(),
+            ADMIN,
+        ),
+        ("not an update", vec![0u8; 5000], Options::default(), ADMIN),
+        (
+            "default password",
+            package("0.3.0", &img),
+            Options::default(),
+            default_pw,
+        ),
+        (
+            "declared too large",
+            package_with(&OWN_SEED, BOARD, "0.3.0", &img, Some(SLOT + 1)),
+            Options::default(),
+            ADMIN,
+        ),
+        (
+            "bare too large",
+            app_image(SLOT as usize + 10, 9),
+            both,
+            ADMIN,
+        ),
+    ];
+    for (what, file, options, gate) in cases {
+        let up = run(
+            policy(Source::Upload, options),
+            gate,
+            &file,
+            4096,
+            &mut Slot::default(),
+        );
+        let pre = preflight(
+            policy(Source::Upload, options),
+            gate,
+            &file[..file.len().min(PREFLIGHT_LEN)],
+            file.len() as u64,
+            direct_verify,
+        );
+        match (&up, &pre) {
+            (Ok(v), Ok(a)) => assert_eq!(&v.accepted, a, "{what}"),
+            (Err(e1), Err(e2)) => assert_eq!(e1, e2, "{what}"),
+            _ => panic!("{what}: upload {up:?}, preflight {pre:?}"),
+        }
+    }
+    // What needs the whole image is left to the upload: a damaged image
+    // passes the preflight and fails at the end of the upload.
+    let mut damaged = package("0.3.0", &img);
+    let n = damaged.len() - 10;
+    damaged[n] ^= 0xff;
+    assert!(preflight(
+        policy(Source::Upload, Options::default()),
+        ADMIN,
+        &damaged[..PREFLIGHT_LEN],
+        damaged.len() as u64,
+        direct_verify
+    )
+    .is_ok());
+    assert_eq!(
+        upload(&damaged, Options::default(), &mut Slot::default()).unwrap_err(),
+        Error::HashMismatch
+    );
+    // A size that does not match the manifest is refused up front.
+    let p = package("0.3.0", &img);
+    assert!(matches!(
+        preflight(
+            policy(Source::Upload, Options::default()),
+            ADMIN,
+            &p[..PREFLIGHT_LEN],
+            p.len() as u64 - 1,
+            direct_verify
+        ),
+        Err(Error::Truncated { .. })
+    ));
+    assert_eq!(
+        preflight(
+            policy(Source::Upload, Options::default()),
+            ADMIN,
+            &p[..PREFLIGHT_LEN],
+            p.len() as u64 + 1,
+            direct_verify
+        ),
+        Err(Error::Overrun)
+    );
+    // Too few bytes to decide: refused, never waved through.
+    assert!(preflight(
+        policy(Source::Upload, Options::default()),
+        ADMIN,
+        &p[..100],
+        p.len() as u64,
+        direct_verify
+    )
+    .is_err());
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1000))]
+
+    #[test]
+    fn preflight_never_panics(
+        data in proptest::collection::vec(any::<u8>(), 0..400),
+        total in 0u64..10_000_000,
+        allow_unsigned in any::<bool>(),
+        allow_older in any::<bool>(),
+    ) {
+        let o = Options { allow_unsigned, allow_older, replace_pending: false };
+        let _ = preflight(
+            policy(Source::Upload, o),
+            ADMIN,
+            &data,
+            total,
+            asterism_plugin_ota::session::direct_verify,
+        );
+    }
 }
