@@ -124,6 +124,16 @@ impl Updater for OtaUpdater {
             .map_err(map_err)
     }
 
+    fn check(
+        &self,
+        gate: Gate,
+        options: Options,
+        prefix: &[u8],
+        size: u64,
+    ) -> Result<Option<String>, UpdateError> {
+        self.ota.check(gate, options, prefix, size).map_err(map_err)
+    }
+
     fn fetch_latest(&self, gate: Gate, options: Options) -> Result<(), UpdateError> {
         self.ota.fetch_latest(gate, options).map_err(map_err)
     }

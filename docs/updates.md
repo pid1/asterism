@@ -303,6 +303,16 @@ and why. The page offers:
   sending may see the connection reset after the answer). An accepted
   upload that stops early is answered first, then at most 64 KB (2 s) of
   what is still in flight is read before the connection is closed.
+  Because a browser that is still sending cannot read such an early answer,
+  the page first sends only the file's first 264 bytes (the signed manifest
+  and the image header with its version), its size and the confirmation
+  flags to `/firmware/check`. The board answers exactly what the upload
+  would (the same checks on the same bytes: login, password, size, update
+  running or waiting, key, signature, board, version, version match), and
+  the page shows the reason or asks for the confirmation; only then does it
+  send the file. The check is advisory: the upload makes every check again.
+  If the answer to the upload itself is lost, the page shows the board's
+  last result instead. Without JavaScript the upload form is not shown.
 - **Fetch and install**: the latest release from GitHub, with an "install
   it even if it is older" box.
 - **Automatic updates**: on or off, with what it contacts. Takes effect at
