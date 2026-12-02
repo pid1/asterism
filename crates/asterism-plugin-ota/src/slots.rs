@@ -59,6 +59,60 @@ pub fn entry_to_clear(entries: [OtaEntry; 2], slot_count: u32, target: u32) -> O
     (entry_slot(entries[a].seq, slot_count) == target).then_some(a)
 }
 
+/// What to do to `otadata` before marking slot `target` bootable, so that a
+/// new image that fails sends the bootloader back to `running`.
+///
+/// ESP-IDF's `esp_ota_set_boot_partition` writes the new entry into the
+/// sector that is *not* the active entry's. That is the right one only when
+/// the active entry is the running slot's. After the board has fallen back
+/// to `running` because the slot the active entry names would not load (an
+/// interrupted overwrite), the active entry names `target`, and the new
+/// entry would overwrite the running slot's own entry. Then, when the new
+/// image fails, the bootloader marks it aborted, finds no valid entry, and
+/// boots the first slot, which is the bad image again, on every restart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Prepare {
+    /// Erase this entry first: it is active and names `target`.
+    pub erase: Option<usize>,
+    /// Then, if no valid entry names `running`, make one for it (set it as
+    /// the boot partition and mark it valid) before installing `target`.
+    pub adopt_running: bool,
+}
+
+/// See [`Prepare`].
+pub fn prepare_activation(
+    entries: [OtaEntry; 2],
+    slot_count: u32,
+    running: u32,
+    target: u32,
+) -> Prepare {
+    let mut e = entries;
+    let mut p = Prepare::default();
+    if let Some(a) = active_entry(e) {
+        if entry_slot(e[a].seq, slot_count) == target && target != running {
+            p.erase = Some(a);
+            e[a] = OtaEntry {
+                seq: u32::MAX,
+                valid: false,
+            };
+        }
+    }
+    p.adopt_running = match active_entry(e) {
+        Some(a) => entry_slot(e[a].seq, slot_count) != running,
+        None => true,
+    };
+    p
+}
+
+/// The invariant checked after every new boot entry: some valid entry still
+/// names the running (confirmed) slot, so if the new image fails, the
+/// bootloader aborts it and boots `running` again.
+pub fn fallback_intact(entries: [OtaEntry; 2], slot_count: u32, running: u32) -> bool {
+    entries
+        .iter()
+        .any(|e| e.valid && e.seq != u32::MAX && entry_slot(e.seq, slot_count) == running)
+}
+
 /// What became of an update that was installed and waiting for a restart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PendingOutcome {

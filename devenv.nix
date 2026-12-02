@@ -186,10 +186,14 @@ in
       cargo build --release -p "$crate" "''${cargo_args[@]}"
       out=target/xtensa-esp32s3-espidf/release
       # Under the port lock: refuses while `monitor` (or anything else) has
-      # the port open, instead of stalling (portlock.py, #62).
+      # the port open, instead of stalling (portlock.py, #62). The app goes
+      # to ota_0; otadata is erased so the bootloader boots exactly what was
+      # flashed (left over from updates, it could name ota_1 or an aborted
+      # image instead).
       python tools/portlock.py run --purpose flash -- espflash flash --non-interactive \
         --bootloader "$out/bootloader.bin" \
         --partition-table partitions.csv \
+        --target-app-partition ota_0 --erase-parts otadata \
         "$out/$crate"
       if [ "$provision" = 1 ]; then python tools/provision.py; fi
     '';

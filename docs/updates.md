@@ -147,6 +147,62 @@ boot entry that pointed at the pending update, so the half-written slot can
 never boot in its place; a manifest that is refused changes nothing.
 Automatic updates and `ota_url` never replace a pending update.
 
+### How the bootloader chooses, step by step
+
+The `otadata` partition holds two entries, one per flash sector. Each
+carries a sequence number, which names a slot (`(seq - 1) % 2`: odd for
+`ota_0`, even for `ota_1`), and a state. ESP-IDF v5.5.5 with
+`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` (in the bootloader `build-firmware`
+makes and `flash` writes) does this:
+
+1. Installing an update (`esp_ota_set_boot_partition`) writes a new entry,
+   state NEW, into the sector that does **not** hold the currently active
+   entry. The active entry is the valid one (sequence set, CRC right, state
+   neither INVALID nor ABORTED) with the higher sequence number.
+2. At every boot the bootloader first turns any PENDING_VERIFY entry into
+   ABORTED (an image that started and was not confirmed before this
+   restart), then boots the active entry's slot, turning NEW into
+   PENDING_VERIFY. If that image does not load it tries the other slot,
+   without changing `otadata`.
+3. The app confirms itself after its self-test
+   (`esp_ota_mark_app_valid_cancel_rollback`: the active entry becomes
+   VALID) or marks itself INVALID and restarts.
+4. If **no** entry is valid (for example both ABORTED) and there is no
+   factory partition (there is none in Asterism's partition table), the
+   bootloader boots `ota_0` whatever state its entry is in, and moves on to
+   `ota_1` only if `ota_0`'s image does not load.
+
+So rollback works only while an entry for the confirmed slot survives. Rule
+1 is where it can be lost: if the active entry names the slot being
+installed rather than the running one, the new entry overwrites the running
+slot's. That happened on a test board after several installs into `ota_0`
+in a row with no restart: the second one wrote sequence 3 (`ota_0`) over the
+entry that named `ota_1`. When the crashing image was then aborted (both
+entries ABORTED, sequence 3), rule 4 booted it again on every restart.
+
+The board now keeps that entry, and checks it:
+
+- Before it selects a new image, an active entry that names the slot being
+  written is erased, and if no valid entry then names the running slot one
+  is written for it (and marked valid); the new entry then goes into the
+  other sector. After selecting it, the board checks that a valid entry
+  still names the running slot, and otherwise switches back and refuses the
+  install. (`slots::prepare_activation` and `slots::fallback_intact`; a
+  model of the rules above in `crates/asterism-plugin-ota/tests/otadata.rs`
+  replays the failure, and checks thousands of random histories of
+  installs, interrupted writes, crashes and restarts.)
+- A second install while one waits for a restart needs the admin's
+  confirmation, and the pending entry is erased before the first byte of
+  the replacement is written.
+- First thing at boot, an image whose own entry is ABORTED or INVALID (rule
+  4 booted it because nothing else was left) checks the other slot; if that
+  holds a valid image, it selects it and restarts. This needs no `otadata`
+  entry for the other slot: it writes one. It cannot help an image that
+  crashes before `main` starts.
+
+`flash` (USB) erases `otadata` and writes the app to `ota_0`, so a USB flash
+always boots what was flashed, whatever earlier updates left behind.
+
 Rollback needs the bootloader built with
 `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`, which boards get from a USB flash
 of this version or later (an update replaces the app, never the

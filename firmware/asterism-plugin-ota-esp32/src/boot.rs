@@ -39,6 +39,9 @@ pub enum RunningState {
     NewWithoutRollback,
     /// Confirmed, or flashed over USB.
     Normal,
+    /// The bootloader gave up on this image (ABORTED or INVALID) but booted
+    /// it anyway, because no valid entry was left: see [`BootCheck::start`].
+    Abandoned,
 }
 
 /// Held by the platform until the self-test decides.
@@ -64,9 +67,40 @@ fn running_state() -> RunningState {
         match st {
             sys::esp_ota_img_states_t_ESP_OTA_IMG_PENDING_VERIFY => RunningState::PendingVerify,
             sys::esp_ota_img_states_t_ESP_OTA_IMG_NEW => RunningState::NewWithoutRollback,
+            sys::esp_ota_img_states_t_ESP_OTA_IMG_ABORTED
+            | sys::esp_ota_img_states_t_ESP_OTA_IMG_INVALID => RunningState::Abandoned,
             _ => RunningState::Normal,
         }
     }
+}
+
+/// Defence in depth, first thing at boot: the running image is one the
+/// bootloader had already given up on (it crashed or failed its self-test,
+/// so its entry is ABORTED or INVALID), booted only because no valid
+/// `otadata` entry was left. If the other slot holds a complete, valid
+/// image, make it the boot partition and restart into it; it then runs its
+/// own self-test. Runs before anything that could crash again.
+fn recover_abandoned() {
+    // SAFETY: plain queries; static descriptors.
+    let other = unsafe { sys::esp_ota_get_next_update_partition(core::ptr::null()) };
+    if other.is_null() {
+        return;
+    }
+    // SAFETY: `other` is a valid static descriptor.
+    let label = unsafe { core::ffi::CStr::from_ptr((*other).label.as_ptr()) }
+        .to_string_lossy()
+        .into_owned();
+    if !crate::slot::slot_image_valid(&label) {
+        error!("update: this image was rolled back but runs again (no valid boot entry left), and {label} holds no valid image; staying");
+        return;
+    }
+    error!("update: this image was rolled back but runs again (no valid boot entry left); switching to {label} and restarting");
+    // SAFETY: valid partition holding a verified image.
+    let e = unsafe { sys::esp_ota_set_boot_partition(other) };
+    if e == sys::ESP_OK {
+        esp_idf_svc::hal::reset::restart();
+    }
+    error!("update: could not switch to {label} (error {e})");
 }
 
 /// Marks the running image invalid and restarts into the previous one.
@@ -88,6 +122,9 @@ impl BootCheck {
     /// backstop timer. Call first thing in `main`.
     pub fn start() -> BootCheck {
         let state = running_state();
+        if state == RunningState::Abandoned {
+            recover_abandoned();
+        }
         let confirmed = Arc::new(AtomicBool::new(false));
         let mut timer = None;
         match state {
@@ -118,7 +155,7 @@ impl BootCheck {
             RunningState::NewWithoutRollback => warn!(
                 "update: this image was installed by an update, but the bootloader has no rollback support: a bad update would not be reverted. Flash the merged image over USB once to get the current bootloader."
             ),
-            RunningState::Normal => {}
+            RunningState::Normal | RunningState::Abandoned => {}
         }
         BootCheck {
             state,
