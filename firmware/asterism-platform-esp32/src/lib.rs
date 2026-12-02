@@ -369,7 +369,7 @@ impl Running {
         sys::record_stack_high_water(sys::StackSlot::Main);
         let stack = sys::stack_free_min()
             .iter()
-            .zip(["node", "validate", "register", "dns", "main"])
+            .zip(["node", "validate", "register", "dns", "main", "ota"])
             .map(|(v, n)| match v {
                 Some(b) => format!("{n} {b}"),
                 None => format!("{n} -"),
