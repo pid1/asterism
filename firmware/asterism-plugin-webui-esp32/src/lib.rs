@@ -433,26 +433,23 @@ fn handle(
     let host = req.header("Host").map(str::to_owned);
     let cookie = req.header("Cookie").map(str::to_owned);
     let origin = req.header("Origin").map(str::to_owned);
-    let length = req
-        .header("Content-Length")
-        .and_then(|v| v.trim().parse::<usize>().ok())
-        .unwrap_or(0);
     if is_upload(method, &target) {
         // Served by `upload::entry`, registered before this wildcard.
-        req.into_status_response(404)?;
+        req.into_response(404, None, &[("Connection", "close")])?;
+        if length > 0 {
+            end_unread(raw);
+        }
         return Ok(());
     }
     if length > MAX_BODY {
-        let raw = req.connection().raw_connection()?.handle();
         req.into_response(
             413,
             Some("Content Too Large"),
             &[("Content-Type", "text/plain"), ("Connection", "close")],
         )?
         .write_all(b"Content too large.\n")?;
-        // Not read: shut for reading and close, so ESP-IDF does not read
-        // the body away 32 bytes at a time on this task (see `upload`).
-        upload::end_unread(raw);
+        // Not read: closed instead (see `end_unread`).
+        end_unread(raw);
         return Ok(());
     }
     let mut body = Vec::with_capacity(if length > 0 { PSRAM_ALLOC } else { 0 });

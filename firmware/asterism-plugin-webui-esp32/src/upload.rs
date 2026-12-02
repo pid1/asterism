@@ -192,12 +192,6 @@ fn close(req: *mut sys::httpd_req_t) {
     }
 }
 
-/// Ends a connection whose request body will not be read (for the pages'
-/// handler too).
-pub(crate) fn end_unread(req: *mut sys::httpd_req_t) {
-    close(req);
-}
-
 /// Answers on the server task and ends the connection: nothing is read.
 fn refuse_now(req: *mut sys::httpd_req_t, resp: &Response, started: Instant) {
     if let Err(e) = send(req, resp) {
