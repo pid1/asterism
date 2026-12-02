@@ -266,6 +266,49 @@ fn load(nvs: &EspDefaultNvsPartition) -> anyhow::Result<Stored> {
     })
 }
 
+/// Ends a connection whose request body will not be read: the socket is
+/// shut for reading and the session closed. Left alone, ESP-IDF would
+/// discard the unread body on the server task a few bytes per call, which
+/// a fast sender can keep busy long enough to starve other work on that
+/// core.
+fn end_unread(raw: *mut esp_idf_svc::sys::httpd_req_t) {
+    // SAFETY: `raw` is the live request of the current handler call; the
+    // close is queued to the server task, which runs it after we return.
+    unsafe {
+        let fd = esp_idf_svc::sys::httpd_req_to_sockfd(raw);
+        if fd >= 0 {
+            esp_idf_svc::sys::lwip_shutdown(fd, esp_idf_svc::sys::SHUT_RD as i32);
+            esp_idf_svc::sys::httpd_sess_trigger_close((*raw).handle, fd);
+        }
+    }
+}
+
+/// ESP-IDF's own answers for a request no handler takes (an unknown
+/// method, a target that is not a path): answered with `Connection: close`
+/// and ended with [`end_unread`], instead of the server reading the body
+/// away first.
+unsafe extern "C" fn unhandled(
+    req: *mut esp_idf_svc::sys::httpd_req_t,
+    err: esp_idf_svc::sys::httpd_err_code_t,
+) -> esp_idf_svc::sys::esp_err_t {
+    use esp_idf_svc::sys;
+    let status = if err == sys::httpd_err_code_t_HTTPD_405_METHOD_NOT_ALLOWED {
+        c"405 Method Not Allowed"
+    } else {
+        c"404 Not Found"
+    };
+    // SAFETY: `req` is the live request ESP-IDF passes to its error
+    // handler; the strings are NUL-terminated statics.
+    unsafe {
+        sys::httpd_resp_set_status(req, status.as_ptr());
+        sys::httpd_resp_set_hdr(req, c"Connection".as_ptr(), c"close".as_ptr());
+        sys::httpd_resp_send(req, core::ptr::null(), 0);
+    }
+    end_unread(req);
+    // A failure closes the session at once.
+    sys::ESP_FAIL
+}
+
 /// The TCP peer's address of a request.
 fn peer(conn: &mut EspHttpConnection<'_>) -> Option<IpAddr> {
     let raw = conn.raw_connection().ok()?;
@@ -307,8 +350,16 @@ fn handle(
     state: &Mutex<State>,
     mut req: esp_idf_svc::http::server::Request<&mut EspHttpConnection<'_>>,
 ) -> anyhow::Result<()> {
+    let raw = req.connection().raw_connection()?.handle();
+    // The body length as the server itself parsed it (it is what it would
+    // discard if we left the body unread).
+    // SAFETY: the request is live for this handler call.
+    let length = unsafe { (*raw).content_len };
     let Some(source) = peer(req.connection()) else {
-        req.into_status_response(400)?;
+        req.into_response(400, None, &[("Connection", "close")])?;
+        if length > 0 {
+            end_unread(raw);
+        }
         return Ok(());
     };
     let method = match req.method() {
@@ -320,24 +371,28 @@ fn handle(
     let host = req.header("Host").map(str::to_owned);
     let cookie = req.header("Cookie").map(str::to_owned);
     let origin = req.header("Origin").map(str::to_owned);
-    let length = req
-        .header("Content-Length")
-        .and_then(|v| v.trim().parse::<usize>().ok())
-        .unwrap_or(0);
     if length > MAX_BODY {
         req.into_response(
             413,
             Some("Content Too Large"),
-            &[("Content-Type", "text/plain")],
+            &[("Content-Type", "text/plain"), ("Connection", "close")],
         )?
         .write_all(b"Content too large.\n")?;
+        // Not read: closed instead (see `end_unread`).
+        end_unread(raw);
         return Ok(());
     }
     let mut body = Vec::with_capacity(if length > 0 { PSRAM_ALLOC } else { 0 });
     body.resize(length, 0);
     let mut got = 0;
     while got < length {
-        let n = req.read(&mut body[got..])?;
+        let n = match req.read(&mut body[got..]) {
+            Ok(n) => n,
+            Err(e) => {
+                end_unread(raw);
+                return Err(e.into());
+            }
+        };
         if n == 0 {
             break;
         }
@@ -428,6 +483,16 @@ pub fn start(
     for method in [HttpMethod::Get, HttpMethod::Post, HttpMethod::Head] {
         let st = state.clone();
         server.fn_handler("/*", method, move |req| handle(&st, req))?;
+    }
+    for code in [
+        esp_idf_svc::sys::httpd_err_code_t_HTTPD_404_NOT_FOUND,
+        esp_idf_svc::sys::httpd_err_code_t_HTTPD_405_METHOD_NOT_ALLOWED,
+    ] {
+        // SAFETY: the server handle is live; `unhandled` is a plain
+        // function that only touches the request it is given.
+        esp_idf_svc::sys::esp!(unsafe {
+            esp_idf_svc::sys::httpd_register_err_handler(server.handle(), code, Some(unhandled))
+        })?;
     }
     info!(
         "webui: on, port 80, local network only{}",

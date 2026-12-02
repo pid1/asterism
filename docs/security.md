@@ -56,6 +56,10 @@ purpose. To report a vulnerability, see [SECURITY.md](../SECURITY.md).
   address or a local name (`.local`, `.lan`, `.home.arpa`, `.internal`, a
   single label), which stops a web page on the internet from reaching it
   through your browser by DNS rebinding.
+- **Bounded request bodies.** A page request's body is read only up to
+  8 KiB. A request with a larger body, or one no page handles, is answered
+  and its connection closed without reading the body, so a large upload to
+  the wrong place cannot keep the web server busy.
 - **Plain HTTP.** Traffic on your LAN, including the admin password when you
   log in, is not encrypted: anyone who can watch your Wi-Fi could read it.
   HTTPS is a possible later option.
