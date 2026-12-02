@@ -49,12 +49,13 @@ pub mod pem;
 pub mod schedule;
 pub mod selftest;
 pub mod session;
+pub mod slots;
 pub mod version;
 
 pub use manifest::Manifest;
 pub use session::{
-    authorize, authorize_settings, Accepted, Error, Gate, Options, Policy, Refusal, Session,
-    Signed, Sink, SinkError, Source, Verified,
+    authorize, authorize_settings, check_pending, Accepted, Error, Gate, Options, Policy, Refusal,
+    Session, Signed, Sink, SinkError, Source, Verified,
 };
 pub use version::Version;
 

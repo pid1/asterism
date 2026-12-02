@@ -10,7 +10,11 @@
 //! Flash writes disable the cache, so they must run on a task whose stack
 //! is in internal RAM (ESP-IDF asserts it); the update thread's is.
 
+use asterism_plugin_ota::slots::{self, OtaEntry};
 use esp_idf_svc::sys;
+
+/// Bytes between the two `otadata` entries (one flash sector each).
+const OTADATA_SECTOR: usize = 4096;
 
 /// The next app slot (the one not running).
 pub struct Slot {
@@ -42,6 +46,62 @@ impl Slot {
         unsafe { core::ffi::CStr::from_ptr((*self.part).label.as_ptr()) }
             .to_string_lossy()
             .into_owned()
+    }
+
+    /// True once the first image byte was written (the slot is open).
+    pub fn is_open(&self) -> bool {
+        self.handle.is_some()
+    }
+
+    /// Before the first write: if `otadata` points at this slot (an update
+    /// installed here waits for a restart), erases that entry so the
+    /// bootloader goes back to the running slot's, and a half-written slot
+    /// is never booted as the pending update. Returns whether an entry was
+    /// erased.
+    pub fn clear_pending_entry(&self) -> Result<bool, i32> {
+        // SAFETY: plain queries and reads into local, correctly sized
+        // buffers; the otadata partition descriptor is static.
+        unsafe {
+            let od = sys::esp_partition_find_first(
+                sys::esp_partition_type_t_ESP_PARTITION_TYPE_DATA,
+                sys::esp_partition_subtype_t_ESP_PARTITION_SUBTYPE_DATA_OTA,
+                core::ptr::null(),
+            );
+            if od.is_null() {
+                return Ok(false);
+            }
+            let mut raw: [sys::esp_ota_select_entry_t; 2] = core::mem::zeroed();
+            for (i, e) in raw.iter_mut().enumerate() {
+                let r = sys::esp_partition_read(
+                    od,
+                    i * OTADATA_SECTOR,
+                    (e as *mut sys::esp_ota_select_entry_t).cast(),
+                    core::mem::size_of::<sys::esp_ota_select_entry_t>(),
+                );
+                if r != sys::ESP_OK {
+                    return Err(r);
+                }
+            }
+            let entries = [0, 1].map(|i| OtaEntry {
+                seq: raw[i].ota_seq,
+                valid: sys::bootloader_common_ota_select_valid(&raw[i]),
+            });
+            let count = u32::from(sys::esp_ota_get_app_partition_count());
+            let target = (*self.part)
+                .subtype
+                .wrapping_sub(sys::esp_partition_subtype_t_ESP_PARTITION_SUBTYPE_APP_OTA_MIN);
+            match slots::entry_to_clear(entries, count, target) {
+                None => Ok(false),
+                Some(i) => {
+                    let r = sys::esp_partition_erase_range(od, i * OTADATA_SECTOR, OTADATA_SECTOR);
+                    if r == sys::ESP_OK {
+                        Ok(true)
+                    } else {
+                        Err(r)
+                    }
+                }
+            }
+        }
     }
 
     /// Writes the next bytes of the image (opening the slot first if
@@ -90,6 +150,49 @@ impl Slot {
         } else {
             Err(e)
         }
+    }
+}
+
+/// True if the app slot labelled `label` holds a complete image that
+/// passes ESP-IDF's checks (segments, checksum, appended SHA-256).
+pub fn slot_image_valid(label: &str) -> bool {
+    let Ok(c) = std::ffi::CString::new(label) else {
+        return false;
+    };
+    // SAFETY: plain query and a read-only verification into local structs.
+    unsafe {
+        let p = sys::esp_partition_find_first(
+            sys::esp_partition_type_t_ESP_PARTITION_TYPE_APP,
+            sys::esp_partition_subtype_t_ESP_PARTITION_SUBTYPE_ANY,
+            c.as_ptr(),
+        );
+        if p.is_null() {
+            return false;
+        }
+        let pos = sys::esp_partition_pos_t {
+            offset: (*p).address,
+            size: (*p).size,
+        };
+        let mut data: sys::esp_image_metadata_t = core::mem::zeroed();
+        sys::esp_image_verify(
+            sys::esp_image_load_mode_t_ESP_IMAGE_VERIFY_SILENT,
+            &pos,
+            &mut data,
+        ) == sys::ESP_OK
+    }
+}
+
+/// The label of the running app slot.
+pub fn running_label() -> Option<String> {
+    // SAFETY: plain query; the label is a NUL-terminated array in a static
+    // descriptor.
+    unsafe {
+        let p = sys::esp_ota_get_running_partition();
+        (!p.is_null()).then(|| {
+            core::ffi::CStr::from_ptr((*p).label.as_ptr())
+                .to_string_lossy()
+                .into_owned()
+        })
     }
 }
 

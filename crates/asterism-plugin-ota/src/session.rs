@@ -67,6 +67,10 @@ pub struct Options {
     /// The override: install an image that is unsigned or signed with
     /// another key. Only for a logged-in admin with a changed password.
     pub allow_unsigned: bool,
+    /// Replace an update that is installed and waiting for a restart. The
+    /// UI asks for confirmation before setting it; without it such an
+    /// upload or fetch is refused ([`Refusal::PendingInstall`]).
+    pub replace_pending: bool,
 }
 
 /// Why an update may not start.
@@ -84,6 +88,9 @@ pub enum Refusal {
     CallInProgress,
     /// Another update is running.
     Busy,
+    /// An update is installed and waits for a restart; starting another
+    /// would overwrite it. Restart into it, or confirm replacing it.
+    PendingInstall,
 }
 
 impl fmt::Display for Refusal {
@@ -96,6 +103,9 @@ impl fmt::Display for Refusal {
             Refusal::NotAllowedHere => "that option is only for an update started by a logged-in admin",
             Refusal::CallInProgress => "a call is up; try again when it ends",
             Refusal::Busy => "another update is in progress",
+            Refusal::PendingInstall => {
+                "an update is already installed and waiting for a restart; restart into it, or confirm that this upload should replace it"
+            }
         })
     }
 }
@@ -114,17 +124,32 @@ pub fn authorize(source: Source, gate: Gate, options: Options) -> Result<(), Ref
             Ok(())
         }
         Source::Unattended => {
-            if options.allow_unsigned || options.allow_older {
+            if options.allow_unsigned || options.allow_older || options.replace_pending {
                 return Err(Refusal::NotAllowedHere);
             }
             Ok(())
         }
         Source::LocalTrigger => {
-            if options.allow_unsigned {
+            if options.allow_unsigned || options.replace_pending {
                 return Err(Refusal::NotAllowedHere);
             }
             Ok(())
         }
+    }
+}
+
+/// Decides whether a new update may start while another one is installed
+/// and waiting for a restart (`pending`). Only an admin's upload or fetch
+/// with [`Options::replace_pending`] may replace it; the platform must then
+/// make sure the half-written slot can never be booted as the pending
+/// update (see [`crate::slots`]).
+pub fn check_pending(source: Source, pending: bool, options: Options) -> Result<(), Refusal> {
+    if !pending {
+        return Ok(());
+    }
+    match source {
+        Source::Upload | Source::Fetch if options.replace_pending => Ok(()),
+        _ => Err(Refusal::PendingInstall),
     }
 }
 

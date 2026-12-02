@@ -125,10 +125,22 @@ marks the image invalid and restarts into the previous one. If the new image
 crashes, hangs (the task watchdog restarts it) or never gets as far as the
 self-test, the bootloader reverts it on the next restart, and a timer
 reverts it after 6 minutes regardless. After a rollback the board logs and
-remembers `rolled back: ...`, which the web UI shows.
+remembers `rolled back: ...`, which the web UI shows. It says "rolled back"
+only for an update that actually started; an installed update whose slot no
+longer holds a valid image when the board restarts (it was replaced, or the
+write that replaced it was interrupted) is reported as `the installed update
+... never ran`.
 
 A new image that has not passed its self-test yet refuses further updates,
 so the only known-good image in the other slot is never overwritten.
+
+An update that is installed and waiting for a restart is not overwritten by
+accident either: another upload or fetch is refused ("an update is already
+installed and waiting for a restart") unless the admin confirms replacing it.
+Then, before the new image's first byte is written, the board erases the
+boot entry that pointed at the pending update, so the half-written slot can
+never boot in its place; a manifest that is refused changes nothing.
+Automatic updates and `ota_url` never replace a pending update.
 
 Rollback needs the bootloader built with
 `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`, which boards get from a USB flash

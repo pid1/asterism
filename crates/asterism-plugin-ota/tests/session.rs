@@ -182,6 +182,7 @@ fn override_installs_other_key_and_unsigned_only_for_an_admin_upload_or_fetch() 
     let over = Options {
         allow_unsigned: true,
         allow_older: false,
+        replace_pending: false,
     };
     let v = upload(&other, over, &mut Slot::default()).unwrap();
     assert!(matches!(v.accepted.signed, Signed::NotOwnKey { .. }));
@@ -193,6 +194,7 @@ fn override_installs_other_key_and_unsigned_only_for_an_admin_upload_or_fetch() 
     let both = Options {
         allow_unsigned: true,
         allow_older: true,
+        replace_pending: false,
     };
     let mut slot = Slot::default();
     let v = upload(&bare, both, &mut slot).unwrap();
@@ -235,6 +237,7 @@ fn override_still_checks_board_size_and_hash() {
     let over = Options {
         allow_unsigned: true,
         allow_older: true,
+        replace_pending: false,
     };
     let p = package_with(&OTHER_SEED, "e290", "0.3.0", &app_image(5000, 9), None);
     assert!(matches!(
@@ -287,6 +290,7 @@ fn gate_refusals() {
             Options {
                 allow_unsigned: true,
                 allow_older: true,
+                replace_pending: false,
             },
         ] {
             assert_eq!(
@@ -401,6 +405,7 @@ fn downgrade_needs_confirmation() {
         Options {
             allow_older: true,
             allow_unsigned: false,
+            replace_pending: false,
         },
         &mut Slot::default(),
     )
@@ -456,7 +461,8 @@ fn unattended_installs_only_newer_signed_releases() {
                 Source::Unattended,
                 Options {
                     allow_older: true,
-                    allow_unsigned: false
+                    allow_unsigned: false,
+                    replace_pending: false,
                 }
             ),
             gate,
@@ -558,7 +564,7 @@ proptest! {
         allow_unsigned in any::<bool>(),
         allow_older in any::<bool>(),
     ) {
-        let o = Options { allow_unsigned, allow_older };
+        let o = Options { allow_unsigned, allow_older, replace_pending: false };
         let mut s = Session::new(policy(Source::Upload, o), ADMIN).unwrap();
         let mut slot = Slot::default();
         for c in data.chunks(chunk) {
@@ -613,5 +619,42 @@ proptest! {
         let _ = asterism_plugin_ota::fetch::check_redirect(&s, n, asterism_plugin_ota::fetch::RedirectPolicy::GitHub);
         let _ = asterism_plugin_ota::pem::parse_public_key(&s);
         let _ = asterism_plugin_ota::pem::base64_decode(&s);
+    }
+}
+
+#[test]
+fn a_pending_update_is_replaced_only_on_an_admins_confirmation() {
+    use asterism_plugin_ota::check_pending;
+    let replace = Options {
+        replace_pending: true,
+        ..Options::default()
+    };
+    // Nothing pending: always fine.
+    for src in [
+        Source::Upload,
+        Source::Fetch,
+        Source::Unattended,
+        Source::LocalTrigger,
+    ] {
+        assert_eq!(check_pending(src, false, Options::default()), Ok(()));
+    }
+    // Pending: refused, with a message that says what to do...
+    let e = check_pending(Source::Upload, true, Options::default()).unwrap_err();
+    assert_eq!(e, Refusal::PendingInstall);
+    assert!(e.to_string().contains("waiting for a restart"), "{e}");
+    // ...unless an admin's upload or fetch confirms the replacement.
+    assert_eq!(check_pending(Source::Upload, true, replace), Ok(()));
+    assert_eq!(check_pending(Source::Fetch, true, replace), Ok(()));
+    // Unattended updates and the USB trigger never replace one, and may
+    // not even ask to.
+    for src in [Source::Unattended, Source::LocalTrigger] {
+        assert_eq!(
+            check_pending(src, true, Options::default()),
+            Err(Refusal::PendingInstall)
+        );
+        assert_eq!(
+            asterism_plugin_ota::authorize(src, Gate::default(), replace),
+            Err(Refusal::NotAllowedHere)
+        );
     }
 }

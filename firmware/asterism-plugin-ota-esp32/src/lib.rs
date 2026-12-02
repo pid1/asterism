@@ -68,6 +68,7 @@ use asterism_plugin_ota::fetch::{self, RedirectPolicy};
 use asterism_plugin_ota::image::CHIP_ID_ESP32S3;
 use asterism_plugin_ota::schedule::AutoSchedule;
 use asterism_plugin_ota::selftest::{Observation, SelfTest, Verdict};
+use asterism_plugin_ota::slots;
 use asterism_plugin_ota::{
     manifest, Error, Policy, Session, Signed, Sink, SinkError, Source, Version,
 };
@@ -219,6 +220,8 @@ struct State {
     trigger: Option<(String, bool)>,
     restart_when_quiet: bool,
     last_result: Option<String>,
+    /// An update installed and waiting for a restart: (version, slot).
+    pending: Option<(String, String)>,
 }
 
 struct Inner {
@@ -287,6 +290,96 @@ impl Inner {
         }
     }
 
+    /// Records an installed update that waits for a restart (in NVS too,
+    /// so the next boot can tell what became of it).
+    fn set_pending(&self, version: &str, slot: &str) {
+        if let Some(n) = self.nvs(NAMESPACE) {
+            let r = n
+                .set_str("pend_ver", version)
+                .and_then(|_| n.set_str("pend_slot", slot))
+                .and_then(|_| n.set_u8("pend_run", 0));
+            if let Err(e) = r {
+                warn!("update: could not save the pending update ({e})");
+            }
+        }
+        if let Ok(mut s) = self.state.lock() {
+            s.pending = Some((version.to_string(), slot.to_string()));
+        }
+        self.set_last(&format!(
+            "pending: {version} installed in {slot}, waiting for a restart"
+        ));
+    }
+
+    /// Forgets the pending update (it ran, was rolled back, or is being
+    /// replaced).
+    fn clear_pending(&self) {
+        if let Some(n) = self.nvs(NAMESPACE) {
+            for k in ["pend_ver", "pend_slot", "pend_run"] {
+                let _ = n.remove(k);
+            }
+        }
+        if let Ok(mut s) = self.state.lock() {
+            s.pending = None;
+        }
+    }
+
+    /// Before the first byte of a new image goes into `slot`: if a pending
+    /// update lives there, its boot entry is erased first (so the half-
+    /// written slot can never boot as that update) and the replacement is
+    /// recorded.
+    fn before_first_write(&self, slot: &Slot) -> Result<(), SinkError> {
+        let cleared = slot.clear_pending_entry().map_err(SinkError)?;
+        let pending = self.state.lock().ok().and_then(|s| s.pending.clone());
+        if cleared || pending.is_some() {
+            let what = pending.map_or_else(|| "an earlier update".to_string(), |(v, _)| v);
+            warn!(
+                "update: the pending update {what} in {} is discarded: this update replaces it",
+                slot.label()
+            );
+            self.clear_pending();
+            self.set_last(&format!(
+                "the pending update {what} was discarded: a new update replaced it"
+            ));
+        }
+        Ok(())
+    }
+
+    /// At boot: what became of an update recorded as pending. A new image
+    /// still being tested records that it started; otherwise the update
+    /// either runs now, or ran and was reverted (a rollback), or never ran
+    /// (its slot no longer holds a valid image). Returns the new
+    /// last-result line, if any.
+    fn pending_after_boot(&self) -> Option<String> {
+        let n = self.nvs(NAMESPACE)?;
+        let mut b1 = [0u8; 64];
+        let mut b2 = [0u8; 32];
+        let version = n.get_str("pend_ver", &mut b1).ok().flatten()?.to_string();
+        let slot = n
+            .get_str("pend_slot", &mut b2)
+            .ok()
+            .flatten()
+            .unwrap_or("")
+            .to_string();
+        let started = n.get_u8("pend_run").ok().flatten() == Some(1);
+        let running = slot::running_label().unwrap_or_default();
+        if self.boot.state == boot::RunningState::PendingVerify && running == slot {
+            let _ = n.set_u8("pend_run", 1);
+            let text = format!("started {version} in {slot}; self-test running");
+            self.set_last(&text);
+            return Some(text);
+        }
+        let outcome = slots::pending_outcome(
+            running == slot,
+            !slot.is_empty() && slot::slot_image_valid(&slot),
+            started,
+        );
+        self.clear_pending();
+        let text = slots::describe_outcome(&version, &slot, outcome)?;
+        warn!("update: {text}");
+        self.set_last(&text);
+        Some(text)
+    }
+
     fn policy(&self, source: Source, options: Options, slot_size: u32) -> Policy {
         Policy {
             board: self.board.clone(),
@@ -302,14 +395,18 @@ impl Inner {
 
 /// Writes image bytes to the slot in 4 KB pieces. No call is up: the
 /// update holds the maintenance lock, which keeps new ones out.
-struct Writer {
+struct Writer<'a> {
+    inner: &'a Inner,
     slot: Slot,
     received: u64,
     total: Option<u64>,
 }
 
-impl Sink for Writer {
+impl Sink for Writer<'_> {
     fn write(&mut self, data: &[u8]) -> Result<(), SinkError> {
+        if !self.slot.is_open() && !data.is_empty() {
+            self.inner.before_first_write(&self.slot)?;
+        }
         for piece in data.chunks(PIECE) {
             self.slot.write(piece).map_err(SinkError)?;
             // Let lower-priority work on core 0 run between sector writes.
@@ -323,7 +420,7 @@ impl Sink for Writer {
 struct Job<'a> {
     inner: &'a Inner,
     session: Session,
-    writer: Writer,
+    writer: Writer<'a>,
     error: Option<Error>,
 }
 
@@ -342,6 +439,7 @@ impl Job<'_> {
     /// Verifies and activates. Returns the version installed.
     fn finish(self) -> Result<Option<String>, OtaError> {
         let v = self.session.finish().map_err(OtaError::Update)?;
+        let label = self.writer.slot.label();
         self.writer
             .slot
             .activate()
@@ -367,6 +465,10 @@ impl Job<'_> {
             },
             v.size,
             hex(&v.sha256),
+        );
+        self.inner.set_pending(
+            version.as_deref().unwrap_or("an image of unknown version"),
+            &label,
         );
         Ok(version)
     }
@@ -423,10 +525,6 @@ fn run_job(
     drop(guard);
     let restart = match &result {
         Ok(Some(v)) => {
-            inner.set_last(&format!(
-                "pending: {} installed, waiting for its self-test",
-                v.as_deref().unwrap_or("an image")
-            ));
             inner.set_phase(Phase::Installed { version: v.clone() });
             matches!(source, Source::Unattended | Source::LocalTrigger)
         }
@@ -475,6 +573,7 @@ fn run_job_inner(
         inner,
         session,
         writer: Writer {
+            inner,
             slot,
             received: 0,
             total: None,
@@ -612,6 +711,7 @@ impl Ota {
                 trigger: None,
                 restart_when_quiet: false,
                 last_result: None,
+                pending: None,
             }),
         });
         let (auto, mut last) = match inner.nvs(NAMESPACE) {
@@ -627,20 +727,8 @@ impl Ota {
             }
             None => (false, None),
         };
-        // A "pending" result with the image not pending means the new image
-        // never confirmed itself and the bootloader went back.
-        if inner.boot.state == boot::RunningState::Normal {
-            if let Some(l) = last.as_deref() {
-                if let Some(rest) = l.strip_prefix("pending: ") {
-                    let text = format!(
-                        "rolled back: {} did not pass its self-test (it crashed, hung or restarted)",
-                        rest.split(" installed").next().unwrap_or("the update")
-                    );
-                    warn!("update: {text}");
-                    inner.set_last(&text);
-                    last = Some(text);
-                }
-            }
+        if let Some(text) = inner.pending_after_boot() {
+            last = Some(text);
         }
         if let Ok(mut s) = inner.state.lock() {
             s.auto = auto;
@@ -697,6 +785,16 @@ impl Ota {
         if self.inner.boot.pending() {
             return Err(OtaError::Unconfirmed);
         }
+        // An installed update waiting for a restart is replaced only on the
+        // admin's explicit confirmation; its slot's boot entry is erased
+        // before the new image's first byte ([`Inner::before_first_write`]).
+        let pending = self
+            .inner
+            .state
+            .lock()
+            .map(|s| s.pending.is_some())
+            .unwrap_or(false);
+        asterism_plugin_ota::check_pending(source, pending, options).map_err(OtaError::Refused)?;
         let guard = maintenance::begin(Activity::Update).map_err(|b| match b {
             Busy::CallUp => OtaError::Refused(Refusal::CallInProgress),
             Busy::Other(Activity::Update) => OtaError::Refused(Refusal::Busy),
@@ -844,6 +942,7 @@ impl Ota {
             let options = Options {
                 allow_older: older,
                 allow_unsigned: false,
+                replace_pending: false,
             };
             match self.claim(Source::LocalTrigger, Gate::default(), options) {
                 // A call or other maintenance got in first: keep the request
@@ -953,6 +1052,7 @@ impl Ota {
             Verdict::Pass => {
                 if boot::mark_valid() {
                     self.inner.boot.confirm();
+                    self.inner.clear_pending();
                     let text = format!(
                         "updated to {}: self-test passed (network, registration, node tick)",
                         env!("CARGO_PKG_VERSION")
@@ -969,6 +1069,7 @@ impl Ota {
                     env!("CARGO_PKG_VERSION")
                 );
                 error!("update: {text}; restarting into the previous firmware");
+                self.inner.clear_pending();
                 self.inner.set_last(&text);
                 boot::roll_back();
             }
