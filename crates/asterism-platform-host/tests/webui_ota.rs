@@ -32,6 +32,14 @@ fn app_image(len: usize) -> Vec<u8> {
 }
 
 fn package(seed: &[u8; 32], version: &str, image: &[u8]) -> Vec<u8> {
+    // The image says it is the version it is signed as (a board refuses a
+    // package whose image's app descriptor names another): magic word and
+    // version where ESP-IDF puts them.
+    let mut image = image.to_vec();
+    image[32..36].copy_from_slice(&0xABCD_5432u32.to_le_bytes());
+    image[48..80].fill(0);
+    image[48..48 + version.len()].copy_from_slice(version.as_bytes());
+    let image = &image[..];
     let sha: [u8; 32] = Sha256::digest(image).into();
     let m = Manifest::new(
         BOARD,
