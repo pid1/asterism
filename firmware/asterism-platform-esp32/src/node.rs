@@ -106,6 +106,8 @@ pub struct NodeSetup {
     /// This node's public address as the registration server saw it (for
     /// noting same-NAT links in the log).
     pub own_public: Arc<OwnPublicIp>,
+    /// Audio announcements, if on ([`crate::announce::setup`]).
+    pub announcer: Option<crate::announce::Announcer>,
 }
 
 /// Inbound node links waiting for their lookup, at most.
@@ -603,6 +605,9 @@ fn run(setup: NodeSetup, socket: UdpSocket) -> io::Result<()> {
     };
     node.set_lookup(Box::new(setup.lookup.clone()));
     node.set_config_problems(setup.config_problems);
+    if let Some((config, voice)) = setup.announcer {
+        node.set_announcer(config, voice);
+    }
     let shared = setup.stats;
     let mut r = Runner {
         socket,

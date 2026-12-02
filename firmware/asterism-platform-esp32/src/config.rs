@@ -11,6 +11,7 @@
 
 use core::fmt;
 
+use asterism_core::announce::Audience;
 use asterism_core::lookup::{parse_node_table, StaticLookup, TableError};
 use asterism_device_config::{AccessConfig, AccessProblem, Store};
 use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs, NvsDefault};
@@ -60,6 +61,13 @@ pub struct DeviceConfig {
     /// `allow_same_nat`: accept a LAN source for a node registered at this
     /// node's own public address (default true).
     pub allow_same_nat: bool,
+    /// `announce`: audio announcements on (default true).
+    pub announce: bool,
+    /// `announce_mode`: who hears them, `local` (default) or `all`.
+    pub announce_audience: Audience,
+    /// `announce_mode` was set to something else ([`DeviceConfig::check`]
+    /// refuses it).
+    pub announce_mode_bad: bool,
 }
 
 impl fmt::Debug for DeviceConfig {
@@ -80,6 +88,8 @@ impl fmt::Debug for DeviceConfig {
             )
             .field("dns_domain", &self.dns_domain)
             .field("allow_same_nat", &self.allow_same_nat)
+            .field("announce", &self.announce)
+            .field("announce_mode", &self.announce_audience.as_str())
             .finish()
     }
 }
@@ -106,6 +116,8 @@ pub enum ConfigProblem {
     BadNodeTable(TableError),
     /// `dns_domain` is not a DNS name.
     BadDnsDomain,
+    /// `announce_mode` is not `local` or `all`.
+    BadAnnounceMode,
 }
 
 impl fmt::Display for ConfigProblem {
@@ -128,6 +140,9 @@ impl fmt::Display for ConfigProblem {
                 )
             }
             ConfigProblem::BadDnsDomain => "dns_domain is not a DNS name; run `provision`",
+            ConfigProblem::BadAnnounceMode => {
+                "announce_mode must be `local` or `all`; run `provision`"
+            }
         })
     }
 }
@@ -142,6 +157,7 @@ impl DeviceConfig {
                 return Ok(DeviceConfig {
                     iax_port: DEFAULT_IAX_PORT,
                     allow_same_nat: true,
+                    announce: true,
                     ..Default::default()
                 })
             }
@@ -159,6 +175,8 @@ impl DeviceConfig {
             },
             None => (StaticLookup::new(), None),
         };
+        let mode = s("announce_mode")?.filter(|v| !v.is_empty());
+        let audience = mode.as_deref().map(Audience::parse);
         Ok(DeviceConfig {
             wifi_ssid: s("wifi_ssid")?.filter(|v| !v.is_empty()),
             wifi_pass: s("wifi_pass")?,
@@ -173,6 +191,9 @@ impl DeviceConfig {
             nodes_error,
             dns_domain: s("dns_domain")?.filter(|v| !v.is_empty()),
             allow_same_nat: nvs.get_u8("same_nat")?.unwrap_or(1) != 0,
+            announce: nvs.get_u8("announce")?.unwrap_or(1) != 0,
+            announce_audience: audience.flatten().unwrap_or_default(),
+            announce_mode_bad: audience.is_some_and(|a| a.is_none()),
         })
     }
 
@@ -208,6 +229,9 @@ impl DeviceConfig {
             .is_some_and(|d| !asterism_plugin_lookup_asl_dns::valid_domain(d))
         {
             return Err(ConfigProblem::BadDnsDomain);
+        }
+        if self.announce_mode_bad {
+            return Err(ConfigProblem::BadAnnounceMode);
         }
         Ok(())
     }

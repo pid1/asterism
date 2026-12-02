@@ -361,6 +361,7 @@ impl<A: Auth> Node<A> {
         self.links_dirty = false;
         self.send_link_lists(now_ms, out);
         self.send_telemetry(now_ms, &text::telemetry_connected(&me, &id), None, out);
+        self.announce_link(now_ms, super::announce::connected, &id);
     }
 
     /// Sends a telemetry TEXT to every Up node link we send audio to,

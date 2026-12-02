@@ -54,6 +54,7 @@ toolchain from scratch, delete `firmware/.embuild` and `firmware/target`.
 | `build-firmware [board] [cargo options]` | Release build of a board's crate: `e290` (default, `firmware/asterism-e290`) or `generic` (`firmware/asterism-esp32s3-generic`); cargo options such as `--features display` are passed on. Writes the app image `<crate>.bin`, `partitions.bin` and `<crate>-merged.bin` (bootloader, partition table and app, flashed at 0x0). Then `firmware/tools/check_image_secrets.py` fails if the ELF, app image, merged image or bootloader contains a credential from `firmware/secrets.toml`, and `check_image_secrets_selftest.py` plants dummy credentials in copies of the images and fails unless the check catches every one. Last, `firmware/tools/ram_report.py` prints the image's static internal RAM (IRAM and DRAM), so a change shows up in review (`--top N` lists the largest symbols) |
 | `flash [board] [--no-provision] [cargo options]` | Builds, flashes bootloader, `partitions.csv` and the app with espflash, then runs `provision`. `--no-provision` flashes the app only. `board` as for `build-firmware`; other options (such as `--features display`) go to cargo |
 | `provision` | `firmware/tools/provision.py`: writes the settings from `firmware/secrets.toml` (asking for missing ones on a terminal) into the `nvs` partition with `espflash write-bin` (or esptool). `--secrets PATH`, `--port P`, `--check`, `--flasher`. Also runs without devenv from a virtual environment with `firmware/tools/requirements-provision.txt` |
+| `flash-phrases <bank>` | `firmware/tools/flash_phrases.py`: checks an announcement phrase bank (magic, version, CRC-32, fits) and writes it at the `phrases` partition's offset with `espflash write-bin` (or esptool); nothing else on the board changes. `--erase` erases the partition, `--where` prints offset and size, `--dry-run` prints the command only, `--port P`, `--flasher`. A synthetic test bank (tones, not speech): `cargo run -p asterism-plugin-announce --example phrasebank -- synth-bank test-bank.bin`. Also runs without devenv (standard library plus espflash or esptool) |
 | `monitor` | Shows the board's serial output without restarting it (`firmware/tools/monitor.py`); `--reset` restarts it through `espflash reset` first, so the output starts with the boot log. `--seconds N` stops after N seconds, `--log FILE` saves a copy, `--port P` picks the port. Ctrl+C quits |
 
 Run any of them without entering the shell with `devenv shell -- <command>`.
@@ -163,9 +164,22 @@ ESP-IDF build in `firmware/target` serves every crate. Board differences
 | `nvs_keys` | 4 KB | Keys for encrypted NVS (planned) |
 | `ota_0` | 3 MB | App slot A (development builds flash here) |
 | `ota_1` | 3 MB | App slot B (OTA, planned) |
+| `phrases` | 256 KB at 0x620000 | Announcement phrase bank, raw (subtype `undefined`), memory-mapped at boot; written by `flash-phrases`. Erased or invalid: tones and CW |
 
-The remaining flash is unallocated. A LittleFS partition for audio clips and
+The remaining flash (about 9.6 MB) is unallocated. A LittleFS partition for
 web assets is planned.
+
+`phrases` was added after the app slots, so every earlier offset is
+unchanged: `flash` writes the new table with the app (espflash is given
+`partitions.csv`), and NVS settings survive. The firmware images never reach
+it: the merged image ends well below 0x620000 (`build-firmware` checks this
+with `flash_phrases.py --check-image`), so flashing firmware leaves a bank,
+or an erased partition, as it was. A board that had something else at that
+address (an older layout) reads it as no bank, because it fails the magic
+and CRC check, and uses tones and CW; `flash-phrases --erase` clears it.
+The subtype is `undefined` (0x06), ESP-IDF's subtype for custom data,
+because espflash 4.7 cannot read a table with a numeric custom subtype such
+as 0x40; the firmware finds the partition by its label.
 
 The bootloader logs `E (29) boot: ota data partition invalid and no factory,
 will try all partitions` on every boot. That is expected: `flash` does not
