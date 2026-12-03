@@ -134,7 +134,10 @@ Refresh policy (`RefreshPolicy`, unit-tested):
 - at most one refresh every 30 s while the screen stays the same kind
   (link, talker or registration changes on the node screen); a change to
   another kind of screen (the node coming online, Wi-Fi lost) after
-  5 s. Until then the panel
+  5 s; the Bluetooth passkey appearing or going at once, whatever was
+  refreshed before (pairing gives the person 30 s and a full refresh takes
+  3.3 s; while pairing is pending the E290 sends the display only the
+  passkey screen, so no status change can replace it). Until then the panel
   keeps the last frame, and the next refresh shows the newest status;
 - **every refresh is full** (about 3.3 s on the E290, with the black and
   white flash). Partial refreshes are not used: on the E290 the controller

@@ -12,9 +12,10 @@
 //!   refresh is urgent ([`Urgency::NewScreen`]: another kind of screen,
 //!   such as the node coming online or Wi-Fi being lost), so a busy node
 //!   does not flash the panel every few seconds; [`Urgency::Immediate`]
-//!   (for a screen the viewer must act on within seconds) waits for no
-//!   interval at all. Meanwhile the panel keeps showing the last frame;
-//!   the newest one is shown at the next refresh;
+//!   (for a screen the viewer must act on within seconds: the Bluetooth
+//!   passkey appearing or going, as pairing gives the person 30 s) waits
+//!   for no interval at all. Meanwhile the panel keeps showing the last
+//!   frame; the newest one is shown at the next refresh;
 //! - the first refresh is full (the panel's contents are unknown);
 //! - **every refresh is full** ([`RefreshPolicy::new`]): on the Heltec
 //!   E290's panel the partial sequence (display mode 2 from the

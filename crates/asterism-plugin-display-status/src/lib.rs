@@ -207,11 +207,15 @@ impl StatusDisplay {
             }
         }
         let frame = render(status, self.last_heard.as_deref());
-        // Another kind of screen (the node coming online, Wi-Fi lost) is
-        // shown within 5 s; changes within one wait for the rate limit
-        // (see `policy`).
+        // The passkey appearing or going is shown at once (pairing gives
+        // the person 30 s, and a full refresh takes 3.3 of them); another
+        // kind of screen (the node coming online, Wi-Fi lost) within 5 s;
+        // changes within one wait for the rate limit (see `policy`).
         let screen = core::mem::discriminant(&status.state);
-        let urgency = if self.shown_kind != Some(screen) {
+        let passkey = core::mem::discriminant(&State::Passkey(Passkey::new(0)));
+        let urgency = if screen == passkey || self.shown_kind == Some(passkey) {
+            Urgency::Immediate
+        } else if self.shown_kind != Some(screen) {
             Urgency::NewScreen
         } else {
             Urgency::Normal
@@ -306,6 +310,28 @@ mod tests {
         // A change within the online screen waits.
         assert!(d
             .update(20_000, &online(vec![leg("1999", false)]))
+            .is_none());
+    }
+
+    #[test]
+    fn the_passkey_appears_and_goes_at_once() {
+        let mut d = StatusDisplay::new();
+        assert!(d.update(0, &online(vec![])).is_some());
+        // A passkey 5 s later: shown at once, and gone 5 s after that.
+        let pairing = Status {
+            callsign: None,
+            node_number: None,
+            state: State::Passkey(Passkey::new(123_456)),
+        };
+        assert!(d.update(5_000, &pairing).is_some());
+        assert!(d.update(10_000, &online(vec![])).is_some());
+        // The passkey waits for no interval: right after any refresh, and
+        // going again right after.
+        assert!(d.update(10_001, &pairing).is_some());
+        assert!(d.update(10_002, &online(vec![])).is_some());
+        // A change within the online screen still waits.
+        assert!(d
+            .update(15_000, &online(vec![leg("1999", false)]))
             .is_none());
     }
 
