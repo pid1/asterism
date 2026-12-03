@@ -113,10 +113,13 @@ One primary service. All UUIDs share the base
 | Status | `49370005-a708-4ebb-a954-3b93f46381c4` | read, notify | encrypted; authenticated on passkey boards |
 
 The board advertises the service UUID, with the name `Asterism-XXXX` (the
-last two bytes of its Bluetooth address) in the scan response. On connect it
-asks the client to pair; a client that reads Status or writes before pairing
-gets ATT error 0x05 (Insufficient Authentication), which makes most stacks
-pair.
+last two bytes of its Bluetooth address) in the scan response. The board
+does not ask to pair on connect, so reading Info shows no passkey: a client
+that reads Status or writes before pairing gets ATT error 0x05
+(Insufficient Authentication), which makes the client's stack pair (macOS
+and Android then ask for the passkey). Allow a minute for that first
+protected read: `ble_onboard.py` waits up to 60 s for the person to type
+the passkey.
 
 The preferred ATT MTU is 185. Values longer than one write are sent in
 pieces (see Setting), so any MTU works.

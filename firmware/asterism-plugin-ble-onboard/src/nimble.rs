@@ -443,10 +443,11 @@ unsafe extern "C" fn gap_event(event: *mut sys::ble_gap_event, _: *mut c_void) -
             };
             // SAFETY: plain NimBLE calls for this connection.
             unsafe {
+                // No pairing request from here: the client pairs when it
+                // first touches a protected characteristic (insufficient
+                // authentication), so reading Info alone shows no passkey
+                // and does not hold the link for the pairing timeout.
                 sys::ble_gap_update_params(c.conn_handle, &p);
-                // Ask the client to pair now rather than on the first
-                // protected read.
-                sys::ble_gap_security_initiate(c.conn_handle);
             }
         }
         sys::BLE_GAP_EVENT_DISCONNECT => {

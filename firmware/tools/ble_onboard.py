@@ -381,6 +381,39 @@ async def read_info(t) -> dict:
     return info
 
 
+PAIRING_TIMEOUT = 60.0
+
+
+async def read_status_pairing(t, timeout: float = PAIRING_TIMEOUT) -> dict:
+    """Reads Status, which pairs first if the link is not paired yet. The
+    operating system asks for the passkey during that read; one attempt can
+    time out (or fail) before a person has typed it, so retry until
+    `timeout` with a clear message."""
+    loop = asyncio.get_running_loop()
+    end = loop.time() + timeout
+    told = False
+    while True:
+        left = end - loop.time()
+        try:
+            return decode_status(await asyncio.wait_for(t.read(STATUS), timeout=max(left, 1.0)))
+        except Exception as e:  # noqa: BLE001 - timeouts and backend errors vary by OS
+            if isinstance(e, ClientError):
+                raise
+            if loop.time() >= end:
+                raise ClientError(
+                    f"pairing did not complete within {int(timeout)} s: type the six digits shown on the "
+                    "board's screen into the system's pairing dialog (on a board without a display, press "
+                    "its button), then run this again"
+                ) from None
+            if not told:
+                print(
+                    "Pairing: type the six digits shown on the board's screen into the system dialog "
+                    "(it can take a few seconds to appear)."
+                )
+                told = True
+            await asyncio.sleep(1)
+
+
 async def wait_admitted(t, press=None, timeout: float = 120.0) -> dict:
     """Waits until the session is ready (a button press on boards without a
     display)."""
@@ -388,7 +421,7 @@ async def wait_admitted(t, press=None, timeout: float = 120.0) -> dict:
     loop = asyncio.get_running_loop()
     end = loop.time() + timeout
     while True:
-        st = decode_status(await t.read(STATUS))
+        st = await read_status_pairing(t)
         if st.get("session") == SESSION[1]:
             return st
         if st.get("session") == SESSION[0] and not told:
@@ -471,7 +504,7 @@ async def run(args) -> int:
         elif args.cmd == "status":
             await t.connect(args.address)
             await read_info(t)
-            print_status(decode_status(await t.read(STATUS)))
+            print_status(await read_status_pairing(t))
         elif args.cmd == "close":
             await t.connect(args.address)
             await t.write(CONTROL, bytes([CMD_CLOSE]))
