@@ -196,8 +196,14 @@ struct Conn {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
     Idle,
-    Applying,
-    Applied { restart_at: u64 },
+    /// Apply accepted and validated; the plan is written after
+    /// [`RESTART_DELAY_MS`] (counted from the first tick), once Bluetooth
+    /// is off.
+    Accepted {
+        commit_at: Option<u64>,
+    },
+    /// Bluetooth stopped, the plan being written.
+    Committing,
 }
 
 /// The onboarding state of one board.
@@ -210,6 +216,8 @@ pub struct Onboarding {
     staging: Staging,
     stored: Settings,
     phase: Phase,
+    /// The plan of an accepted apply, until it is handed out to write.
+    pending: Option<Plan>,
     error: Option<Problem>,
     passkey_shown: bool,
     pairing_failures: u32,
@@ -228,6 +236,7 @@ impl Onboarding {
             staging: Staging::new(),
             stored: Settings::new(),
             phase: Phase::Idle,
+            pending: None,
             error: None,
             passkey_shown: false,
             pairing_failures: 0,
@@ -375,12 +384,28 @@ impl Onboarding {
         self.actions.push(Action::Notify);
     }
 
-    /// Time passes: closes an expired window, restarts after an apply.
+    /// Time passes: closes an expired window; after an accepted apply,
+    /// stops Bluetooth and hands out the plan to write.
     pub fn tick(&mut self, now: u64) {
-        if let Phase::Applied { restart_at } = self.phase {
-            if now >= restart_at {
-                self.phase = Phase::Idle;
-                self.actions.push(Action::Restart);
+        if let Phase::Accepted { commit_at } = self.phase {
+            match commit_at {
+                None => {
+                    self.phase = Phase::Accepted {
+                        commit_at: Some(now + RESTART_DELAY_MS),
+                    }
+                }
+                Some(t) if now >= t => {
+                    self.phase = Phase::Committing;
+                    self.conn = None;
+                    self.hide_passkey();
+                    // Bluetooth off first: its memory is free again before
+                    // anything is written (internal RAM peak).
+                    self.actions.push(Action::StopBle);
+                    if let Some(plan) = self.pending.take() {
+                        self.actions.push(Action::Commit(plan));
+                    }
+                }
+                Some(_) => {}
             }
             return;
         }
@@ -417,7 +442,10 @@ impl Onboarding {
             authenticated: false,
         });
         self.staging.clear();
-        self.error = None;
+        // A failed write to flash is news for whoever connects next.
+        if !matches!(&self.error, Some(e) if e.code == Code::StorageFailed) {
+            self.error = None;
+        }
     }
 
     /// The client disconnected. Anything staged is dropped.
@@ -534,8 +562,8 @@ impl Onboarding {
                     .plan(&self.stored)
                     .map_err(|p| self.refuse(p))?;
                 self.error = None;
-                self.phase = Phase::Applying;
-                self.actions.push(Action::Commit(plan));
+                self.phase = Phase::Accepted { commit_at: None };
+                self.pending = Some(plan);
                 self.actions.push(Action::Notify);
             }
             Command::Discard => {
@@ -554,26 +582,35 @@ impl Onboarding {
         Ok(())
     }
 
-    /// The platform finished writing the plan. On success the board
-    /// restarts after [`RESTART_DELAY_MS`]; on failure the staging is kept
-    /// so the client can apply again.
+    /// The platform finished writing the plan (with Bluetooth off). On
+    /// success the board restarts. On failure Bluetooth comes back for the
+    /// rest of the window, with the error in Status for the client that
+    /// reconnects (its staged settings are gone with its connection).
     pub fn commit_done(&mut self, now: u64, ok: bool) {
-        if self.phase != Phase::Applying {
+        if self.phase != Phase::Committing {
             return;
         }
+        self.staging.clear();
         if ok {
-            self.staging.clear();
-            self.phase = Phase::Applied {
-                restart_at: now + RESTART_DELAY_MS,
-            };
-        } else {
-            self.phase = Phase::Idle;
-            self.error = Some(Problem::general(
-                Code::StorageFailed,
-                "writing the settings to flash failed; try apply again",
-            ));
+            self.actions.push(Action::Restart);
+            return;
         }
-        self.actions.push(Action::Notify);
+        self.phase = Phase::Idle;
+        self.error = Some(Problem::general(
+            Code::StorageFailed,
+            "writing the settings to flash failed; nothing was applied; try again",
+        ));
+        self.admission = self.admission_needs_press();
+        match self.window {
+            Window::Open {
+                closes_at: Some(t), ..
+            } if now >= t => {
+                // Out of time: the window ends here (Bluetooth is off).
+                self.window = Window::Closed;
+            }
+            Window::Open { .. } => self.actions.push(Action::StartBle),
+            Window::Closed => {}
+        }
     }
 
     /// The Info characteristic.
@@ -610,8 +647,8 @@ impl Onboarding {
             return t.into_bytes();
         }
         let session = match (access, self.phase) {
-            (_, Phase::Applying) => Session::Applying,
-            (_, Phase::Applied { .. }) => Session::Applied,
+            (_, Phase::Accepted { .. }) => Session::Applied,
+            (_, Phase::Committing) => Session::Applying,
             (Access::Full, Phase::Idle) => Session::Ready,
             _ => Session::WaitingForButton,
         };
@@ -850,23 +887,61 @@ mod tests {
         );
         m.take_actions();
         m.control(7, &[1]).unwrap();
-        let actions = m.take_actions();
-        let Action::Commit(plan) = &actions[0] else {
-            panic!("{actions:?}")
-        };
-        assert_eq!(plan.writes.len(), 4);
-        assert_eq!(session(&m, 7), Some(Session::Applying as u8));
-        // Writes are refused while applying.
+        // Accepted: the client hears "applied" while Bluetooth is still up;
+        // nothing is written yet.
+        assert_eq!(m.take_actions(), [Action::Notify]);
+        assert_eq!(session(&m, 7), Some(Session::Applied as u8));
+        // Writes are refused from now on.
         assert_eq!(
             m.write_setting(7, &setting(Field::Callsign, "N0CALL")),
             Err(0x80 + Code::Busy as u8)
         );
-        m.commit_done(100, true);
-        assert_eq!(session(&m, 7), Some(Session::Applied as u8));
+        m.take_actions();
+        m.tick(100);
         m.tick(100 + RESTART_DELAY_MS - 1);
-        assert!(!m.take_actions().contains(&Action::Restart));
+        assert!(m.take_actions().is_empty());
+        // Then Bluetooth goes off before the plan is handed out, so the
+        // write never overlaps Bluetooth's memory.
         m.tick(100 + RESTART_DELAY_MS);
+        let actions = m.take_actions();
+        assert_eq!(actions[0], Action::StopBle);
+        let Action::Commit(plan) = &actions[1] else {
+            panic!("{actions:?}")
+        };
+        assert_eq!(plan.writes.len(), 4);
+        assert_eq!(actions.len(), 2);
+        m.commit_done(2_200, true);
         assert_eq!(m.take_actions(), [Action::Restart]);
+    }
+
+    #[test]
+    fn a_failed_write_brings_bluetooth_back_with_the_error() {
+        let mut m = Onboarding::new(PASSKEY_BOARD);
+        m.boot(0, BootFacts::default());
+        pair(&mut m, 1, true);
+        fill_required(&mut m, 1);
+        m.control(1, &[1]).unwrap();
+        m.take_actions();
+        m.tick(0);
+        m.tick(RESTART_DELAY_MS);
+        assert!(matches!(
+            m.take_actions()[..],
+            [Action::StopBle, Action::Commit(_)]
+        ));
+        // The link went down with Bluetooth.
+        assert_eq!(m.access(1), Access::None);
+        m.commit_done(RESTART_DELAY_MS, false);
+        assert_eq!(m.take_actions(), [Action::StartBle]);
+        assert!(m.is_open());
+        pair(&mut m, 2, true);
+        let s = m.status(2, 0, &NODE);
+        let err: Vec<_> = records(&s)
+            .filter(|(t, _)| *t == status_tag::ERROR)
+            .map(|(_, v)| v[0])
+            .collect();
+        assert_eq!(err, [Code::StorageFailed as u8]);
+        assert_eq!(session(&m, 2), Some(Session::Ready as u8));
+        assert!(m.staged().is_empty());
     }
 
     #[test]
@@ -1029,21 +1104,6 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_commit_keeps_the_staging_for_a_retry() {
-        let mut m = Onboarding::new(PASSKEY_BOARD);
-        m.boot(0, BootFacts::default());
-        pair(&mut m, 1, true);
-        fill_required(&mut m, 1);
-        m.control(1, &[1]).unwrap();
-        m.commit_done(0, false);
-        assert_eq!(session(&m, 1), Some(Session::Ready as u8));
-        assert_eq!(m.staged().len(), 3);
-        m.take_actions();
-        m.control(1, &[1]).unwrap();
-        assert!(matches!(m.take_actions()[0], Action::Commit(_)));
-    }
-
-    #[test]
     fn the_window_waits_for_a_running_apply() {
         let mut m = Onboarding::new(PASSKEY_BOARD);
         m.boot(0, provisioned());
@@ -1059,12 +1119,41 @@ mod tests {
         m.write_setting(1, &setting(Field::Callsign, "N0CALL"))
             .unwrap();
         m.control(1, &[1]).unwrap();
+        m.take_actions();
         m.tick(WINDOW_MS + 1);
         assert!(m.is_open());
-        m.commit_done(WINDOW_MS + 2, true);
-        m.take_actions();
-        m.tick(WINDOW_MS + 2 + RESTART_DELAY_MS);
+        assert!(m.take_actions().is_empty());
+        m.tick(WINDOW_MS + 1 + RESTART_DELAY_MS);
+        assert!(matches!(
+            m.take_actions()[..],
+            [Action::StopBle, Action::Commit(_)]
+        ));
+        m.commit_done(WINDOW_MS + 2 + RESTART_DELAY_MS, true);
         assert_eq!(m.take_actions(), [Action::Restart]);
+    }
+
+    #[test]
+    fn a_failed_write_after_the_window_ran_out_leaves_bluetooth_off() {
+        let mut m = Onboarding::new(PASSKEY_BOARD);
+        m.boot(0, provisioned());
+        m.long_press(0);
+        pair(&mut m, 1, true);
+        m.write_setting(1, &setting(Field::Callsign, "N0CALL"))
+            .unwrap();
+        m.set_stored({
+            let mut s = Settings::new();
+            s.set("wifi_ssid", "example-network");
+            s.set("wifi_pass", "");
+            s.set("node_number", "123456");
+            s
+        });
+        m.control(1, &[1]).unwrap();
+        m.tick(WINDOW_MS);
+        m.tick(WINDOW_MS + RESTART_DELAY_MS);
+        m.take_actions();
+        m.commit_done(WINDOW_MS + RESTART_DELAY_MS, false);
+        assert!(m.take_actions().is_empty());
+        assert!(!m.is_open());
     }
 
     #[test]

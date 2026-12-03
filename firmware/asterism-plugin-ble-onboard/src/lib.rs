@@ -37,7 +37,7 @@ pub mod store;
 pub use asterism_ble_onboard;
 
 use std::net::Ipv4Addr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -205,11 +205,16 @@ fn on_internal_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) 
             core: Core::Core0,
             priority: 3,
             // The whole onboard thread used at most 2.7 KB of 6 KB on the
-            // E290 with Bluetooth start and stop on it.
+            // E290 with Bluetooth start and stop on it. Its least free
+            // stack is logged (`onboard-io`) to size this from.
             stack: 6 * 1024,
             stack_in: StackIn::Internal,
         },
-        f,
+        move || {
+            let r = f();
+            IO_STACK_FREE.fetch_min(stack_free(), Ordering::Relaxed);
+            r
+        },
     );
     match h {
         Ok(h) => h.join().ok(),
@@ -218,6 +223,33 @@ fn on_internal_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) 
             None
         }
     }
+}
+
+/// Least free stack seen on an `onboard-io` thread, bytes.
+static IO_STACK_FREE: AtomicU32 = AtomicU32::new(u32::MAX);
+
+/// The calling task's least free stack since it started, bytes.
+pub(crate) fn stack_free() -> u32 {
+    // SAFETY: a null handle means the calling task; ESP-IDF counts bytes.
+    unsafe { esp_idf_svc::sys::uxTaskGetStackHighWaterMark(core::ptr::null_mut()) }
+}
+
+fn shown(v: u32) -> String {
+    if v == u32::MAX {
+        "-".into()
+    } else {
+        v.to_string()
+    }
+}
+
+/// One line with the least free stack of the window's threads.
+fn log_stacks(when: &str) {
+    info!(
+        "onboard: least free stack (bytes) {when}: onboard {}, onboard-io {}, nimble_host {}",
+        stack_free(),
+        shown(IO_STACK_FREE.load(Ordering::Relaxed)),
+        shown(nimble::host_stack_free()),
+    );
 }
 
 /// The running onboarding: keep it alive for as long as the firmware runs.
@@ -528,13 +560,14 @@ impl Worker {
                 }
             }
             Action::StopBle => {
-                on_internal_stack(nimble::stop);
-                info!("onboard: window closed, Bluetooth off and de-initialised");
+                // On this thread, in PSRAM: stopping and de-initialising
+                // touches no flash (no bonds, no stored CCCDs), and a new
+                // internal stack here would add to what Bluetooth still
+                // holds until it is freed.
+                nimble::stop();
+                info!("onboard: Bluetooth off and de-initialised");
                 sys::log_heap("onboard: Bluetooth off");
-                // SAFETY: a null handle means the calling task.
-                let free =
-                    unsafe { esp_idf_svc::sys::uxTaskGetStackHighWaterMark(core::ptr::null_mut()) };
-                info!("onboard: least free stack {free} bytes");
+                log_stacks("at Bluetooth off");
             }
             Action::Advertise => nimble::advertise(),
             Action::Disconnect(c) => nimble::disconnect(c),
@@ -562,8 +595,9 @@ impl Worker {
                     None => false,
                 };
                 with_shared(|s| s.machine.commit_done(now_ms(), ok));
+                log_stacks("after the apply");
                 if ok {
-                    info!("onboard: settings stored; restarting in 2 s");
+                    info!("onboard: settings stored; restarting");
                 }
             }
             Action::Notify => {

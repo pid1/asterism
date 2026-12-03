@@ -193,7 +193,7 @@ One byte:
 
 | Command | Effect |
 |---|---|
-| 1 **Apply** | Merge the staged fields into the stored configuration, validate the result as a whole with the rules of `firmware/tools/provision.py`, and only if it passes write it to NVS; the board restarts 2 s later and opens a 5-minute window |
+| 1 **Apply** | Merge the staged fields into the stored configuration and validate the result as a whole with the rules of `firmware/tools/provision.py`. If it passes, the write succeeds and Status says "applied"; 2 s later the board turns Bluetooth off (the connection ends), writes the settings to NVS and restarts, then opens a 5-minute window. If the flash write fails, nothing is applied: Bluetooth comes back for the rest of the window and Status shows error 13 to the next client |
 | 2 **Discard** | Drop the staged fields |
 | 3 **Close** | End the window: Bluetooth off (on a board that is not provisioned, only this connection ends) |
 
@@ -210,7 +210,7 @@ board before the press) sees only tags 0x10 to 0x15.
 
 | Tag | Value |
 |---|---|
-| 0x10 | u8 session: 0 waiting for a button press, 1 ready, 2 applying, 3 applied (restarting) |
+| 0x10 | u8 session: 0 waiting for a button press, 1 ready, 2 applying (not seen by clients: Bluetooth is off while the board writes), 3 applied (accepted; written to flash with Bluetooth off, then the board restarts) |
 | 0x11 | `[code, field id]`: the last refused write or apply (field 0: none) |
 | 0x12 | UTF-8: that refusal for people, e.g. `wifi_pass must be empty or 8 to 64 bytes` (names keys, never values) |
 | 0x13 | field ids staged and not yet applied |
@@ -246,7 +246,7 @@ say which field and why:
 | 10 | required, cannot be cleared |
 | 11 | unknown field id |
 | 12 | conflict (button and LED on one GPIO) |
-| 13 | writing to flash failed (Status only; apply again) |
+| 13 | writing to flash failed; nothing was applied (Status only, after reconnecting; write the settings again) |
 | 14 | malformed write |
 | 15 | nothing to apply |
 | 16 | this link may not change settings (no passkey pairing, or no button press yet) |
@@ -331,17 +331,50 @@ terminal to answer it.
 
   | What | Where now | Internal RAM saved while open |
   |---|---|---|
-  | `onboard` thread stack (6 KiB) | PSRAM; NVS reads and writes, Bluetooth start and stop and the restart run on a short-lived `onboard-io` thread with a 6 KiB internal stack, only for those moments | 6 KiB |
+  | `onboard` thread stack (6 KiB) | PSRAM; reading NVS and starting Bluetooth (which may load PHY calibration from NVS), the apply's NVS writes and the restart run on a short-lived `onboard-io` thread with a 6 KiB internal stack, only for those moments. Stopping Bluetooth touches no flash and runs on `onboard` itself | 6 KiB |
   | NimBLE host task stack (4 KiB) | PSRAM: the firmware starts the host thread itself instead of `nimble_port_freertos_init` | 4 KiB |
   | Bluetooth 5 features (extended advertising, 2M and coded PHY) | off (`CONFIG_BT_NIMBLE_50_FEATURE_SUPPORT=n`), also in the controller | not measured; expected under 2 KiB |
   | Filter accept list (12 to 1), connection re-attempts, signed writes, sample services | off | under 0.5 KiB, mostly code |
 
-  Expected: about 25 KiB internal held with no client (from 35): 10 KiB
-  less for certain, up to about 12 with the feature trims, and the same
-  less at the peak with a paired client. A Setting apply briefly adds
-  the `onboard-io` thread's 6 KiB again (under a second, with the KDF when
-  an admin password is set) just before the restart. To be measured again
-  on the board with the `heap onboard: …` lines.
+  Measured on the E290 after these changes (2026-12-02, no client):
+  Bluetooth start 24 KiB internal and 20 KiB PSRAM, about 25 KiB held while
+  open, lowest free internal RAM during start and the open window
+  101.6 + 173 = 274.6 KiB of the 280 KiB budget (that low point is the
+  start, when the `onboard-io` thread and Bluetooth's allocations
+  overlap). Stopping Bluetooth then cost another 7 KiB (281.6 KiB): it ran
+  on a new `onboard-io` thread while everything Bluetooth held was still
+  allocated.
+
+  Since then, no internal stack overlaps Bluetooth after it has started:
+
+  - **Stop** runs on the `onboard` thread (PSRAM), so the only extra at
+    stop is what de-initialising allocates (about 1 KiB measured before).
+  - **Apply** is two steps: the board accepts and validates the settings
+    and answers "applied" while Bluetooth is up, then 2 s later turns
+    Bluetooth off (freeing its memory) and only then writes NVS (and, for
+    an admin password, runs the KDF) on `onboard-io`.
+  - The least free stack of `onboard`, `onboard-io` and `nimble_host` is
+    logged when Bluetooth goes off and after an apply, to size the
+    `onboard-io` stack from.
+
+  Expected lifecycle low point, no client: the start, 274.6 KiB as
+  measured (5.4 KiB under budget); open about 269; stop about 270; apply
+  writes with Bluetooth off (well under). A connected, paired client
+  should add 1 to 3 KiB internal (below), so about 272 with a client.
+
+  What a connected, paired client should add, to compare with the
+  attended measurement: in the controller, the connection uses one of the
+  two activity slots allocated at start (no new allocation) and ACL
+  transmit buffers allocated per packet and freed when sent
+  (`CONFIG_BT_CTRL_BLE_STATIC_ACL_TX_BUF_NB=0`), a few hundred bytes at a
+  time; link-layer encryption state lives in the slot. In the host,
+  connection, ATT, GATT and SMP state, including the P-256 key pair and
+  Diffie-Hellman for LE Secure Connections, come from NimBLE's pools or the
+  host thread's stack, all PSRAM. In the firmware, settings a client
+  stages are small Rust allocations, which go to internal RAM (ESP-IDF
+  puts allocations under 16 KiB there): typically under 0.5 KiB, at most
+  4 KiB (the staging limit). Expected: +1 to 3 KiB internal, more only
+  with very long staged values.
 
   What cannot move: the controller allocates its own state and buffers in
   internal, DMA-capable RAM (`BLE_CONTROLLER_MALLOC_CAPS`), and its task

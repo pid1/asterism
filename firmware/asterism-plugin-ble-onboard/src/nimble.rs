@@ -10,7 +10,7 @@
 use core::ffi::{c_int, c_void};
 use core::ptr;
 use std::ffi::CString;
-use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::thread::JoinHandle;
 
@@ -76,6 +76,15 @@ unsafe impl Sync for Table {}
 static TABLE: OnceLock<Table> = OnceLock::new();
 /// The NimBLE host thread while the stack is up.
 static HOST: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+/// Least free stack seen on the host thread, bytes.
+static HOST_STACK_FREE: AtomicU32 = AtomicU32::new(u32::MAX);
+
+/// Least free stack of the NimBLE host thread over its runs, bytes
+/// (`u32::MAX` before the first run ended).
+pub fn host_stack_free() -> u32 {
+    HOST_STACK_FREE.load(Ordering::Relaxed)
+}
+
 /// ESP-IDF's NimBLE host task priority: configMAX_PRIORITIES (25) - 4.
 const HOST_PRIORITY: u8 = 21;
 static NAME: OnceLock<CString> = OnceLock::new();
@@ -224,7 +233,10 @@ pub fn start(passkey: bool) -> Result<(), EspError> {
         },
         // SAFETY: the host loop NimBLE expects; it returns once
         // nimble_port_stop has been processed.
-        || unsafe { sys::nimble_port_run() },
+        || {
+            unsafe { sys::nimble_port_run() };
+            HOST_STACK_FREE.fetch_min(crate::stack_free(), Ordering::Relaxed);
+        },
     );
     match host {
         Ok(h) => *HOST.lock().unwrap_or_else(|e| e.into_inner()) = Some(h),

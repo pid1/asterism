@@ -60,7 +60,18 @@ impl Fake {
     }
 
     fn run_actions(&mut self) {
-        for a in self.m.take_actions() {
+        // Until none are left: a commit queues the restart.
+        loop {
+            let actions = self.m.take_actions();
+            if actions.is_empty() {
+                return;
+            }
+            self.run(actions);
+        }
+    }
+
+    fn run(&mut self, actions: Vec<Action>) {
+        for a in actions {
             match a {
                 Action::Commit(plan) => {
                     for w in &plan.writes {
@@ -112,7 +123,13 @@ impl Fake {
     }
 
     fn command(&mut self, line: &str) -> String {
-        self.now += 100;
+        // Time passes between commands (more than the delay before an
+        // accepted apply is written), so the write and the restart after an
+        // apply happen before the client's next command, as on a board,
+        // where Bluetooth goes off for them.
+        self.now += 2_100;
+        self.m.tick(self.now);
+        self.run_actions();
         let parts: Vec<&str> = line.split_whitespace().collect();
         let out = match parts.as_slice() {
             ["connect"] => {
@@ -169,9 +186,6 @@ impl Fake {
             _ => "err 0e".to_string(),
         };
         self.run_actions();
-        // Time passes between commands, so the restart after an apply
-        // happens before the client's next one.
-        self.now += 2_000;
         self.m.tick(self.now);
         self.run_actions();
         out
