@@ -178,8 +178,15 @@ fn run(mut panel: Panel, rx: Receiver<Status>) {
                     RefreshKind::Full => counts.0 += 1,
                     RefreshKind::Partial => counts.1 += 1,
                 }
+                // The scene's state word and
+                // whether the controller ran a waveform, so a log tells
+                // "requested and driven" from "not requested".
+                let state = scene
+                    .split_whitespace()
+                    .find(|f| f.starts_with("state="))
+                    .unwrap_or("state=?");
                 info!(
-                    "display: {} refresh {} ms (init {} ms, SPI {} ms); {} full, {} partial since boot; least free stack {} bytes",
+                    "display: {} refresh {} ms (init {} ms, SPI {} ms, BUSY {}); {state}; {} full, {} partial since boot; least free stack {} bytes",
                     match kind {
                         RefreshKind::Full => "full",
                         RefreshKind::Partial => "partial",
@@ -187,6 +194,11 @@ fn run(mut panel: Panel, rx: Receiver<Status>) {
                     t.refresh.as_millis(),
                     t.init.as_millis(),
                     t.write.as_millis(),
+                    if t.busy_seen {
+                        "went high and back low"
+                    } else {
+                        "never high"
+                    },
                     counts.0,
                     counts.1,
                     stack_free(),

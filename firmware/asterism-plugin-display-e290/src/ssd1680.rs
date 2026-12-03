@@ -97,6 +97,9 @@ pub struct Timing {
     pub write: Duration,
     /// BUSY high after master activation: the refresh itself.
     pub refresh: Duration,
+    /// BUSY was seen high after master activation (and then went low): the
+    /// controller ran a waveform.
+    pub busy_seen: bool,
 }
 
 impl Panel {
@@ -158,11 +161,12 @@ impl Panel {
         // Deep sleep mode 1 (RAM kept; about 1 uA). Only a hardware reset
         // wakes it, which the next update starts with.
         self.command(cmd::DEEP_SLEEP, &[0x01])?;
-        waited?;
+        let busy_seen = waited?;
         Ok(Timing {
             init,
             write,
             refresh,
+            busy_seen,
         })
     }
 
@@ -228,15 +232,18 @@ impl Panel {
     }
 
     /// Waits for BUSY to go low, sleeping (not spinning) between checks.
-    fn wait_busy(&mut self) -> anyhow::Result<()> {
+    /// True if BUSY was high at all.
+    fn wait_busy(&mut self) -> anyhow::Result<bool> {
         let start = Instant::now();
+        let mut seen = false;
         while self.busy.is_high() {
+            seen = true;
             if start.elapsed() > BUSY_TIMEOUT {
                 anyhow::bail!("panel BUSY still high after {BUSY_TIMEOUT:?}");
             }
             sleep(Duration::from_millis(5));
         }
-        Ok(())
+        Ok(seen)
     }
 }
 
