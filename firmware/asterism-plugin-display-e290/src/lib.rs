@@ -178,7 +178,7 @@ fn run(mut panel: Panel, rx: Receiver<Status>) {
                     RefreshKind::Full => counts.0 += 1,
                     RefreshKind::Partial => counts.1 += 1,
                 }
-                // The scene's state word (never a passkey's digits) and
+                // The scene's state word and
                 // whether the controller ran a waveform, so a log tells
                 // "requested and driven" from "not requested".
                 let state = scene

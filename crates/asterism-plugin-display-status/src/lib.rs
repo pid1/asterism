@@ -146,6 +146,8 @@ impl Status {
 pub struct StatusDisplay {
     policy: RefreshPolicy,
     last_heard: Option<String>,
+    /// The kind of screen last refreshed (starting, online, passkey...).
+    shown_kind: Option<core::mem::Discriminant<State>>,
 }
 
 impl StatusDisplay {
@@ -172,7 +174,15 @@ impl StatusDisplay {
             }
         }
         let frame = render(status, self.last_heard.as_deref());
-        let kind = self.policy.decide(now_ms, &frame, status.keyed())?;
+        // Another kind of screen (the passkey appearing or going, the node
+        // coming online) is shown promptly; changes within one wait for
+        // the full-refresh rate limit (see `policy`).
+        let screen = core::mem::discriminant(&status.state);
+        let urgent = self.shown_kind != Some(screen);
+        let kind = self
+            .policy
+            .decide_urgent(now_ms, &frame, status.keyed(), urgent)?;
+        self.shown_kind = Some(screen);
         self.policy.shown().map(|f| (kind, f))
     }
 }
@@ -223,7 +233,11 @@ mod tests {
         assert_eq!(kind, RefreshKind::Full);
         let first = render(&online(vec![leg("1999", false)]), None);
         assert!(d.update(10_000, &online(vec![leg("1999", true)])).is_none());
-        let (kind, frame) = d.update(11_000, &online(vec![leg("1999", false)])).unwrap();
+        // Same kind of screen: held for the full-refresh rate limit.
+        assert!(d
+            .update(11_000, &online(vec![leg("1999", false)]))
+            .is_none());
+        let (kind, frame) = d.update(30_000, &online(vec![leg("1999", false)])).unwrap();
         // Full: partial refreshes are off by default (policy module notes).
         assert_eq!(kind, RefreshKind::Full);
         assert_ne!(frame, &first);
@@ -231,6 +245,31 @@ mod tests {
             frame,
             &render(&online(vec![leg("1999", false)]), Some("1999"))
         );
+    }
+
+    #[test]
+    fn a_new_kind_of_screen_is_shown_within_five_seconds() {
+        let mut d = StatusDisplay::new();
+        let starting = Status {
+            callsign: None,
+            node_number: Some("123456".into()),
+            state: State::Starting,
+        };
+        assert!(d.update(0, &starting).is_some());
+        // The node comes online 5 s later: shown at once.
+        assert!(d.update(5_000, &online(vec![])).is_some());
+        // Wi-Fi lost 5 s after that: shown at once, and back 5 s later.
+        let lost = Status {
+            callsign: None,
+            node_number: Some("123456".into()),
+            state: State::NoWifi,
+        };
+        assert!(d.update(10_000, &lost).is_some());
+        assert!(d.update(15_000, &online(vec![])).is_some());
+        // A change within the online screen waits.
+        assert!(d
+            .update(20_000, &online(vec![leg("1999", false)]))
+            .is_none());
     }
 
     #[test]

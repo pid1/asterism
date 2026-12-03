@@ -130,12 +130,15 @@ Refresh policy (`RefreshPolicy`, unit-tested):
 
 - redraw only when the rendered frame differs from the one on the panel;
 - never while any leg is keyed: the refresh waits until all are unkeyed;
-- at most one refresh every 5 s;
+- at most one refresh every 30 s while the screen stays the same kind
+  (link, talker or registration changes on the node screen); a change to
+  another kind of screen (the node coming online, Wi-Fi lost) after
+  5 s. Until then the panel
+  keeps the last frame, and the next refresh shows the newest status;
 - **every refresh is full** (about 3.3 s on the E290, with the black and
   white flash). Partial refreshes are not used: on the E290 the controller
   runs its partial waveform but the glass does not change (seen on
-  2026-12-02: the running status and the Bluetooth passkey never
-  appeared). They stay off until a partial refresh is seen to work by eye;
+  2026-12-02: the running status never appeared). They stay off until a partial refresh is seen to work by eye;
   `RefreshPolicy::with_partial` keeps the rules for that case (a full
   refresh after 30 partials or 30 minutes, and on its own after 30 minutes
   if partials are on the panel, to clear ghosting).
