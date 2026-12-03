@@ -323,19 +323,43 @@ terminal to answer it.
   write), which during onboarding means a reconnect.
 - **Static RAM** (from `ram_report.py` on the release ELF): the generic
   build goes from 128.2 KiB to 132.9 KiB (+4.7 KiB: IRAM +2.4, DRAM +2.2).
-- **Heap while a window is open**: estimated 20 to 35 KiB internal
-  (controller state and buffers, its task stack, NimBLE's 4 KiB host task
-  stack) and 10 to 20 KiB PSRAM (NimBLE's pools and GATT tables). Not yet
-  measured: the board logs `heap onboard: before Bluetooth`, `… Bluetooth
-  on` and `… Bluetooth off` lines to measure it.
+- **Heap while a window is open.** Measured on the E290 (2026-12-01, idle
+  provisioned node, no client): NimBLE start took 29 KiB internal and
+  14 KiB PSRAM, and 35 KiB internal was held while the window was open (the
+  start plus the `onboard` thread's 6 KiB stack). Since then, as little as
+  possible stays internal:
+
+  | What | Where now | Internal RAM saved while open |
+  |---|---|---|
+  | `onboard` thread stack (6 KiB) | PSRAM; NVS reads and writes, Bluetooth start and stop and the restart run on a short-lived `onboard-io` thread with a 6 KiB internal stack, only for those moments | 6 KiB |
+  | NimBLE host task stack (4 KiB) | PSRAM: the firmware starts the host thread itself instead of `nimble_port_freertos_init` | 4 KiB |
+  | Bluetooth 5 features (extended advertising, 2M and coded PHY) | off (`CONFIG_BT_NIMBLE_50_FEATURE_SUPPORT=n`), also in the controller | not measured; expected under 2 KiB |
+  | Filter accept list (12 to 1), connection re-attempts, signed writes, sample services | off | under 0.5 KiB, mostly code |
+
+  Expected: about 25 KiB internal held with no client (from 35): 10 KiB
+  less for certain, up to about 12 with the feature trims, and the same
+  less at the peak with a paired client. A Setting apply briefly adds
+  the `onboard-io` thread's 6 KiB again (under a second, with the KDF when
+  an admin password is set) just before the restart. To be measured again
+  on the board with the `heap onboard: …` lines.
+
+  What cannot move: the controller allocates its own state and buffers in
+  internal, DMA-capable RAM (`BLE_CONTROLLER_MALLOC_CAPS`), and its task
+  stack (3.5 KiB, `ESP_TASK_BT_CONTROLLER_STACK`) is fixed by ESP-IDF;
+  `CONFIG_BT_CTRL_BLE_MAX_ACT` is already 2 (one advertising set, one
+  connection, 828 bytes each), the least that serves a connection; the
+  FreeRTOS queues, semaphores and timers NimBLE creates are small. NimBLE's
+  own pools (mbufs, HCI event and ACL buffers, GATT tables, the 4 KiB
+  `CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE` no longer used) are in PSRAM
+  already (`CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL`), so their counts,
+  the MTU and the bond and CCCD counts (1 each) do not touch internal RAM.
 - **After the window**: `nimble_port_stop` and `nimble_port_deinit` free the
-  host and controller heap, and the `onboard` thread (6 KiB stack in
-  internal RAM, because it writes NVS) exits: it runs only while a window is
-  open. What stays: on boards with a button, the `onboard-btn` thread that
-  samples it every 20 ms (3 KiB stack in PSRAM; only its task control block,
-  a few hundred bytes, is internal). The static part cannot be released
-  without giving up later windows (`esp_bt_controller_mem_release` is
-  one-way).
+  host and controller heap, and the `onboard` and host threads exit: they
+  run only while a window is open. What stays: on boards with a button,
+  the `onboard-btn` thread that samples it every 20 ms (3 KiB stack in
+  PSRAM; only its task control block, a few hundred bytes, is internal).
+  The static part cannot be released without giving up later windows
+  (`esp_bt_controller_mem_release` is one-way).
 
 ## Code
 

@@ -11,7 +11,11 @@ use core::ffi::{c_int, c_void};
 use core::ptr;
 use std::ffi::CString;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU8, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
+use std::thread::JoinHandle;
+
+use asterism_platform_esp32::sys::{spawn, StackIn, ThreadSpec};
+use esp_idf_svc::hal::cpu::Core;
 
 use asterism_ble_onboard::machine::Passkey;
 use asterism_ble_onboard::uuid;
@@ -70,6 +74,10 @@ unsafe impl Send for Table {}
 unsafe impl Sync for Table {}
 
 static TABLE: OnceLock<Table> = OnceLock::new();
+/// The NimBLE host thread while the stack is up.
+static HOST: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+/// ESP-IDF's NimBLE host task priority: configMAX_PRIORITIES (25) - 4.
+const HOST_PRIORITY: u8 = 21;
 static NAME: OnceLock<CString> = OnceLock::new();
 
 fn chr(
@@ -167,6 +175,10 @@ pub fn start(passkey: bool) -> Result<(), EspError> {
     // stack is down; ble_hs_cfg is NimBLE's global configuration, set
     // before the host task starts; the service table is 'static.
     unsafe {
+        // The controller logs the board's full Bluetooth address at INFO
+        // ("Bluetooth MAC: …", tag BLE_INIT); keep that tag to warnings.
+        // Our own line names only the advertised suffix.
+        sys::esp_log_level_set(c"BLE_INIT".as_ptr(), sys::esp_log_level_t_ESP_LOG_WARN);
         esp!(sys::nimble_port_init())?;
         let cfg = &mut *ptr::addr_of_mut!(sys::ble_hs_cfg);
         cfg.sync_cb = Some(on_sync);
@@ -195,7 +207,33 @@ pub fn start(passkey: bool) -> Result<(), EspError> {
             return esp!(sys::ESP_FAIL);
         }
         sys::ble_svc_gap_device_name_set(name().as_ptr());
-        sys::nimble_port_freertos_init(Some(host_task));
+    }
+    // The host task, with its stack in PSRAM rather than the internal RAM
+    // nimble_port_freertos_init would take (4 KiB). Same core and priority
+    // as ESP-IDF's own (core 0, configMAX_PRIORITIES - 4). It never touches
+    // flash: no bonds or CCCDs are stored.
+    let host = spawn(
+        ThreadSpec {
+            name: c"nimble_host",
+            core: Core::Core0,
+            priority: HOST_PRIORITY,
+            // ESP-IDF's 4 KiB for the C stack, plus the Rust thread's own
+            // frames; PSRAM is plentiful.
+            stack: 6 * 1024,
+            stack_in: StackIn::Psram,
+        },
+        // SAFETY: the host loop NimBLE expects; it returns once
+        // nimble_port_stop has been processed.
+        || unsafe { sys::nimble_port_run() },
+    );
+    match host {
+        Ok(h) => *HOST.lock().unwrap_or_else(|e| e.into_inner()) = Some(h),
+        Err(e) => {
+            warn!("onboard: NimBLE host thread did not start: {e:#}");
+            // SAFETY: the host never ran; undo nimble_port_init.
+            let _ = unsafe { sys::nimble_port_deinit() };
+            return esp!(sys::ESP_FAIL);
+        }
     }
     RUNNING.store(true, Ordering::Relaxed);
     Ok(())
@@ -213,6 +251,11 @@ pub fn stop() {
         sys::ble_gap_adv_stop();
         let rc = sys::nimble_port_stop();
         if rc == 0 {
+            // nimble_port_run has returned; let the thread end and free
+            // its stack before the controller goes.
+            if let Some(h) = HOST.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                let _ = h.join();
+            }
             if let Err(e) = esp!(sys::nimble_port_deinit()) {
                 warn!("onboard: Bluetooth de-init failed: {e}");
             }
@@ -221,15 +264,6 @@ pub fn stop() {
         }
     }
     RUNNING.store(false, Ordering::Relaxed);
-}
-
-unsafe extern "C" fn host_task(_: *mut c_void) {
-    // SAFETY: the host task NimBLE expects: run until stopped, then delete
-    // this task.
-    unsafe {
-        sys::nimble_port_run();
-        sys::nimble_port_freertos_deinit();
-    }
 }
 
 unsafe extern "C" fn on_sync() {

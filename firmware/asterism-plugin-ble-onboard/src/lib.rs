@@ -9,8 +9,9 @@
 //!
 //! - [`nimble`]: the GATT server and GAP events;
 //! - [`store`]: reading the configuration from NVS and committing a plan;
-//! - an `onboard` thread (core 0, low priority, 6 KB stack in internal RAM
-//!   because it writes flash) that runs only while a window is open: it
+//! - an `onboard` thread (core 0, low priority, 6 KB stack in PSRAM) that
+//!   runs only while a window is open (what touches flash, it hands to a
+//!   short-lived `onboard-io` thread with an internal-RAM stack): it
 //!   runs the state machine's clock, follows Wi-Fi and registration for
 //!   the Status characteristic, and carries out the machine's actions:
 //!   start and stop Bluetooth, show the passkey, write to flash, restart.
@@ -178,17 +179,44 @@ fn spawn_worker(ctx: Arc<Ctx>) {
             name: c"onboard",
             core: Core::Core0,
             priority: 3,
-            // Internal RAM: this thread writes NVS (flash), which a task
-            // with its stack in PSRAM must not do. It also runs
-            // nimble_port_init and _deinit. Only while a window is open.
+            // PSRAM: the window's whole life. What touches flash (NVS,
+            // Bluetooth start and stop, the restart) runs on a short-lived
+            // internal-RAM thread instead ([`on_internal_stack`]).
             stack: 6 * 1024,
-            stack_in: StackIn::Internal,
+            stack_in: StackIn::Psram,
         },
         move || Worker { ctx, last_facts: 0 }.run(),
     );
     if let Err(e) = r {
         warn!("onboard: could not start the onboarding thread: {e:#}");
         WORKER_RUNNING.store(false, Ordering::Release);
+    }
+}
+
+/// Runs `f` on a short-lived thread whose stack is in internal RAM and
+/// waits for it. A task with its stack in PSRAM must not write or read
+/// flash (NVS), and Bluetooth start and stop may (PHY calibration); this
+/// keeps the internal stack to the moments that need it instead of the
+/// whole window. `None` if the thread could not start.
+fn on_internal_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let h = spawn(
+        ThreadSpec {
+            name: c"onboard-io",
+            core: Core::Core0,
+            priority: 3,
+            // The whole onboard thread used at most 2.7 KB of 6 KB on the
+            // E290 with Bluetooth start and stop on it.
+            stack: 6 * 1024,
+            stack_in: StackIn::Internal,
+        },
+        f,
+    );
+    match h {
+        Ok(h) => h.join().ok(),
+        Err(e) => {
+            warn!("onboard: could not start a flash thread: {e:#}");
+            None
+        }
     }
 }
 
@@ -484,20 +512,23 @@ impl Worker {
     fn carry_out(&mut self, a: Action) {
         match a {
             Action::StartBle => {
-                if let Ok(stored) = store::read(&self.ctx.nvs) {
+                let nvs = self.ctx.nvs.clone();
+                if let Some(Ok(stored)) = on_internal_stack(move || store::read(&nvs)) {
                     with_shared(|s| s.machine.set_stored(stored));
                 }
                 sys::log_heap("onboard: before Bluetooth");
-                match nimble::start(self.ctx.pairing == Pairing::Passkey) {
-                    Ok(()) => {
+                let passkey = self.ctx.pairing == Pairing::Passkey;
+                match on_internal_stack(move || nimble::start(passkey).map_err(|e| e.to_string())) {
+                    Some(Ok(())) => {
                         info!("onboard: window open, Bluetooth on");
                         sys::log_heap("onboard: Bluetooth on");
                     }
-                    Err(e) => warn!("onboard: Bluetooth did not start: {e}"),
+                    Some(Err(e)) => warn!("onboard: Bluetooth did not start: {e}"),
+                    None => warn!("onboard: Bluetooth did not start"),
                 }
             }
             Action::StopBle => {
-                nimble::stop();
+                on_internal_stack(nimble::stop);
                 info!("onboard: window closed, Bluetooth off and de-initialised");
                 sys::log_heap("onboard: Bluetooth off");
                 // SAFETY: a null handle means the calling task.
@@ -519,12 +550,16 @@ impl Worker {
             }
             Action::Commit(plan) => {
                 info!("onboard: apply: writing {:?}", plan.writes);
-                let ok = match store::commit(&self.ctx.nvs, &plan) {
-                    Ok(()) => true,
-                    Err(e) => {
+                let nvs = self.ctx.nvs.clone();
+                let ok = match on_internal_stack(move || {
+                    store::commit(&nvs, &plan).map_err(|e| e.to_string())
+                }) {
+                    Some(Ok(())) => true,
+                    Some(Err(e)) => {
                         warn!("onboard: apply failed: {e}");
                         false
                     }
+                    None => false,
                 };
                 with_shared(|s| s.machine.commit_done(now_ms(), ok));
                 if ok {
@@ -544,6 +579,9 @@ impl Worker {
             Action::Restart => {
                 info!("onboard: restarting with the new settings");
                 std::thread::sleep(Duration::from_millis(200));
+                // Shutdown handlers may write flash (Wi-Fi state).
+                on_internal_stack(|| -> () { esp_idf_svc::hal::reset::restart() });
+                // Only if that thread could not start.
                 esp_idf_svc::hal::reset::restart();
             }
         }

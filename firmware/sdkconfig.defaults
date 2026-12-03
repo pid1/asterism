@@ -165,6 +165,19 @@ CONFIG_BT_NIMBLE_SM_SC_ONLY=1
 CONFIG_BT_NIMBLE_NVS_PERSIST=n
 CONFIG_BT_NIMBLE_MAX_BONDS=1
 CONFIG_BT_NIMBLE_MAX_CCCDS=1
+# Bluetooth 5 features off (extended and periodic advertising, 2M and coded
+# PHY): legacy advertising on the 1M PHY is all onboarding uses, and the
+# controller then sets up no extended-advertising state (internal RAM).
+CONFIG_BT_NIMBLE_50_FEATURE_SUPPORT=n
+# Host features a peripheral that keeps no bonds does not use: connection
+# re-attempts (central), a 12-entry filter accept list, signed writes, and
+# the sample Proximity, Alert Notification and Current Time services.
+CONFIG_BT_NIMBLE_ENABLE_CONN_REATTEMPT=n
+CONFIG_BT_NIMBLE_WHITELIST_SIZE=1
+CONFIG_BT_NIMBLE_SM_SIGN_CNT=n
+CONFIG_BT_NIMBLE_PROX_SERVICE=n
+CONFIG_BT_NIMBLE_ANS_SERVICE=n
+CONFIG_BT_NIMBLE_CTS_SERVICE=n
 # NimBLE's INFO lines describe GATT procedures; warnings and errors only.
 CONFIG_BT_NIMBLE_LOG_LEVEL_WARNING=y
 # Coexistence with Wi-Fi: ESP-IDF's software arbitration, required when both
