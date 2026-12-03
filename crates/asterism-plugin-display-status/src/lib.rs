@@ -36,7 +36,7 @@ use alloc::vec::Vec;
 use asterism_core::{LegKind, LegRole, StatusSnapshot};
 
 pub use framebuffer::Framebuffer;
-pub use policy::{RefreshKind, RefreshPolicy};
+pub use policy::{RefreshKind, RefreshPolicy, Urgency};
 pub use render::render;
 
 /// How the node stands with AllStarLink's registration server.
@@ -174,14 +174,18 @@ impl StatusDisplay {
             }
         }
         let frame = render(status, self.last_heard.as_deref());
-        // Another kind of screen (the passkey appearing or going, the node
-        // coming online) is shown promptly; changes within one wait for
-        // the full-refresh rate limit (see `policy`).
+        // Another kind of screen (the node coming online, Wi-Fi lost) is
+        // shown within 5 s; changes within one wait for the rate limit
+        // (see `policy`).
         let screen = core::mem::discriminant(&status.state);
-        let urgent = self.shown_kind != Some(screen);
+        let urgency = if self.shown_kind != Some(screen) {
+            Urgency::NewScreen
+        } else {
+            Urgency::Normal
+        };
         let kind = self
             .policy
-            .decide_urgent(now_ms, &frame, status.keyed(), urgent)?;
+            .decide_with(now_ms, &frame, status.keyed(), urgency)?;
         self.shown_kind = Some(screen);
         self.policy.shown().map(|f| (kind, f))
     }

@@ -9,11 +9,12 @@
 //!   the panel's SPI traffic and power draw never coincide with audio;
 //! - at most one refresh every [`MIN_INTERVAL_MS`]; with full refreshes
 //!   only, at most one every [`FULL_ONLY_MIN_INTERVAL_MS`] unless the
-//!   refresh is urgent ([`RefreshPolicy::decide_urgent`]: the screen
-//!   changes to another kind of screen, such as the node coming
-//!   online or Wi-Fi being lost), so a busy node does
-//!   not flash the panel every few seconds. Meanwhile the panel keeps
-//!   showing the last frame; the newest one is shown at the next refresh;
+//!   refresh is urgent ([`Urgency::NewScreen`]: another kind of screen,
+//!   such as the node coming online or Wi-Fi being lost), so a busy node
+//!   does not flash the panel every few seconds; [`Urgency::Immediate`]
+//!   (for a screen the viewer must act on within seconds) waits for no
+//!   interval at all. Meanwhile the panel keeps showing the last frame;
+//!   the newest one is shown at the next refresh;
 //! - the first refresh is full (the panel's contents are unknown);
 //! - **every refresh is full** ([`RefreshPolicy::new`]): on the Heltec
 //!   E290's panel the partial sequence (display mode 2 from the
@@ -40,6 +41,20 @@ pub const FULL_ONLY_MIN_INTERVAL_MS: u64 = 30_000;
 pub const PARTIALS_PER_FULL: u32 = 30;
 /// Longest time between full refreshes while partials are on the panel, ms.
 pub const FULL_EVERY_MS: u64 = 30 * 60 * 1000;
+
+/// How soon a change must reach the panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Urgency {
+    /// Within the same kind of screen: at most one refresh every
+    /// [`FULL_ONLY_MIN_INTERVAL_MS`] (full refreshes only) or
+    /// [`MIN_INTERVAL_MS`] (with partial refreshes).
+    Normal,
+    /// Another kind of screen: [`MIN_INTERVAL_MS`].
+    NewScreen,
+    /// A screen someone must act on within seconds (a pairing passkey):
+    /// no minimum interval.
+    Immediate,
+}
 
 /// A refresh to perform.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,19 +103,17 @@ impl RefreshPolicy {
     /// refresh, the caller must perform it: the policy records `frame` as
     /// shown.
     pub fn decide(&mut self, now_ms: u64, frame: &Framebuffer, keyed: bool) -> Option<RefreshKind> {
-        self.decide_urgent(now_ms, frame, keyed, false)
+        self.decide_with(now_ms, frame, keyed, Urgency::Normal)
     }
 
-    /// [`RefreshPolicy::decide`], with `urgent` for a change the viewer is
-    /// waiting for (another kind of screen): with full refreshes only, it
-    /// is held back [`MIN_INTERVAL_MS`] instead of
-    /// [`FULL_ONLY_MIN_INTERVAL_MS`]. Never while keyed either way.
-    pub fn decide_urgent(
+    /// [`RefreshPolicy::decide`] for a change of the given [`Urgency`].
+    /// Never while keyed, whatever the urgency.
+    pub fn decide_with(
         &mut self,
         now_ms: u64,
         frame: &Framebuffer,
         keyed: bool,
-        urgent: bool,
+        urgency: Urgency,
     ) -> Option<RefreshKind> {
         if keyed {
             return None;
@@ -109,10 +122,11 @@ impl RefreshPolicy {
             self.record(now_ms, frame, RefreshKind::Full);
             return Some(RefreshKind::Full);
         };
-        let interval = if self.partial || urgent {
-            MIN_INTERVAL_MS
-        } else {
-            FULL_ONLY_MIN_INTERVAL_MS
+        let interval = match urgency {
+            Urgency::Immediate => 0,
+            Urgency::NewScreen => MIN_INTERVAL_MS,
+            Urgency::Normal if self.partial => MIN_INTERVAL_MS,
+            Urgency::Normal => FULL_ONLY_MIN_INTERVAL_MS,
         };
         if now_ms.saturating_sub(last) < interval {
             return None;
@@ -187,6 +201,24 @@ mod tests {
     }
 
     #[test]
+    fn an_immediate_change_waits_for_no_interval_but_not_while_keyed() {
+        let mut p = RefreshPolicy::new();
+        assert_eq!(p.decide(0, &frame(0), false), Some(RefreshKind::Full));
+        // 1 ms after a refresh, and again 1 ms later (the passkey going).
+        assert_eq!(
+            p.decide_with(1, &frame(1), false, Urgency::Immediate),
+            Some(RefreshKind::Full)
+        );
+        assert_eq!(
+            p.decide_with(2, &frame(2), false, Urgency::Immediate),
+            Some(RefreshKind::Full)
+        );
+        assert_eq!(p.decide_with(3, &frame(3), true, Urgency::Immediate), None);
+        // Unchanged: nothing to do.
+        assert_eq!(p.decide_with(4, &frame(2), false, Urgency::Immediate), None);
+    }
+
+    #[test]
     fn full_only_rate_limit_and_urgent_changes() {
         let mut p = RefreshPolicy::new();
         assert_eq!(p.decide(0, &frame(0), false), Some(RefreshKind::Full));
@@ -204,15 +236,20 @@ mod tests {
         // keyed.
         let t = FULL_ONLY_MIN_INTERVAL_MS;
         assert_eq!(
-            p.decide_urgent(t + MIN_INTERVAL_MS - 1, &frame(2), false, true),
+            p.decide_with(
+                t + MIN_INTERVAL_MS - 1,
+                &frame(2),
+                false,
+                Urgency::NewScreen
+            ),
             None
         );
         assert_eq!(
-            p.decide_urgent(t + MIN_INTERVAL_MS, &frame(2), true, true),
+            p.decide_with(t + MIN_INTERVAL_MS, &frame(2), true, Urgency::NewScreen),
             None
         );
         assert_eq!(
-            p.decide_urgent(t + MIN_INTERVAL_MS, &frame(2), false, true),
+            p.decide_with(t + MIN_INTERVAL_MS, &frame(2), false, Urgency::NewScreen),
             Some(RefreshKind::Full)
         );
         // With partial refreshes on, urgency changes nothing.
