@@ -9,11 +9,17 @@
 //!   the panel's SPI traffic and power draw never coincide with audio;
 //! - at most one refresh every [`MIN_INTERVAL_MS`];
 //! - the first refresh is full (the panel's contents are unknown);
-//! - a full refresh instead of the next partial after
-//!   [`PARTIALS_PER_FULL`] partials, or once [`FULL_EVERY_MS`] has passed
-//!   since the last full one; and a full refresh on its own once
-//!   [`FULL_EVERY_MS`] has passed with partials on the panel, even if
-//!   nothing changed, to clear ghosting.
+//! - **every refresh is full** ([`RefreshPolicy::new`]): on the Heltec
+//!   E290's panel the partial sequence (display mode 2 from the
+//!   controller's OTP) runs its 240 ms waveform but changes nothing on the
+//!   glass, as the owner saw on 2026-12-02 (a passkey never appeared).
+//!   Partial refreshes stay off until one is seen to work by eye;
+//! - with partial refreshes on ([`RefreshPolicy::with_partial`], for a
+//!   panel where they are verified): a full refresh instead of the next
+//!   partial after [`PARTIALS_PER_FULL`] partials, or once
+//!   [`FULL_EVERY_MS`] has passed since the last full one; and a full
+//!   refresh on its own once [`FULL_EVERY_MS`] has passed with partials on
+//!   the panel, even if nothing changed, to clear ghosting.
 
 use crate::Framebuffer;
 
@@ -38,6 +44,8 @@ pub enum RefreshKind {
 /// The refresh state of one panel.
 #[derive(Debug, Clone, Default)]
 pub struct RefreshPolicy {
+    /// Partial refreshes allowed (off by default: see the module notes).
+    partial: bool,
     shown: Option<Framebuffer>,
     last_refresh_ms: Option<u64>,
     last_full_ms: u64,
@@ -45,9 +53,18 @@ pub struct RefreshPolicy {
 }
 
 impl RefreshPolicy {
-    /// A panel whose contents are unknown.
+    /// A panel whose contents are unknown; every refresh full.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The same, allowing partial refreshes between full ones. Only for a
+    /// panel where a partial refresh has been seen to change the glass.
+    pub fn with_partial() -> Self {
+        RefreshPolicy {
+            partial: true,
+            ..Self::default()
+        }
     }
 
     /// The frame last handed out for display, if any.
@@ -73,7 +90,7 @@ impl RefreshPolicy {
         let changed = self.shown.as_ref() != Some(frame);
         let full_due = now_ms.saturating_sub(self.last_full_ms) >= FULL_EVERY_MS;
         let kind = if changed {
-            if self.partials_since_full >= PARTIALS_PER_FULL || full_due {
+            if !self.partial || self.partials_since_full >= PARTIALS_PER_FULL || full_due {
                 RefreshKind::Full
             } else {
                 RefreshKind::Partial
@@ -117,8 +134,34 @@ mod tests {
     }
 
     #[test]
-    fn first_refresh_is_full_then_only_on_change() {
+    fn by_default_every_refresh_is_full() {
         let mut p = RefreshPolicy::new();
+        let mut t = 0;
+        assert_eq!(p.decide(t, &frame(0), false), Some(RefreshKind::Full));
+        for n in 1..=40 {
+            t += MIN_INTERVAL_MS;
+            assert_eq!(
+                p.decide(t, &frame(n), false),
+                Some(RefreshKind::Full),
+                "{n}"
+            );
+        }
+        // Still only on change, never while keyed, at most every 5 s.
+        assert_eq!(p.decide(t + MIN_INTERVAL_MS, &frame(40), false), None);
+        assert_eq!(p.decide(t + 2 * MIN_INTERVAL_MS, &frame(41), true), None);
+        assert_eq!(
+            p.decide(t + 2 * MIN_INTERVAL_MS + 1, &frame(41), false),
+            Some(RefreshKind::Full)
+        );
+        assert_eq!(
+            p.decide(t + 2 * MIN_INTERVAL_MS + 2, &frame(42), false),
+            None
+        );
+    }
+
+    #[test]
+    fn first_refresh_is_full_then_only_on_change() {
+        let mut p = RefreshPolicy::with_partial();
         assert_eq!(p.decide(0, &frame(1), false), Some(RefreshKind::Full));
         assert_eq!(p.decide(10_000, &frame(1), false), None);
         assert_eq!(
@@ -131,7 +174,7 @@ mod tests {
 
     #[test]
     fn first_refresh_is_full_even_at_time_zero_with_a_blank_frame() {
-        let mut p = RefreshPolicy::new();
+        let mut p = RefreshPolicy::with_partial();
         assert_eq!(
             p.decide(0, &Framebuffer::new(), false),
             Some(RefreshKind::Full)
@@ -140,7 +183,7 @@ mod tests {
 
     #[test]
     fn at_most_one_refresh_every_five_seconds() {
-        let mut p = RefreshPolicy::new();
+        let mut p = RefreshPolicy::with_partial();
         p.decide(0, &frame(1), false);
         assert_eq!(p.decide(1_000, &frame(2), false), None);
         assert_eq!(p.decide(4_999, &frame(2), false), None);
@@ -160,7 +203,7 @@ mod tests {
 
     #[test]
     fn never_while_keyed() {
-        let mut p = RefreshPolicy::new();
+        let mut p = RefreshPolicy::with_partial();
         // Not even the first refresh.
         assert_eq!(p.decide(0, &frame(1), true), None);
         assert_eq!(p.decide(1_000, &frame(1), false), Some(RefreshKind::Full));
@@ -175,7 +218,7 @@ mod tests {
 
     #[test]
     fn keyed_does_not_hold_back_a_due_full_refresh_forever() {
-        let mut p = RefreshPolicy::new();
+        let mut p = RefreshPolicy::with_partial();
         p.decide(0, &frame(1), false);
         p.decide(10_000, &frame(2), false);
         assert_eq!(p.decide(FULL_EVERY_MS + 1, &frame(2), true), None);
@@ -187,7 +230,7 @@ mod tests {
 
     #[test]
     fn full_after_thirty_partials() {
-        let mut p = RefreshPolicy::new();
+        let mut p = RefreshPolicy::with_partial();
         let mut t = 0;
         assert_eq!(p.decide(t, &frame(0), false), Some(RefreshKind::Full));
         for n in 1..=PARTIALS_PER_FULL {
@@ -206,7 +249,7 @@ mod tests {
 
     #[test]
     fn change_after_thirty_minutes_is_full() {
-        let mut p = RefreshPolicy::new();
+        let mut p = RefreshPolicy::with_partial();
         p.decide(0, &frame(1), false);
         assert_eq!(
             p.decide(FULL_EVERY_MS, &frame(2), false),
@@ -216,7 +259,7 @@ mod tests {
 
     #[test]
     fn idle_panel_with_partials_gets_a_full_refresh_every_thirty_minutes() {
-        let mut p = RefreshPolicy::new();
+        let mut p = RefreshPolicy::with_partial();
         p.decide(0, &frame(1), false);
         p.decide(10_000, &frame(2), false);
         assert_eq!(p.decide(FULL_EVERY_MS - 1, &frame(2), false), None);
@@ -230,7 +273,7 @@ mod tests {
 
     #[test]
     fn idle_panel_after_a_full_refresh_is_left_alone() {
-        let mut p = RefreshPolicy::new();
+        let mut p = RefreshPolicy::with_partial();
         p.decide(0, &frame(1), false);
         for h in 1..24 {
             assert_eq!(p.decide(h * 3_600_000, &frame(1), false), None);

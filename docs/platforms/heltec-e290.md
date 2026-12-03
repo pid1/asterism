@@ -36,7 +36,7 @@ The reference board for Asterism's first version. Firmware crate:
 | Static node table (`nodes`), `dns_domain` | Verified on hardware (outbound and inbound links through a table entry; DNS under another domain) |
 | Same-NAT rule (`allow_same_nat`) | Verified on hardware with the scripted peer (accepted from the LAN when on, refused when off); one router observed |
 | LED heartbeat | Firmware toggles the LED every second; not yet checked by eye |
-| E-ink status screen (`asterism-plugin-display-e290`, `display` feature, off by default) | Driven on hardware 2026-11-30: BUSY timing, full and partial refreshes, frames identical to the host render, deferral while keyed, no tick later than 5 ms. **What the panel shows has not been checked by eye yet** (see [Bring-up results](#bring-up-results-2026-11-30)) |
+| E-ink status screen (`asterism-plugin-display-e290`, `display` feature, off by default) | Driven on hardware 2026-11-30: BUSY timing, full and partial refreshes, frames identical to the host render, deferral while keyed, no tick later than 5 ms. Seen by eye 2026-12-02: full refreshes change the glass; **partial refreshes run (240 ms, BUSY high then low) but change nothing**, so the screen stayed on *Starting* and the Bluetooth passkey never showed. Every refresh is now full; partial refresh stays off until a working partial sequence is seen by eye |
 | SX1262 mesh receive (Meshtastic, MeshCore) | Planned, optional |
 | LAN web UI (`webui`: status page, settings, admin password, export and import) | Verified on hardware 2026-12-01: pages served on the LAN, status polled every 2 s during the soak (figures in the memory section), browsing every page adds about 2 KiB of internal heap and a save plus two password changes about 4 KiB more; admin password hash on the SHA accelerator (20 000 iterations in 1336 ms, so new passwords use 5 000), no watchdog reset; saves refused during calls; 54 of 54 saves accepted while the panel refreshed. Plain HTTP only: **HTTPS is not offered** |
 | Signed updates with rollback (`asterism-plugin-ota-esp32`), from the web UI's firmware page or `ota_url` | Verified on hardware 2026-12: a signed update uploaded from the firmware page, restarted and passed its self-test; rollback after a crashing image, including an install replaced by a second one before the restart; a second install refused while one waits for a restart; the one-shot `ota_url`; no reset with uploads arriving at the same time; a stalled upload dropped by the receive timeout after about 12 s; the check before an upload agreed with the upload in every case tried; 270.1 KiB of internal RAM at the peak of an upload with the display on (`ota` stack 6804 of 12288 B least free); a 1.8 MB upload in about 37 s, during which ticks ran up to 49 ms late (updates run only on an idle node). **Not yet run on hardware:** the automatic-update schedule and fetching a release; that `ota_url` never replaces a pending update (host tests only); the firmware page in a real browser (its requests were driven by a script); the release signing key and release workflow |
@@ -588,6 +588,12 @@ resets the controller, sets 296 gate lines, X-then-Y RAM entry and the RAM
 window, writes both RAMs, runs the OTP waveform (display mode 1, `0x22` =
 `0xF7`, for a full refresh; display mode 2, `0xFF`, for a partial one, with
 the old image in RAM `0x26`) and puts the controller into deep sleep mode 1.
+The refresh policy asks only for full refreshes: the partial sequence runs
+its 240 ms OTP waveform on this panel without changing the glass (by eye,
+2026-12-02), most likely because the panel's OTP holds no usable display
+mode 2 waveform and a partial refresh needs a waveform (LUT) loaded by the
+driver, which this driver does not have. Each refresh logs its kind,
+times, whether BUSY went high and back low, and the scene's `state=`.
 SPI2 runs at 4 MHz without DMA.
 
 What is drawn and when the panel refreshes come from

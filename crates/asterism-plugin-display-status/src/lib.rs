@@ -224,7 +224,8 @@ mod tests {
         let first = render(&online(vec![leg("1999", false)]), None);
         assert!(d.update(10_000, &online(vec![leg("1999", true)])).is_none());
         let (kind, frame) = d.update(11_000, &online(vec![leg("1999", false)])).unwrap();
-        assert_eq!(kind, RefreshKind::Partial);
+        // Full: partial refreshes are off by default (policy module notes).
+        assert_eq!(kind, RefreshKind::Full);
         assert_ne!(frame, &first);
         assert_eq!(
             frame,

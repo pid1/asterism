@@ -131,10 +131,14 @@ Refresh policy (`RefreshPolicy`, unit-tested):
 - redraw only when the rendered frame differs from the one on the panel;
 - never while any leg is keyed: the refresh waits until all are unkeyed;
 - at most one refresh every 5 s;
-- the first refresh after boot is full; after that partial, with a full
-  refresh instead after 30 partials or once 30 minutes have passed since the
-  last full one, and a full refresh on its own after 30 minutes if partials
-  are on the panel, to clear ghosting.
+- **every refresh is full** (about 3.3 s on the E290, with the black and
+  white flash). Partial refreshes are not used: on the E290 the controller
+  runs its partial waveform but the glass does not change (seen on
+  2026-12-02: the running status and the Bluetooth passkey never
+  appeared). They stay off until a partial refresh is seen to work by eye;
+  `RefreshPolicy::with_partial` keeps the rules for that case (a full
+  refresh after 30 partials or 30 minutes, and on its own after 30 minutes
+  if partials are on the panel, to clear ghosting).
 
 The last-heard leg is taken from the snapshots the platform passes in (the
 E290 passes one a second), so a keyup shorter than that can be missed.
