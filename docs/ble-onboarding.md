@@ -22,10 +22,56 @@ work there. Use a native app (Pocket Shack's onboarding is planned) or
 provision over USB ([installation](installation.md)).
 
 Status: implemented in both firmware builds (`asterism-plugin-ble-onboard`
-on NimBLE). **Not yet run on a board**: the profile, validation and state
-machine are unit-tested on the host, and the reference client and setup page
-were run against the fake peripheral, but no Bluetooth radio has been
-involved yet. The hardware checklist is in the pull request that added it.
+on NimBLE); the profile, validation and state machine are unit-tested on
+the host, and the reference client and setup page were run against the fake
+peripheral.
+
+Verified on hardware (E290 with the display, 2026-12-03, with
+`ble_onboard.py` on macOS as the client):
+
+- a scan finds the board (`Asterism-XXXX`); Info reads without pairing and
+  shows no passkey;
+- passkey pairing with LE Secure Connections; a wrong passkey is refused
+  (SMP "confirm value failed"), and the board recovers and advertises
+  again; no bond is kept (a new passkey on every connection);
+- a paired client reads Status and can close the window; a window that
+  times out closes after 300 s and gives back all its memory;
+- a long press opens a window on an idle running node and is refused while
+  a call is up; new calls are refused during a window and accepted after;
+- first-time setup on an erased board: the settings and admin password
+  sent, applied with Bluetooth off, the restart, the window after it, a
+  second pairing and Wi-Fi connected;
+- the admin password set over Bluetooth logs in to the web UI and survives
+  a later `provision`;
+- no passkey digits, Wi-Fi passphrase or admin password in any log or in
+  the client's output;
+- internal RAM within budget (see [Radio and memory](#radio-and-memory)).
+
+Not verified yet:
+
+- a power cut during an apply;
+- the window closing after five failed pairings;
+- the [setup page](setup/index.html) in Chrome (Web Bluetooth);
+- boards without a display (the generic build, the E290 without
+  `display`): Just Works pairing and admission by a button press;
+- `ble_boot_window` on the generic board.
+
+Limits:
+
+- **About 25 seconds to type the passkey.** Pairing gives 30 s from the
+  passkey request, and drawing the passkey on the e-ink screen (a full
+  refresh) takes about 3.3 s of them. Have the board's screen in view
+  before you connect.
+- **The reference client on macOS** needs a Bluetooth usage description
+  from the app it runs under: run it from a terminal app that has one
+  (macOS asks for Bluetooth permission the first time); under an app
+  without one it cannot use Bluetooth.
+
+Known, cosmetic:
+
+- the log has no `onboard: staged node_number` line, though the field is
+  staged and written;
+- the client's list of configured fields leaves out `web_admin_password`.
 
 ## When the board listens
 
@@ -119,7 +165,8 @@ that reads Status or writes before pairing gets ATT error 0x05
 (Insufficient Authentication), which makes the client's stack pair (macOS
 and Android then ask for the passkey). Allow a minute for that first
 protected read: `ble_onboard.py` waits up to 60 s for the person to type
-the passkey.
+the passkey. The board's own limit is shorter: about 25 s from the passkey
+appearing on its screen (see Limits above).
 
 The preferred ATT MTU is 185. Values longer than one write are sent in
 pieces (see Setting), so any MTU works.
@@ -301,7 +348,10 @@ Settings come from the secrets file and, for required ones missing on a new
 board, from prompts (secrets hidden); never from the command line. Pairing
 is left to the operating system: on macOS and Windows it shows a dialog for
 the passkey; on Linux run `bluetoothctl` (with its default agent) in another
-terminal to answer it.
+terminal to answer it. On macOS run it from a terminal app that has
+Bluetooth permission (it needs that app's Bluetooth usage description).
+Have the board's screen in view before you connect: there are about 25
+seconds to type the passkey.
 
 ## Radio and memory
 
@@ -312,8 +362,9 @@ terminal to answer it.
   the usual 20 to 100 ms; once connected it asks for a 50 to 100 ms
   connection interval; the Bluetooth controller and host tasks are pinned to
   core 0 (with Wi-Fi), never core 1 where the node thread runs; and a
-  session moves only a few hundred bytes. Whether audio stays clean with a
-  call up during a window has **not been measured yet** (see the checklist).
+  session moves only a few hundred bytes. A window opens only on an idle
+  node and new calls are refused while it is open (verified on the E290),
+  so Bluetooth and a call never share the radio.
 - **No power saving**: Bluetooth modem sleep is off
   (`CONFIG_BT_CTRL_MODEM_SLEEP=n`), as Wi-Fi's is.
 - **NimBLE minimal**: peripheral only, one connection, no GATT client, no
@@ -325,7 +376,14 @@ terminal to answer it.
   Bluetooth link may stall or drop while flash is being erased (an NVS
   write), which during onboarding means a reconnect.
 - **Static RAM** (from `ram_report.py` on the release ELF): the generic
-  build goes from 128.2 KiB to 132.9 KiB (+4.7 KiB: IRAM +2.4, DRAM +2.2).
+  build went from 128.2 KiB to 132.9 KiB (+4.7 KiB: IRAM +2.4, DRAM +2.2)
+  when onboarding was added. With today's RAM work the E290 with the
+  display is 101.6 KiB.
+- **Measured in the attended session** (E290 with the display, 2026-12-03):
+  the lowest free internal RAM with a window open, over a paired client, a
+  start on a running node, an apply and a stop, was 273.6 to 274.6 KiB in
+  use of the 280 KiB budget; with no window, 264.6 KiB under a link and two
+  clients. The notes below are how it got there.
 - **Heap while a window is open.** Measured on the E290 (2026-12-01, idle
   provisioned node, no client): NimBLE start took 29 KiB internal and
   14 KiB PSRAM, and 35 KiB internal was held while the window was open (the

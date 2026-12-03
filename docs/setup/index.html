@@ -273,7 +273,7 @@
   async function readStatus() { return decodeStatus(await chars.status.readValue()); }
 
   async function attach() {
-    connStatus("wait", "…", "Connecting", "If asked, pair: type the passkey shown on the board's screen.");
+    connStatus("wait", "…", "Connecting", "If asked, pair: type the passkey shown on the board's screen. Have the screen in view: there are about 25 seconds.");
     const server = await device.gatt.connect();
     const svc = await server.getPrimaryService(SERVICE);
     for (const [k, u] of [["info", INFO], ["setting", SETTING], ["control", CONTROL], ["status", STATUS]]) {

@@ -10,7 +10,10 @@ hidden). Values are never taken from the command line and never printed.
 
 Pairing is done by the operating system when the board asks for it: type
 the passkey the board shows into the system dialog (macOS, Windows), or
-run `bluetoothctl` with an agent in another terminal on Linux. On a board
+run `bluetoothctl` with an agent in another terminal on Linux. Have the
+board's screen in view before you connect: there are about 25 seconds to
+type the passkey. On macOS run this from a terminal app that has Bluetooth
+permission (macOS needs the app's Bluetooth usage description). On a board
 without a display, press its button when this tool says so.
 
 Usage:

@@ -5,7 +5,8 @@ image works for everyone. Each board keeps its settings in its own flash, in
 the NVS partition (namespace `asterism`), and reads them at boot. You put them
 there at flash time with `flash` (which ends by provisioning), later with
 `provision` alone, over Bluetooth LE from a phone or laptop
-([Bluetooth onboarding](#bluetooth-onboarding); not yet run on a board),
+([Bluetooth onboarding](#bluetooth-onboarding); verified on the E290 with
+its screen, not yet on boards without a display),
 or from the [web UI](#the-web-ui) on your local network.
 
 ## Security today: read this

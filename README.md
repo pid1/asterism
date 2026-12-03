@@ -79,25 +79,29 @@ Today:
   setting written over USB. An update runs only while no call or link is
   up and refuses new ones until it ends. See [Updates](docs/updates.md).
 
+- **Onboarding over Bluetooth LE** from a phone or laptop: the reference
+  Python client writes Wi-Fi, node settings and the web UI admin password,
+  checked by the board with the same rules as USB provisioning. Bluetooth
+  runs only during a short onboarding window (a new board, or a long press
+  on an idle node's button) and new calls wait until it closes; the E290
+  with its screen pairs by passkey (about 25 seconds to type it). Verified
+  on the E290 with its screen. See
+  [Bluetooth LE onboarding](docs/ble-onboarding.md).
+
 Built but not yet verified on hardware:
 
 - **Automatic updates** (a daily check of the project's releases, off by
   default), **fetching the latest release** from the firmware page, and
   **release-signed images**: the release signing key and the release
   workflow have not run yet.
+- **The Bluetooth setup page** (Web Bluetooth, so Chrome and Edge; not
+  Safari on iPhone) and **Bluetooth onboarding on boards without a
+  display** (Just Works pairing, admitted by a button press).
 
 - **An e-ink status screen** on the E290 (callsign, node number,
   registration, address, links and who was last heard), off by default
   behind the firmware's `display` feature until it has run on a board. See
   [What it looks like](#what-it-looks-like).
-- **Onboarding over Bluetooth LE** from a phone or laptop: a
-  [setup page](docs/setup/index.html) (Web Bluetooth, so Chrome and Edge;
-  not Safari on iPhone) or a Python client writes Wi-Fi and node settings,
-  checked by the board with the same rules as USB provisioning. Bluetooth
-  runs only during a short onboarding window (a new board, or a long press
-  on its button); the E290 with its screen pairs by passkey. Unit-tested
-  and run against a simulated board, not yet on a real radio. See
-  [Bluetooth LE onboarding](docs/ble-onboarding.md).
 
 Planned:
 

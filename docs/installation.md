@@ -131,8 +131,10 @@ password back. Encrypted storage is planned for release builds.
 ## Settings over Bluetooth
 
 Instead of `provision`, a board can take its settings over Bluetooth LE
-([how it works](ble-onboarding.md)). **Not yet run on a board**: until it
-has been, USB provisioning is the tested route.
+([how it works](ble-onboarding.md)). Verified on the E290 with its screen
+using the reference client (`ble_onboard.py`); the setup page in Chrome and
+boards without a display have not been run yet. Have the board's screen in
+view before you connect: there are about 25 seconds to type the passkey.
 
 1. Flash without provisioning (`flash e290 --no-provision`, or a release
    image), or erase the settings. A board without settings advertises as
