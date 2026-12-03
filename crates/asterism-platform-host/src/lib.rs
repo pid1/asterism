@@ -57,6 +57,7 @@ pub mod lookup;
 pub mod pcap;
 pub mod registration;
 pub mod webui;
+pub mod webui_ota;
 
 use lookup::HostLookup;
 
@@ -866,6 +867,7 @@ impl Host {
                 socket.local_addr()?.port(),
                 shared.clone(),
                 opts.log,
+                webui::accounts_from(&cfg.clients),
             )?;
             if opts.log {
                 eprintln!("asterism-host: web UI on http://{addr}/");

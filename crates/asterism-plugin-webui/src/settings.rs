@@ -7,7 +7,7 @@
 //! reads both the same way at boot. Values are checked with the same rules
 //! as `provision` and the firmware's `DeviceConfig::check`.
 //!
-//! Secrets (`wifi_pass`, `node_password`, `test_client_secret`) are
+//! Secrets (`wifi_pass`, `node_password`) are
 //! write-only: this module holds only whether each is set, never its value,
 //! and neither the pages nor an export ever contain one.
 
@@ -54,15 +54,25 @@ pub enum Kind {
     },
     /// NVS u8, one of [`LED_GPIOS`].
     Gpio,
+    /// NVS string, one of these values.
+    Choice(&'static [&'static str]),
+    /// The update service's daily automatic update ([`AUTO_UPDATE`]): not
+    /// an NVS key of this namespace; set through the update service, with
+    /// its gate, and applied at once.
+    AutoUpdate,
 }
+
+/// Name of the automatic-update setting in forms and exports.
+pub const AUTO_UPDATE: &str = "ota_auto_update";
 
 impl Kind {
     /// The NVS type `provision.py` uses for it.
     pub fn nvs_type(self) -> &'static str {
         match self {
-            Kind::Text | Kind::Secret => "string",
+            Kind::Text | Kind::Secret | Kind::Choice(_) => "string",
             Kind::Port => "u16",
             Kind::Flag { .. } | Kind::Gpio => "u8",
+            Kind::AutoUpdate => "",
         }
     }
 }
@@ -76,8 +86,8 @@ pub enum Section {
     Node,
     /// Links and lookups.
     Links,
-    /// The LAN test client.
-    TestClient,
+    /// Audio announcements.
+    Announcements,
     /// Board and web UI.
     Device,
 }
@@ -88,7 +98,7 @@ impl Section {
         Section::WiFi,
         Section::Node,
         Section::Links,
-        Section::TestClient,
+        Section::Announcements,
         Section::Device,
     ];
 
@@ -98,7 +108,7 @@ impl Section {
             Section::WiFi => "Wi-Fi",
             Section::Node => "Node",
             Section::Links => "Links",
-            Section::TestClient => "Test client",
+            Section::Announcements => "Announcements",
             Section::Device => "Device",
         }
     }
@@ -154,22 +164,26 @@ pub const FIELDS: &[Field] = &[
         "Stored; not used yet."),
     field!("link_allowlist", "link_allow", Kind::Text, false, Links, "Link allowlist",
         "Comma-separated node numbers. When set, only these nodes may link, in either direction. Empty: any node."),
+    field!("inbound_allow", "in_allow", Kind::Text, false, Links, "Inbound allow list",
+        "Comma-separated node numbers. When set, only these nodes may link in. Empty: any node that passes the other checks."),
+    field!("inbound_deny", "in_deny", Kind::Text, false, Links, "Inbound deny list",
+        "Comma-separated node numbers that may never link in. Checked before the allow list."),
     field!("nodes", "nodes", Kind::Text, false, Links, "Static node table",
         "Comma-separated node=ip:port entries for your own nodes on this network, at most 16. Consulted before DNS."),
     field!("dns_domain", "dns_domain", Kind::Text, false, Links, "DNS zone for node records",
         "Empty: nodes.allstarlink.org."),
     field!("allow_same_nat", "same_nat", Kind::Flag { default: true }, false, Links, "Same-NAT rule",
         "Accept a link from this network for a node registered at this node's own public address. Any device here could then claim to be such a node."),
-    field!("test_client_user", "test_user", Kind::Text, false, TestClient, "Username",
-        "One MD5 IAX client for testing on this network. Not radio or allstar-public."),
-    field!("test_client_secret", "test_secret", Kind::Secret, false, TestClient, "Secret",
-        "At least 24 random characters. Username and secret go together."),
-    field!("test_may_command", "test_may_cmd", Kind::Flag { default: false }, false, TestClient, "May run DTMF commands",
-        "Lets the test client link and unlink nodes (*1, *2, *3, *70, *76)."),
-    field!("echo_test", "echo_test", Kind::Flag { default: false }, false, TestClient, "Echo test leg",
+    field!("announce", "announce", Kind::Flag { default: true }, false, Announcements, "Announcements",
+        "Spoken (or tones and CW) status for *70 and link changes."),
+    field!("announce_mode", "announce_mode", Kind::Choice(&["local", "all"]), false, Announcements, "Who hears them",
+        "Local: only clients on this node. All: every link too. Empty: local."),
+    field!("echo_test", "echo_test", Kind::Flag { default: false }, false, Device, "Echo test leg",
         "Testing only: a single caller hears itself 1 s after it stops talking."),
     field!("status_led_gpio", "status_led_gpio", Kind::Gpio, false, Device, "Status LED GPIO",
         "Generic build only: the GPIO of a plain status LED. Empty: no LED and no pin touched."),
+    field!("ota_auto_update", "", Kind::AutoUpdate, false, Device, "Automatic updates",
+        "When on, the board asks GitHub (github.com) once a day for a newer release and installs it while no call is up. When off, it never contacts GitHub on its own. Takes effect at once."),
     field!("webui", "webui", Kind::Flag { default: true }, false, Device, "Web UI",
         "This page. Turned off, it stays off until it is turned on again with provision over USB."),
 ];
@@ -296,6 +310,7 @@ impl Settings {
     pub fn flag(&self, name: &str) -> bool {
         match (self.values.get(name), field(name).map(|f| f.kind)) {
             (Some(Value::Flag(b)), _) => *b,
+            (_, Some(Kind::AutoUpdate)) => false,
             (_, Some(Kind::Flag { default })) => default,
             _ => false,
         }
@@ -330,7 +345,7 @@ impl Settings {
     fn diff(&self, next: &Settings) -> Vec<Write> {
         let mut out = Vec::new();
         for f in FIELDS {
-            if f.kind == Kind::Secret {
+            if matches!(f.kind, Kind::Secret | Kind::AutoUpdate) {
                 continue;
             }
             let (a, b) = (self.values.get(f.name), next.values.get(f.name));
@@ -359,7 +374,7 @@ fn split_list(v: &str) -> Vec<&str> {
 
 fn normalise(name: &str, v: &str) -> String {
     match name {
-        "link_allowlist" | "nodes" => split_list(v).join(","),
+        "link_allowlist" | "inbound_allow" | "inbound_deny" | "nodes" => split_list(v).join(","),
         _ => v.trim().to_string(),
     }
 }
@@ -386,22 +401,31 @@ pub fn validate(s: &Settings) -> Vec<Problem> {
     if let Some(Value::Port(0)) = s.get("iax_port") {
         out.push(problem("iax_port", "The port must be 1 to 65535."));
     }
-    let user = s.text("test_client_user");
-    let secret = s.secret("test_client_secret") == SecretState::Set;
-    if user.is_some() != secret {
-        out.push(problem(
-            "test_client_user",
-            "The test client's username and secret go together: set both or neither.",
-        ));
+    // The device's own rules (asterism-device-config, as AccessConfig::read
+    // and the firmware's DeviceConfig::check apply them).
+    for (name, what) in [
+        ("link_allowlist", "The allowlist"),
+        ("inbound_allow", "The inbound allow list"),
+        ("inbound_deny", "The inbound deny list"),
+    ] {
+        if let Some(v) = s.text(name) {
+            if !asterism_device_config::valid_node_list(&asterism_device_config::parse_node_list(v))
+            {
+                let f = field(name).map_or("", |f| f.name);
+                let mut m = String::from(what);
+                m.push_str(" must be comma-separated node numbers.");
+                out.push(Problem {
+                    field: f,
+                    message: m,
+                });
+            }
+        }
     }
-    if matches!(user, Some("radio" | "allstar-public")) {
-        out.push(problem("test_client_user", "The username must not be radio or allstar-public: those belong to node links and web logins."));
-    }
-    if let Some(v) = s.text("link_allowlist") {
-        if !split_list(v).iter().all(|n| is_node_number(n)) {
+    if let Some(m) = s.text("announce_mode") {
+        if asterism_core::announce::Audience::parse(m).is_none() {
             out.push(problem(
-                "link_allowlist",
-                "The allowlist must be comma-separated node numbers.",
+                "announce_mode",
+                "Who hears announcements must be local or all.",
             ));
         }
     }
@@ -446,6 +470,17 @@ pub struct Update {
     pub writes: Vec<Write>,
     /// The settings after them.
     pub next: Settings,
+    /// The automatic update to turn on (`Some(true)`) or off, through the
+    /// update service, when it changes.
+    pub auto_update: Option<bool>,
+}
+
+fn auto_change(current: &Settings, next: &Settings) -> Option<bool> {
+    let (a, b) = (current.get(AUTO_UPDATE), next.get(AUTO_UPDATE));
+    match b {
+        Some(Value::Flag(on)) if a != b => Some(*on),
+        _ => None,
+    }
 }
 
 /// Why a submitted settings form was not stored: its problems, and the
@@ -484,6 +519,17 @@ pub fn from_form(current: &Settings, form: &Form) -> Result<Update, Rejected> {
                 },
             },
             Kind::Flag { .. } => next.set(f.name, Value::Flag(form.has(f.name))),
+            Kind::Choice(_) => match raw.trim() {
+                "" => next.unset(f.name),
+                v => next.set(f.name, Value::Text(v.to_string())),
+            },
+            Kind::AutoUpdate => {
+                // Only where the platform has an update service (the value
+                // is present then).
+                if current.get(f.name).is_some() {
+                    next.set(f.name, Value::Flag(form.has(f.name)));
+                }
+            }
             Kind::Gpio => match raw.trim() {
                 "" => next.unset(f.name),
                 g => match g.parse::<u8>() {
@@ -531,7 +577,12 @@ pub fn from_form(current: &Settings, form: &Form) -> Result<Update, Rejected> {
     }
     let mut writes = current.diff(&next);
     writes.extend(secret_writes);
-    Ok(Update { writes, next })
+    let auto_update = auto_change(current, &next);
+    Ok(Update {
+        writes,
+        next,
+        auto_update,
+    })
 }
 
 fn secret_problem(name: &'static str, v: &str) -> Option<Problem> {
@@ -558,6 +609,12 @@ pub fn export(s: &Settings) -> String {
     for f in FIELDS {
         let value = match (f.kind, s.get(f.name)) {
             (Kind::Secret, _) => continue,
+            (Kind::AutoUpdate, Some(Value::Flag(b))) => Some(if *b {
+                "true".to_string()
+            } else {
+                "false".to_string()
+            }),
+            (Kind::AutoUpdate, _) => None,
             (Kind::Flag { .. }, _) => Some(if s.flag(f.name) {
                 "true".to_string()
             } else {
@@ -634,8 +691,14 @@ pub fn import(current: &Settings, text: &str) -> Result<Update, Vec<Problem>> {
                 }
                 true
             }
-            (Kind::Flag { .. }, json::Value::Bool(b)) => {
+            (Kind::Flag { .. } | Kind::AutoUpdate, json::Value::Bool(b)) => {
                 next.set(f.name, Value::Flag(*b));
+                true
+            }
+            (Kind::Choice(_), json::Value::Str(t)) => {
+                if !t.trim().is_empty() {
+                    next.set(f.name, Value::Text(t.trim().into()));
+                }
                 true
             }
             (Kind::Port, v) => match v.as_u64().and_then(|n| u16::try_from(n).ok()) {
@@ -670,8 +733,13 @@ pub fn import(current: &Settings, text: &str) -> Result<Update, Vec<Problem>> {
     if !problems.is_empty() {
         return Err(problems);
     }
+    // Where there is no update service, the setting is not imported.
+    if current.get(AUTO_UPDATE).is_none() {
+        next.unset(AUTO_UPDATE);
+    }
     Ok(Update {
         writes: current.diff(&next),
+        auto_update: auto_change(current, &next),
         next,
     })
 }
@@ -708,6 +776,7 @@ mod tests {
             ("iax_port", "4569"),
             ("allow_same_nat", "on"),
             ("webui", "on"),
+            ("announce", "on"),
         ]
     }
 
@@ -715,6 +784,11 @@ mod tests {
     fn nvs_keys_fit() {
         for f in FIELDS {
             assert!(f.nvs.len() <= 15, "{}", f.nvs);
+            assert!(
+                !f.nvs.is_empty() || f.kind == Kind::AutoUpdate,
+                "{}",
+                f.name
+            );
         }
         assert!(ADMIN_NVS_KEY.len() <= 15);
         assert!(field(ADMIN_NVS_KEY).is_none());
@@ -797,7 +871,6 @@ mod tests {
             ("dns_domain", "not a domain", "dns_domain"),
             ("status_led_gpio", "3", "status_led_gpio"),
             ("status_led_gpio", "x", "status_led_gpio"),
-            ("test_client_user", "radio", "test_client_user"),
             ("wifi_pass", "short", "wifi_pass"),
         ];
         for (k, v, field) in cases {
@@ -812,7 +885,7 @@ mod tests {
             );
             for p in &r.problems {
                 // Messages name fields, never echo what was typed.
-                if *k != "test_client_user" && v.len() >= 3 {
+                if v.len() >= 3 {
                     assert!(!p.message.contains(v), "{k}: {}", p.message);
                 }
             }
@@ -820,15 +893,63 @@ mod tests {
     }
 
     #[test]
-    fn test_client_user_and_secret_go_together() {
+    fn inbound_lists_and_announcements_use_the_device_rules() {
         let mut f = base_form();
-        f.push(("test_client_user", "example-client"));
-        assert!(from_form(&example(), &form(&f)).is_err());
-        f.push(("test_client_secret", "example-secret-not-real-0123456789"));
+        f.push(("inbound_allow", "654321 654322"));
+        f.push(("inbound_deny", "1999"));
+        f.push(("announce_mode", "all"));
+        f.retain(|(k, _)| *k != "announce");
         let u = from_form(&example(), &form(&f)).unwrap();
         assert!(u
             .writes
-            .contains(&Write::Str("test_user", "example-client".into())));
+            .contains(&Write::Str("in_allow", "654321,654322".into())));
+        assert!(u.writes.contains(&Write::Str("in_deny", "1999".into())));
+        assert!(u
+            .writes
+            .contains(&Write::Str("announce_mode", "all".into())));
+        assert!(u.writes.contains(&Write::U8("announce", 0)));
+        assert_eq!(u.auto_update, None);
+        for (k, v) in [
+            ("inbound_allow", "12x"),
+            ("inbound_deny", "abc"),
+            ("announce_mode", "everyone"),
+        ] {
+            let mut f = base_form();
+            f.push((k, v));
+            let r = from_form(&example(), &form(&f)).unwrap_err();
+            assert!(r.problems.iter().any(|p| p.field == k), "{k}");
+        }
+        let text = export(&u.next);
+        assert!(text.contains("\"inbound_allow\": \"654321,654322\""));
+        assert!(text.contains("\"announce\": false"));
+        assert!(text.contains("\"announce_mode\": \"all\""));
+        assert!(!text.contains(AUTO_UPDATE), "no update service, no setting");
+        assert_eq!(
+            import(&u.next, &text).unwrap().writes,
+            alloc::vec::Vec::new()
+        );
+    }
+
+    #[test]
+    fn automatic_updates_go_through_the_update_service() {
+        let mut cur = example();
+        cur.set(AUTO_UPDATE, Value::Flag(false));
+        let mut f = base_form();
+        f.push((AUTO_UPDATE, "on"));
+        let u = from_form(&cur, &form(&f)).unwrap();
+        assert_eq!(u.auto_update, Some(true));
+        assert!(
+            u.writes.is_empty(),
+            "never an NVS write here: {:?}",
+            u.writes
+        );
+        let text = export(&u.next);
+        assert!(text.contains("\"ota_auto_update\": true"));
+        let back = import(&cur, &text).unwrap();
+        assert_eq!(back.auto_update, Some(true));
+        // Without an update service the field is ignored.
+        let u = from_form(&example(), &form(&f)).unwrap();
+        assert_eq!(u.auto_update, None);
     }
 
     #[test]
@@ -926,7 +1047,7 @@ mod tests {
                 .find("\n}\n")
                 .map(|e| start + e)
                 .expect("end of KEYS")];
-        for f in FIELDS {
+        for f in FIELDS.iter().filter(|f| f.kind != Kind::AutoUpdate) {
             let line = table
                 .lines()
                 .find(|l| l.trim_start().starts_with(&format!("\"{}\":", f.name)))

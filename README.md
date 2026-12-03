@@ -74,15 +74,17 @@ Today:
 - **Signed updates with rollback.** The board writes an update into its
   second app slot, checks it is signed with the key it was built with, and
   goes back to the old firmware by itself if the new one fails a self-test
-  after boot. Started with a one-shot setting written over USB. An update
-  runs only while no call or link is up and refuses new ones until it
-  ends. See [Updates](docs/updates.md).
+  after boot. Started from the web UI's firmware page (upload, with an
+  admin-only override for unsigned images) or with the one-shot `ota_url`
+  setting written over USB. An update runs only while no call or link is
+  up and refuses new ones until it ends. See [Updates](docs/updates.md).
 
 Built but not yet verified on hardware:
 
 - **Automatic updates** (a daily check of the project's releases, off by
-  default), and **release-signed images**: the release signing key and the
-  release workflow have not run yet.
+  default), **fetching the latest release** from the firmware page, and
+  **release-signed images**: the release signing key and the release
+  workflow have not run yet.
 
 - **An e-ink status screen** on the E290 (callsign, node number,
   registration, address, links and who was last heard), off by default
@@ -96,9 +98,6 @@ Planned:
 - **Encrypted settings storage**, flash encryption and Secure Boot for
   release builds.
 - **Onboards from your phone** over Bluetooth.
-- **Update from the web UI** on your LAN, and the switch for automatic
-  updates (the update code is built; the web UI's firmware page is a
-  placeholder).
 
 ## What it looks like
 

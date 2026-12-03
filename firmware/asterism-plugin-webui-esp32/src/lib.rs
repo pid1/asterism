@@ -29,6 +29,7 @@
 //!   `web_admin_password` or reads it back and keeps it.
 
 mod kdf;
+mod update;
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::{Arc, Mutex};
@@ -38,11 +39,17 @@ use asterism_platform_esp32::config::{DeviceConfig, NAMESPACE};
 use asterism_platform_esp32::maintenance::{self, Activity, Busy};
 use asterism_platform_esp32::sys::{self, StackIn, ThreadSpec};
 use asterism_platform_esp32::StatusFeed;
+use asterism_plugin_ota_esp32::Ota;
+use asterism_plugin_webui::accounts::{Account, Accounts, SecretStatus, Slot};
 use asterism_plugin_webui::settings::{
     Kind, SecretState, Settings, Value, Write, ADMIN_NVS_KEY, FIELDS,
 };
 use asterism_plugin_webui::status::{Registration, StatusView};
-use asterism_plugin_webui::{Backend, Method, Request, StoreError, UiConfig, WebUi, MAX_BODY};
+use asterism_plugin_webui::update::Updater;
+use asterism_plugin_webui::{
+    is_upload, Backend, Method, Request, StoreError, UiConfig, WebUi, MAX_BODY,
+};
+
 use esp_idf_svc::hal::cpu::Core;
 use esp_idf_svc::handle::RawHandle;
 use esp_idf_svc::http::server::{Configuration, EspHttpConnection, EspHttpServer};
@@ -50,6 +57,9 @@ use esp_idf_svc::http::Method as HttpMethod;
 use esp_idf_svc::io::Write as _;
 use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs, NvsDefault};
 use log::{info, warn};
+pub use update::OtaUpdater;
+
+mod upload;
 
 /// Stack of the HTTP server task (in PSRAM). Rendering builds pages on the
 /// heap; the stack holds the parser, one PBKDF2 state and locals.
@@ -63,13 +73,15 @@ const HELPER_STACK: usize = 4 * 1024;
 /// cost 16 KiB of internal heap per page, and a POST twice that (the body
 /// and the page at once). Growing such a buffer (`realloc`) stays above the
 /// limit, so it stays in PSRAM.
-const PSRAM_ALLOC: usize = esp_idf_svc::sys::CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL as usize + 1;
+pub(crate) const PSRAM_ALLOC: usize =
+    esp_idf_svc::sys::CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL as usize + 1;
 const _: () = assert!(PSRAM_ALLOC >= 16 * 1024);
 /// Open client connections at once. With `lru_purge_enable`, a new
-/// connection closes the least recently used one. Kept small: lwIP has 10
-/// sockets in all, and the node, DNS, registration and validation need
-/// theirs.
-const MAX_CONNECTIONS: usize = 3;
+/// connection closes the least recently used one (never one an upload
+/// worker is using). Kept small: lwIP has 10 sockets in all, and the node,
+/// DNS, registration and validation need theirs. Four: an upload, a second
+/// upload being refused, and the pages.
+const MAX_CONNECTIONS: usize = 4;
 
 /// The running web UI. Dropping it stops the server.
 pub struct WebUiServer {
@@ -88,6 +100,7 @@ struct FirmwareBackend {
     callsign: Option<String>,
     iax_port: u16,
     kdf: kdf::BoardKdf,
+    updater: Option<OtaUpdater>,
 }
 
 impl Backend for FirmwareBackend {
@@ -98,6 +111,8 @@ impl Backend for FirmwareBackend {
             registration: Some(Registration::from_state(self.feed.registration().as_ref())),
             lan_address: self.feed.ip().map(|ip| ip.to_string()),
             iax_port: self.iax_port,
+            maintenance: asterism_platform_esp32::maintenance::current()
+                .map(|a| a.describe().to_string()),
             ..StatusView::default()
         };
         match self.feed.snapshot() {
@@ -112,6 +127,10 @@ impl Backend for FirmwareBackend {
 
     fn now_ms(&mut self) -> u64 {
         sys::now_ms()
+    }
+
+    fn updater(&mut self) -> Option<&dyn Updater> {
+        self.updater.as_ref().map(|u| u as &dyn Updater)
     }
 
     fn fill_random(&mut self, buf: &mut [u8]) {
@@ -201,7 +220,9 @@ impl Backend for FirmwareBackend {
 
 /// Runs `f` on a new thread whose stack is in internal RAM (required for
 /// flash operations) and waits for it. `None` if the thread could not run.
-fn on_internal_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+pub(crate) fn on_internal_stack<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
     sys::spawn(
         ThreadSpec {
             name: c"webui-nvs",
@@ -220,6 +241,7 @@ fn on_internal_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) 
 /// What the web UI needs from NVS at start.
 struct Stored {
     settings: Settings,
+    accounts: Accounts,
     admin: Option<String>,
     enabled: bool,
 }
@@ -233,6 +255,7 @@ fn load(nvs: &EspDefaultNvsPartition) -> anyhow::Result<Stored> {
         Err(e) if e.code() == esp_idf_svc::sys::ESP_ERR_NVS_NOT_FOUND => {
             return Ok(Stored {
                 settings,
+                accounts: Accounts::new(),
                 admin: None,
                 enabled: true,
             })
@@ -242,7 +265,8 @@ fn load(nvs: &EspDefaultNvsPartition) -> anyhow::Result<Stored> {
     let mut buf = vec![0u8; 1024];
     for f in FIELDS {
         let v = match f.kind {
-            Kind::Text => store
+            Kind::AutoUpdate => None,
+            Kind::Text | Kind::Choice(_) => store
                 .get_str(f.nvs, &mut buf)?
                 .filter(|s| !s.is_empty())
                 .map(|s| Value::Text(s.to_owned())),
@@ -270,8 +294,35 @@ fn load(nvs: &EspDefaultNvsPartition) -> anyhow::Result<Stored> {
     }
     let admin = store.get_str(ADMIN_NVS_KEY, &mut buf)?.map(str::to_owned);
     let enabled = settings.flag("webui");
+    // Client accounts: the secret is read only to check it with the
+    // device's rule, then the buffer is wiped; only "set" or "unusable"
+    // is kept.
+    let mut accounts = Accounts::new();
+    for slot in Slot::all() {
+        let (uk, sk, ck) = slot.keys();
+        let username = store
+            .get_str(uk, &mut buf)?
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let secret = match store.get_str(sk, &mut buf)? {
+            None | Some("") => SecretStatus::NotSet,
+            Some(v) => match asterism_device_config::secret_problem(v.as_bytes()) {
+                None => SecretStatus::Set,
+                Some(p) => SecretStatus::Unusable(p),
+            },
+        };
+        buf.fill(0);
+        let may_command = store.get_u8(ck)?.unwrap_or(0) != 0;
+        accounts.push(Account {
+            slot,
+            username,
+            secret,
+            may_command,
+        });
+    }
     Ok(Stored {
         settings,
+        accounts,
         admin,
         enabled,
     })
@@ -382,6 +433,14 @@ fn handle(
     let host = req.header("Host").map(str::to_owned);
     let cookie = req.header("Cookie").map(str::to_owned);
     let origin = req.header("Origin").map(str::to_owned);
+    if is_upload(method, &target) {
+        // Served by `upload::entry`, registered before this wildcard.
+        req.into_response(404, None, &[("Connection", "close")])?;
+        if length > 0 {
+            end_unread(raw);
+        }
+        return Ok(());
+    }
     if length > MAX_BODY {
         req.into_response(
             413,
@@ -446,6 +505,7 @@ pub fn start(
     cfg: &DeviceConfig,
     feed: StatusFeed,
     board: &'static str,
+    ota: Option<Ota>,
 ) -> anyhow::Result<Option<WebUiServer>> {
     let stored = load(nvs)?;
     if !stored.enabled {
@@ -466,7 +526,8 @@ pub fn start(
         },
         stored.settings,
         stored.admin.as_deref(),
-    );
+    )
+    .with_accounts(stored.accounts);
     let state = Arc::new(Mutex::new(State {
         ui,
         backend: FirmwareBackend {
@@ -476,6 +537,7 @@ pub fn start(
             callsign: cfg.callsign.clone(),
             iax_port: cfg.iax_port,
             kdf,
+            updater: ota.map(|ota| OtaUpdater { ota }),
         },
     }));
     let conf = Configuration {
@@ -484,13 +546,27 @@ pub fn start(
         task_caps: esp_idf_svc::sys::MALLOC_CAP_SPIRAM | esp_idf_svc::sys::MALLOC_CAP_8BIT,
         stack_size: SERVER_STACK,
         max_open_sockets: MAX_CONNECTIONS,
-        max_uri_handlers: 3,
+        max_uri_handlers: 4,
         max_resp_headers: 12,
         lru_purge_enable: true,
         uri_match_wildcard: true,
         ..Configuration::default()
     };
     let mut server = EspHttpServer::new(&conf)?;
+    // The upload route first (handlers match in registration order): a raw
+    // handler that passes the request to a worker (see `upload`).
+    let uri = esp_idf_svc::sys::httpd_uri_t {
+        uri: upload::PATH.as_ptr(),
+        method: esp_idf_svc::sys::http_method_HTTP_POST,
+        handler: Some(upload::entry),
+        // The server lives as long as the firmware: this reference is
+        // never released.
+        user_ctx: Arc::into_raw(state.clone()) as *mut core::ffi::c_void,
+    };
+    // SAFETY: the server handle is live; ESP-IDF copies the descriptor.
+    esp_idf_svc::sys::esp!(unsafe {
+        esp_idf_svc::sys::httpd_register_uri_handler(server.handle(), &uri)
+    })?;
     for method in [HttpMethod::Get, HttpMethod::Post, HttpMethod::Head] {
         let st = state.clone();
         server.fn_handler("/*", method, move |req| handle(&st, req))?;

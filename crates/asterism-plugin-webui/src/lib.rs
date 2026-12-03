@@ -26,7 +26,7 @@
 //!   and no response contains one; forms show "set" or "not set".
 //! - **The default password** (`asterism`) works, and every page carries a
 //!   warning until it is changed. While it is the default, firmware update
-//!   and any unsigned-image override are unavailable ([`WebUi::update_gate`]).
+//!   and any unsigned-image override are unavailable ([`WebUi::gate`], shared with the update service).
 //!
 //! Client accounts (issue #27) are not part of this crate yet: look for
 //! "EXTENSION POINT" in [`html`] and here.
@@ -37,6 +37,7 @@
 
 extern crate alloc;
 
+pub mod accounts;
 pub mod assets;
 pub mod form;
 pub mod html;
@@ -45,17 +46,20 @@ pub mod password;
 pub mod session;
 pub mod settings;
 pub mod status;
+pub mod update;
 
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::net::IpAddr;
 
+use crate::accounts::{AccountError, Accounts, NewSecret, Slot};
 use crate::form::{cookie, split_target, Form};
-use crate::html::{Chrome, Nav, PasswordNotice, SettingsNotice};
+use crate::html::{AccountsNotice, Chrome, Nav, PasswordNotice, SettingsNotice};
 use crate::password::{ct_eq, PasswordRecord, SALT_LEN};
 use crate::session::{csrf_ok, token_hex, LoginLimiter, SessionRef, Sessions, Token, TOKEN_BYTES};
 use crate::settings::{Settings, Write, ADMIN_NVS_KEY};
 use crate::status::StatusView;
+use crate::update::{Gate, Options, UpdateError, Updater, UploadGrant, UploadOutcome};
 
 pub use crate::settings::Write as StoreWrite;
 
@@ -165,6 +169,8 @@ pub fn reason(status: u16) -> &'static str {
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        409 => "Conflict",
+        411 => "Length Required",
         413 => "Content Too Large",
         429 => "Too Many Requests",
         500 => "Internal Server Error",
@@ -204,6 +210,11 @@ pub trait Backend {
     fn kdf(&self) -> &dyn password::Kdf {
         &password::SoftKdf
     }
+
+    /// The firmware update service, if this platform has one.
+    fn updater(&mut self) -> Option<&dyn Updater> {
+        None
+    }
 }
 
 /// Fixed facts about the platform.
@@ -224,17 +235,6 @@ pub struct UiConfig {
     /// sets just over that. Every page fits (`tests/budget.rs`), so a page
     /// is one allocation that never grows.
     pub page_capacity: usize,
-}
-
-/// Whether firmware update (and any unsigned-image override) is available.
-/// The OTA pages call [`WebUi::update_gate`] before anything else.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UpdateGate {
-    /// The admin password has been changed.
-    Allowed,
-    /// The admin password is still the default: no firmware update and no
-    /// unsigned-image override.
-    DefaultPassword,
 }
 
 /// The stored admin password.
@@ -270,6 +270,7 @@ pub struct UiStats {
 pub struct WebUi {
     cfg: UiConfig,
     settings: Settings,
+    accounts: Accounts,
     admin: Admin,
     sessions: Sessions,
     limiter: LoginLimiter,
@@ -291,6 +292,7 @@ impl WebUi {
         WebUi {
             cfg,
             settings,
+            accounts: Accounts::new(),
             admin,
             sessions: Sessions::new(),
             limiter: LoginLimiter::new(),
@@ -304,12 +306,33 @@ impl WebUi {
         matches!(self.admin, Admin::Default)
     }
 
-    /// The gate for firmware update and the unsigned-image override.
-    pub fn update_gate(&self) -> UpdateGate {
-        match self.admin {
-            Admin::Set(_) => UpdateGate::Allowed,
-            Admin::Default | Admin::Unreadable => UpdateGate::DefaultPassword,
+    /// The one gate for firmware update, the unsigned-image override and
+    /// the auto-update setting, as the update service expects it
+    /// ([`asterism_plugin_ota::authorize`]): `logged_in` is whether the
+    /// request has an admin session; an unreadable stored password counts
+    /// as the default (the gate stays closed).
+    pub fn gate(&self, logged_in: bool) -> Gate {
+        Gate {
+            admin_logged_in: logged_in,
+            admin_password_is_default: !matches!(self.admin, Admin::Set(_)),
         }
+    }
+
+    /// True when firmware updates are unlocked for a logged-in admin (the
+    /// admin password has been changed).
+    pub fn updates_unlocked(&self) -> bool {
+        asterism_plugin_ota::authorize_settings(self.gate(true)).is_ok()
+    }
+
+    /// Starts with the stored client accounts (secrets as set or not set).
+    pub fn with_accounts(mut self, accounts: Accounts) -> Self {
+        self.accounts = accounts;
+        self
+    }
+
+    /// The client accounts as stored.
+    pub fn accounts(&self) -> &Accounts {
+        &self.accounts
     }
 
     /// The settings as stored.
@@ -329,6 +352,9 @@ impl WebUi {
 
     /// Answers one request.
     pub fn handle(&mut self, req: &Request<'_>, backend: &mut dyn Backend) -> Response {
+        if req.method == Method::Post && split_target(req.target).0 == "/firmware/check" {
+            return self.check_upload(req, backend);
+        }
         if !lan::source_allowed(req.source, self.cfg.allow_loopback) {
             self.stats.refused_source = self.stats.refused_source.saturating_add(1);
             return plain(
@@ -384,8 +410,10 @@ impl WebUi {
             (Method::Post, "/login") => self.login(req, backend, now),
             (
                 _,
-                "/settings" | "/password" | "/firmware" | "/config.json" | "/config/import"
-                | "/restart" | "/logout",
+                "/settings" | "/password" | "/firmware" | "/firmware/live" | "/firmware/fetch"
+                | "/firmware/auto" | "/firmware/restart" | "/firmware/upload" | "/config.json"
+                | "/config/import" | "/restart" | "/logout" | "/accounts" | "/accounts/add"
+                | "/accounts/command" | "/accounts/revoke",
             ) => self.route_admin(req, path, session, backend, now),
             (Method::Get, _) => self.message(
                 404,
@@ -570,6 +598,9 @@ impl WebUi {
             _ => None,
         };
         let csrf = token_hex(&s.csrf);
+        if matches!(path, "/settings" | "/config.json" | "/config/import") {
+            self.sync_auto_update(backend);
+        }
         match (req.method, path, form) {
             (Method::Get, "/settings", _) => {
                 self.settings_response(200, &csrf, SettingsNotice::None, None)
@@ -612,12 +643,68 @@ impl WebUi {
             (Method::Post, "/password", Some(form)) => {
                 self.change_password(req.source, &s, &form, backend, now)
             }
-            (Method::Get, "/firmware", _) => {
+            (Method::Get, "/firmware", _) => self.firmware_response(200, &csrf, backend, None),
+            (Method::Get, "/firmware/live", _) => {
+                let status = backend.updater().map(|u| u.status());
                 let mut out = self.buffer();
-                let mut c = self.chrome("Firmware", Nav::Firmware);
-                c.csrf = Some(&csrf);
-                html::firmware_page(&mut out, &c, self.update_gate());
+                html::firmware_state(&mut out, &csrf, status.as_ref());
                 html_response(200, out)
+            }
+            (Method::Post, "/firmware/fetch", Some(form)) => {
+                let gate = self.gate(true);
+                let options = Options {
+                    allow_older: form.has("older"),
+                    allow_unsigned: false,
+                    replace_pending: false,
+                };
+                let r = match backend.updater() {
+                    Some(u) => u.fetch_latest(gate, options),
+                    None => Err(UpdateError::new("this build cannot update itself")),
+                };
+                let notice = match &r {
+                    Ok(()) => Ok("Fetching the latest release. This page shows its progress."),
+                    Err(e) => Err(e.message.as_str()),
+                };
+                let notice = notice.map_err(String::from);
+                self.firmware_response(
+                    if r.is_ok() { 200 } else { 409 },
+                    &csrf,
+                    backend,
+                    Some(notice),
+                )
+            }
+            (Method::Post, "/firmware/auto", Some(form)) => {
+                let on = form.has("auto_update");
+                let r = match backend.updater() {
+                    Some(u) => u.set_auto_update(self.gate(true), on),
+                    None => Err(UpdateError::new("this build cannot update itself")),
+                };
+                let notice = match r {
+                    Ok(()) if on => Ok("Automatic updates are on."),
+                    Ok(()) => Ok("Automatic updates are off."),
+                    Err(e) => Err(e.message),
+                };
+                let status = if notice.is_ok() { 200 } else { 409 };
+                self.firmware_response(status, &csrf, backend, Some(notice))
+            }
+            (Method::Post, "/firmware/restart", Some(_)) => {
+                let r = match backend.updater() {
+                    Some(u) => u.restart(self.gate(true)),
+                    None => Err(UpdateError::new("this build cannot update itself")),
+                };
+                match r {
+                    Ok(()) => {
+                        let mut out = self.buffer();
+                        html::restarting_page(&mut out, &self.chrome("Restarting", Nav::None));
+                        html_response(200, out)
+                    }
+                    Err(e) => self.firmware_response(409, &csrf, backend, Some(Err(e.message))),
+                }
+            }
+            (Method::Post, "/firmware/upload", _) => {
+                // Platforms stream this route through `authorize_upload`;
+                // a buffered body never reaches the update service.
+                plain(400, "Upload with the firmware page.\n")
             }
             (Method::Post, "/restart", Some(_)) if self.cfg.can_restart => {
                 let mut out = self.buffer();
@@ -633,9 +720,94 @@ impl WebUi {
                     .push(("Set-Cookie", clear_cookie(SESSION_COOKIE, "/")));
                 r
             }
-            // EXTENSION POINT (issue #27, client accounts): their routes go
-            // here, behind the same session and CSRF checks, with secrets
-            // stored through `Backend::store` and never sent back.
+            (Method::Get, "/accounts", _) => {
+                self.accounts_response(200, &csrf, AccountsNotice::None)
+            }
+            (Method::Post, "/accounts/add", Some(form)) => {
+                let secret = match form.get("secret_mode") {
+                    Some("typed") => NewSecret::Typed(form.get("secret").unwrap_or("").into()),
+                    _ => NewSecret::Generate,
+                };
+                let mut random = |b: &mut [u8]| backend.fill_random(b);
+                let r = self.accounts.add(
+                    form.get("username").unwrap_or(""),
+                    form.has("may_command"),
+                    secret,
+                    &mut random,
+                );
+                match r {
+                    Err(e) => {
+                        self.accounts_response(400, &csrf, AccountsNotice::Error(e.message()))
+                    }
+                    Ok(change) => {
+                        if let Err(e) = backend.store(&change.writes) {
+                            return self.store_failed(&csrf, e);
+                        }
+                        self.accounts = change.next;
+                        self.restart_needed = true;
+                        let user = form.get("username").unwrap_or("").trim();
+                        match change.shown_once {
+                            Some(secret) => {
+                                let mut out = self.buffer();
+                                let mut c = self.chrome("Account added", Nav::Accounts);
+                                c.csrf = Some(&csrf);
+                                html::account_created_page(&mut out, &c, user, &secret);
+                                html_response(200, out)
+                            }
+                            None => self.accounts_response(
+                                200,
+                                &csrf,
+                                AccountsNotice::Done(
+                                    "Account added. It can log in after the node restarts.",
+                                ),
+                            ),
+                        }
+                    }
+                }
+            }
+            (Method::Post, "/accounts/command", Some(form)) => {
+                let slot = form.get("slot").and_then(Slot::parse);
+                let r = slot.ok_or(AccountError::NotFound).and_then(|s| {
+                    self.accounts
+                        .set_may_command(s, form.get("on") == Some("1"))
+                });
+                self.store_account_change(
+                    &csrf,
+                    r,
+                    "Saved. It applies after the node restarts.",
+                    backend,
+                )
+            }
+            (Method::Post, "/accounts/revoke", Some(form)) => {
+                let Some(slot) = form.get("slot").and_then(Slot::parse) else {
+                    return self.accounts_response(
+                        400,
+                        &csrf,
+                        AccountsNotice::Error(AccountError::NotFound.message()),
+                    );
+                };
+                if form.get("confirm") != Some("1") {
+                    let Some(user) = self.accounts.username(slot).map(String::from) else {
+                        return self.accounts_response(
+                            404,
+                            &csrf,
+                            AccountsNotice::Error(AccountError::NotFound.message()),
+                        );
+                    };
+                    let mut out = self.buffer();
+                    let mut c = self.chrome("Revoke", Nav::Accounts);
+                    c.csrf = Some(&csrf);
+                    html::revoke_confirm_page(&mut out, &c, slot, &user);
+                    return html_response(200, out);
+                }
+                let r = self.accounts.revoke(slot);
+                self.store_account_change(
+                    &csrf,
+                    r,
+                    "Revoked. The account stops working when the node restarts.",
+                    backend,
+                )
+            }
             (Method::Other, ..) => {
                 let mut r = plain(405, "Method not allowed.\n");
                 r.headers.push(("Allow", String::from("GET, POST")));
@@ -668,8 +840,20 @@ impl WebUi {
             notice,
             self.restart_needed,
             self.cfg.can_restart,
+            self.updates_unlocked(),
         );
         html_response(status, out)
+    }
+
+    /// Reads the update service's automatic-update setting into the
+    /// settings (absent when the platform has no update service).
+    fn sync_auto_update(&mut self, backend: &mut dyn Backend) {
+        match backend.updater().map(|u| u.status().auto_update) {
+            Some(on) => self
+                .settings
+                .set(settings::AUTO_UPDATE, settings::Value::Flag(on)),
+            None => self.settings.unset(settings::AUTO_UPDATE),
+        }
     }
 
     fn store_settings(
@@ -678,7 +862,25 @@ impl WebUi {
         u: settings::Update,
         backend: &mut dyn Backend,
     ) -> Response {
+        // The automatic update goes through the update service and its gate,
+        // first: if it is refused, nothing is stored.
+        if let Some(on) = u.auto_update {
+            let r = match backend.updater() {
+                Some(up) => up.set_auto_update(self.gate(true), on),
+                None => Err(update::UpdateError::new("this build cannot update itself")),
+            };
+            if let Err(e) = r {
+                let p = [settings::Problem {
+                    field: settings::AUTO_UPDATE,
+                    message: e.message,
+                }];
+                return self.settings_response(409, csrf, SettingsNotice::Problems(&p), None);
+            }
+            self.settings
+                .set(settings::AUTO_UPDATE, settings::Value::Flag(on));
+        }
         if u.writes.is_empty() {
+            self.settings = u.next;
             return self.settings_response(200, csrf, SettingsNotice::Saved, None);
         }
         match backend.store(&u.writes) {
@@ -692,6 +894,281 @@ impl WebUi {
             }
             Err(StoreError::Busy(why)) => {
                 self.settings_response(503, csrf, SettingsNotice::Busy(why), None)
+            }
+        }
+    }
+
+    fn firmware_response(
+        &self,
+        status: u16,
+        csrf: &str,
+        backend: &mut dyn Backend,
+        notice: Option<Result<&'static str, String>>,
+    ) -> Response {
+        let update = backend.updater().map(|u| u.status());
+        let mut out = self.buffer();
+        let mut c = self.chrome("Firmware", Nav::Firmware);
+        c.csrf = Some(csrf);
+        let notice = notice.as_ref().map(|n| match n {
+            Ok(m) => Ok(*m),
+            Err(e) => Err(e.as_str()),
+        });
+        html::firmware_page(
+            &mut out,
+            &c,
+            self.updates_unlocked(),
+            update.as_ref(),
+            notice,
+        );
+        html_response(status, out)
+    }
+
+    /// Checks an upload to `/firmware/upload` before a byte of its body is
+    /// read: LAN source and `Host`, `Origin`, an admin session, the CSRF
+    /// token (in the query string as `csrf=` or in `X-CSRF-Token`, since
+    /// the body is the image), the gate (admin password changed), the
+    /// confirmations (`older=1`; `unsigned=1` with `confirm_unsigned=1`)
+    /// and the size (`Content-Length`, at most the service's limit). `Err`
+    /// is the response to send instead (JSON).
+    pub fn authorize_upload(
+        &mut self,
+        req: &Request<'_>,
+        csrf_header: Option<&str>,
+        content_length: Option<u64>,
+        backend: &mut dyn Backend,
+    ) -> Result<UploadGrant, Response> {
+        self.authorize_at(
+            req,
+            csrf_header,
+            content_length,
+            backend,
+            "/firmware/upload",
+        )
+    }
+
+    /// The firmware page's preflight (`POST /firmware/check?size=N&...`,
+    /// body: the file's first bytes, CSRF token in the query): every check
+    /// the upload makes before its body ([`WebUi::authorize_upload`]), then
+    /// the update service's decision on those bytes. Answers exactly what the
+    /// upload would (status, message, `needs`), so the page can show a
+    /// refusal or ask for a confirmation before sending the file: a browser
+    /// that is still sending cannot read the upload's own early refusal.
+    /// Advisory: the upload checks everything again.
+    pub fn check_upload(&mut self, req: &Request<'_>, backend: &mut dyn Backend) -> Response {
+        let (_, query) = split_target(req.target);
+        let size = Form::parse(query.as_bytes())
+            .get("size")
+            .and_then(|v| v.parse::<u64>().ok());
+        let grant = match self.authorize_at(req, None, size, backend, "/firmware/check") {
+            Ok(g) => g,
+            Err(r) => return r,
+        };
+        let Some(u) = backend.updater() else {
+            return upload_json(404, false, "This build cannot update itself.", None, None);
+        };
+        match u.check(grant.gate, grant.options, req.body, grant.length) {
+            Ok(v) => {
+                let msg = match &v {
+                    Some(v) => alloc::format!("Ready to install Asterism {v}."),
+                    None => String::from("Ready to install the image."),
+                };
+                upload_json(200, true, &msg, None, v.as_deref())
+            }
+            Err(e) => {
+                let mut msg = String::from("Not installed: ");
+                msg.push_str(&e.message);
+                upload_json(409, false, &msg, e.needs, None)
+            }
+        }
+    }
+
+    fn authorize_at(
+        &mut self,
+        req: &Request<'_>,
+        csrf_header: Option<&str>,
+        content_length: Option<u64>,
+        backend: &mut dyn Backend,
+        route: &str,
+    ) -> Result<UploadGrant, Response> {
+        let refuse = |status: u16, msg: &str| Err(upload_json(status, false, msg, None, None));
+        if !lan::source_allowed(req.source, self.cfg.allow_loopback) {
+            self.stats.refused_source = self.stats.refused_source.saturating_add(1);
+            let mut r = plain(
+                403,
+                "Forbidden: this node's web UI answers only on its local network.\n",
+            );
+            secure(&mut r);
+            return Err(r);
+        }
+        if !lan::host_allowed(req.host) {
+            self.stats.refused_host = self.stats.refused_host.saturating_add(1);
+            return refuse(
+                400,
+                "Open the web UI by the node's IP address or its local name.",
+            );
+        }
+        let (path, query) = split_target(req.target);
+        if req.method != Method::Post || path != route {
+            return refuse(404, "Not found.");
+        }
+        if !lan::origin_allowed(req.origin, req.host) {
+            self.stats.csrf_refused = self.stats.csrf_refused.saturating_add(1);
+            return refuse(
+                403,
+                "This upload was sent from another site, so it was ignored.",
+            );
+        }
+        let now = backend.now_ms();
+        let Some(s) = cookie(req.cookie, SESSION_COOKIE).and_then(|c| self.sessions.find(c, now))
+        else {
+            return refuse(403, "Your session has ended. Log in and try again.");
+        };
+        let q = Form::parse(query.as_bytes());
+        let token = csrf_header.or(q.get("csrf"));
+        if !csrf_ok(&s.csrf, token) {
+            self.stats.csrf_refused = self.stats.csrf_refused.saturating_add(1);
+            return refuse(
+                403,
+                "This page is from an earlier session. Open the firmware page again and retry.",
+            );
+        }
+        let gate = self.gate(true);
+        if let Err(r) = asterism_plugin_ota::authorize(
+            asterism_plugin_ota::Source::Upload,
+            gate,
+            Options::default(),
+        ) {
+            return refuse(403, &alloc::format!("Not installed: {r}."));
+        }
+        let unsigned = q.get("unsigned") == Some("1");
+        if unsigned && q.get("confirm_unsigned") != Some("1") {
+            return refuse(
+                400,
+                "Installing an unsigned image needs its own confirmation.",
+            );
+        }
+        let options = Options {
+            allow_older: q.get("older") == Some("1"),
+            allow_unsigned: unsigned,
+            replace_pending: q.get("replace") == Some("1"),
+        };
+        let Some(status) = backend.updater().map(|u| u.status()) else {
+            return refuse(404, "This build cannot update itself.");
+        };
+        let max = status.max_upload;
+        // One update at a time: refused before the body is read while
+        // another upload or a fetch is running.
+        if matches!(
+            status.phase,
+            update::UpdatePhase::Receiving { .. } | update::UpdatePhase::Checking
+        ) {
+            return refuse(
+                409,
+                "Not installed: an update is already being uploaded or fetched. Wait for it to finish, then try again.",
+            );
+        }
+        // Refused before the body is read: an installed update waiting for
+        // a restart is replaced only on its own confirmation.
+        if matches!(status.phase, update::UpdatePhase::Installed { .. }) && !options.replace_pending
+        {
+            return Err(upload_json(
+                409,
+                false,
+                "Not installed: an update is already installed and waiting for a restart. Restart into it, or confirm that this file should replace it.",
+                Some(update::Needs::ReplacePending),
+                None,
+            ));
+        }
+        let length = match content_length {
+            Some(n) if n > 0 => n,
+            _ => return refuse(411, "The upload has no length."),
+        };
+        if length > max {
+            return refuse(
+                413,
+                &alloc::format!(
+                    "The file is {length} bytes; at most {max} fit in the update slot."
+                ),
+            );
+        }
+        Ok(UploadGrant {
+            gate,
+            options,
+            length,
+        })
+    }
+
+    /// The response to a finished, refused or cancelled upload (JSON for the
+    /// page's script).
+    pub fn upload_response(&self, outcome: &UploadOutcome) -> Response {
+        match outcome {
+            UploadOutcome::Installed(v) => {
+                let msg = match v {
+                    Some(v) => alloc::format!("Installed Asterism {v}. It runs after a restart."),
+                    None => String::from("Installed the image. It runs after a restart."),
+                };
+                upload_json(200, true, &msg, None, v.as_deref())
+            }
+            UploadOutcome::Failed(e) => {
+                let mut msg = String::from("Not installed: ");
+                msg.push_str(&e.message);
+                upload_json(409, false, &msg, e.needs, None)
+            }
+            UploadOutcome::ClientGone => upload_json(
+                400,
+                false,
+                "The upload stopped before the end; nothing was installed.",
+                None,
+                None,
+            ),
+        }
+    }
+
+    /// The accounts page after a refused or failed store.
+    fn store_failed(&self, csrf: &str, e: StoreError) -> Response {
+        match e {
+            StoreError::Failed => self.accounts_response(
+                500,
+                csrf,
+                AccountsNotice::Error(
+                    "the change could not be written to flash. Nothing was changed.",
+                ),
+            ),
+            StoreError::Busy(why) => self.accounts_response(503, csrf, AccountsNotice::Error(why)),
+        }
+    }
+
+    fn accounts_response(&self, status: u16, csrf: &str, notice: AccountsNotice<'_>) -> Response {
+        let mut out = self.buffer();
+        let mut c = self.chrome("Client accounts", Nav::Accounts);
+        c.csrf = Some(csrf);
+        html::accounts_page(
+            &mut out,
+            &c,
+            &self.accounts,
+            notice,
+            self.restart_needed,
+            self.cfg.can_restart,
+        );
+        html_response(status, out)
+    }
+
+    fn store_account_change(
+        &mut self,
+        csrf: &str,
+        change: Result<accounts::AccountChange, AccountError>,
+        done: &'static str,
+        backend: &mut dyn Backend,
+    ) -> Response {
+        match change {
+            Err(e) => self.accounts_response(400, csrf, AccountsNotice::Error(e.message())),
+            Ok(c) => {
+                if let Err(e) = backend.store(&c.writes) {
+                    return self.store_failed(csrf, e);
+                }
+                self.accounts = c.next;
+                self.restart_needed = true;
+                self.accounts_response(200, csrf, AccountsNotice::Done(done))
             }
         }
     }
@@ -783,6 +1260,50 @@ fn clear_cookie(name: &str, path: &str) -> String {
     let mut c = cookie_value(name, "", path);
     c.push_str("; Max-Age=0");
     c
+}
+
+/// True for the route platforms must stream ([`WebUi::authorize_upload`])
+/// instead of buffering its body.
+pub fn is_upload(method: Method, target: &str) -> bool {
+    method == Method::Post && split_target(target).0 == "/firmware/upload"
+}
+
+fn upload_json(
+    status: u16,
+    ok: bool,
+    message: &str,
+    needs: Option<update::Needs>,
+    version: Option<&str>,
+) -> Response {
+    use asterism_plugin_reg_asl_http::json::write_string;
+    let mut b = String::with_capacity(160);
+    b.push_str(if ok {
+        "{\"ok\":true,\"message\":"
+    } else {
+        "{\"ok\":false,\"message\":"
+    });
+    write_string(&mut b, message);
+    b.push_str(",\"needs\":");
+    b.push_str(match needs {
+        Some(update::Needs::Older) => "\"older\"",
+        Some(update::Needs::Unsigned) => "\"unsigned\"",
+        Some(update::Needs::ReplacePending) => "\"replace\"",
+        None => "null",
+    });
+    b.push_str(",\"version\":");
+    match version {
+        Some(v) => write_string(&mut b, v),
+        None => b.push_str("null"),
+    }
+    b.push('}');
+    let mut r = Response {
+        status,
+        content_type: "application/json",
+        headers: Vec::new(),
+        body: Body::Text(b),
+    };
+    secure(&mut r);
+    r
 }
 
 fn plain(status: u16, text: &str) -> Response {

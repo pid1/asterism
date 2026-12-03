@@ -396,10 +396,10 @@ choose one of at least 8 characters.
 
 | Page | Login | What it does |
 |---|---|---|
-| Status (`/`) | no | Registration and the address AllStarLink saw, the node's LAN address and IAX2 port, links with their direction and mode, and the node's counters. No secrets. It updates itself every few seconds while open |
-| Settings | yes | Every setting in the table above. Secrets (Wi-Fi passphrase, node password, test client secret) are write-only: the page shows only whether each is set; leave a field empty to keep it. Also config export and import, and Restart |
+| Status (`/`) | no | Registration and the address AllStarLink saw, the node's LAN address and IAX2 port, links with their direction and mode and each link's jitter buffer (target delay; frames late, lost, concealed and dropped), and the node's counters. When the node started without some of its settings (disabled accounts, refused node lists) a notice says how many, with links to Settings and Accounts. While a firmware update or a Bluetooth onboarding window runs, a notice says the node is not taking new calls or links, and why. No secrets. It updates itself every few seconds while open |
+| Settings | yes | Every setting in the table above except client accounts. Secrets (Wi-Fi passphrase, node password) are write-only: the page shows only whether each is set; leave a field empty to keep it. Also config export and import, and Restart |
 | Password | yes | Change the admin password |
-| Firmware | yes | The running version. Updating from the page is not available yet; while the admin password is the default, the page says updates need it changed first |
+| Firmware | yes | The running version and app slot, the update in progress, install from a file (with progress), fetch the latest release, automatic updates on or off, and the unsigned-image override. While the admin password is the default only the version and state are shown. See [Updates](updates.md#the-web-uis-firmware-page) |
 
 **Settings take effect after a restart.** The node reads its settings when
 it starts, so after saving the page says so and offers **Restart now**
@@ -474,6 +474,14 @@ setting except the secrets; *Import* takes such a file back and leaves the
 stored secrets as they are. The file names its format and schema version
 (`"format": "asterism-config"`, `"version": 1`); a file of another version,
 or one with a secret or an unknown key in it, is refused.
+Client accounts are not in the export (they hold secrets). The export also
+carries `ota_auto_update`, the automatic-update setting, which is not an NVS
+key here: the web UI sets it through the update service, which refuses it
+while the admin password is the default, and it applies at once (every
+other setting applies at the next restart). The node lists
+(`link_allowlist`, `inbound_allow`, `inbound_deny`) and `announce_mode` are
+checked with the same code the board uses at start
+(`asterism-device-config`, `Audience::parse`).
 
 ```json
 {
@@ -506,9 +514,26 @@ Screenshots (`asterism-host`, example data, phone width):
 
 All of them, light and dark, are in [images/webui](images/webui/).
 
-Client accounts are being designed in
-[#27](https://github.com/pid1/asterism/issues/27); the web UI gets a page
-for them then.
+### The Accounts page
+
+**Accounts** lists the [client accounts](#client-accounts) (`cl0` to `cl7`,
+and the test client of earlier provisioning if there is one): each with its
+username, whether it may run DTMF commands, and whether its secret is set
+(never the secret). An account the board disables (no secret, a bad
+username or secret, a duplicate) is marked **Disabled** with the reason.
+
+- **Add an account**: a username and either a random 32-character secret
+  made on the board, shown **once** on the next page with a Copy button
+  ("it will not be shown again"), or a secret you type (24 to 128
+  printable characters, no spaces), which is never shown back. At most 8.
+- **Allow / Stop DTMF commands** for an account.
+- **Revoke**: after a confirmation, the account's keys are erased.
+
+Every account change is stored at once and **takes effect when the node
+restarts** (the page offers Restart now): the node builds its client list
+when it starts. Until then a revoked client can still log in, and a
+connected one stays connected; dropping it at once would need the running
+node to reload its accounts, which it does not do today.
 
 
 ## Checking an image is credential-free
@@ -593,6 +618,7 @@ keys:
 | `[webui] bind`, `port` | `127.0.0.1`, `8080` | Where it listens |
 | `[webui] allow_loopback` | `true` | Also answer `127.0.0.1` (a board never does) |
 | `[webui] import` | unset | A config export to fill the in-memory device settings from |
+| `[webui] ota_public_key` | unset | 64 hex digits: the Ed25519 key the Firmware page's update stand-in accepts packages from (board id `asterism-host`). The stand-in runs the real checks and installs nothing |
 
 On the host, the device settings in the web UI (Wi-Fi, node password, ...)
 are kept in memory and never applied: they exist so the pages can be tried
@@ -633,7 +659,6 @@ checked against ESP-IDF's CA bundle.
 - **Onboarding from Pocket Shack over Bluetooth**: Wi-Fi, callsign, node
   number and node password, written to NVS.
 - **Encrypted NVS, flash encryption and Secure Boot** for release builds.
-- **Firmware update from the web UI** (with the OTA work), and HTTPS for
-  the web UI on boards with the resources for it.
+- **HTTPS** for the web UI on boards with the resources for it.
 - **Spoken announcements**: the voice clips for the phrase bank (the
   partition and `flash-phrases` exist; tones and CW work today).

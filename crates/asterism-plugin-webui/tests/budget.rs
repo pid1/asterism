@@ -6,7 +6,7 @@ use asterism_plugin_webui::assets::{assets_gz_len, ASSET_BUDGET};
 use asterism_plugin_webui::html::{self, Chrome, Nav, PasswordNotice, SettingsNotice};
 use asterism_plugin_webui::settings::{SecretState, Settings, Value};
 use asterism_plugin_webui::status::StatusView;
-use asterism_plugin_webui::UpdateGate;
+use asterism_plugin_webui::update::{UpdatePhase, UpdateStatus};
 
 fn chrome(csrf: Option<&str>) -> Chrome<'_> {
     Chrome {
@@ -42,13 +42,29 @@ fn assets_and_pages_fit_the_budget() {
         SettingsNotice::None,
         true,
         true,
+        true,
     );
     pages.push(("settings", p.len()));
     let mut p = String::new();
     html::password_page(&mut p, &chrome(Some(csrf)), PasswordNotice::None);
     pages.push(("password", p.len()));
     let mut p = String::new();
-    html::firmware_page(&mut p, &chrome(Some(csrf)), UpdateGate::DefaultPassword);
+    let st = UpdateStatus {
+        running_version: "0.1.0".into(),
+        slot: Some("ota_0".into()),
+        board: "esp32s3-generic".into(),
+        key_id: "0123456789abcdef".into(),
+        development_key: true,
+        unconfirmed: false,
+        phase: UpdatePhase::Installed {
+            version: Some("0.2.0".into()),
+        },
+        last_result: Some("updated to 0.1.0; self-test passed".into()),
+        auto_update: false,
+        max_upload: 3 * 1024 * 1024,
+        can_fetch: true,
+    };
+    html::firmware_page(&mut p, &chrome(Some(csrf)), true, Some(&st), None);
     pages.push(("firmware", p.len()));
 
     let assets = assets_gz_len();

@@ -7,10 +7,9 @@ use std::net::IpAddr;
 use asterism_plugin_webui::password::{Kdf, SoftKdf};
 use asterism_plugin_webui::session::{IDLE_MS, MAX_SESSIONS};
 use asterism_plugin_webui::settings::{SecretState, Settings, Value, Write};
-use asterism_plugin_webui::status::{Link, LinkKind, Registration, StatusView};
+use asterism_plugin_webui::status::{Jitter, Link, LinkKind, Registration, StatusView};
 use asterism_plugin_webui::{
-    Backend, Method, Request, Response, StoreError, UiConfig, UpdateGate, WebUi, LOGIN_COOKIE,
-    SESSION_COOKIE,
+    Backend, Method, Request, Response, StoreError, UiConfig, WebUi, LOGIN_COOKIE, SESSION_COOKIE,
 };
 
 /// Known fake secrets, planted in the store; no response may contain them.
@@ -91,9 +90,19 @@ impl Backend for Fake {
                 transceive: true,
                 receiving: true,
                 sending: false,
+                jitter: Some(Jitter {
+                    target_ms: 60,
+                    late: 1,
+                    lost: 2,
+                    concealed: 3,
+                    dropped: 0,
+                }),
             }],
             connecting: vec![],
             counters: Some(Default::default()),
+            config_problems: 2,
+            refusing_new: true,
+            maintenance: Some("a firmware update".into()),
         }
     }
     fn now_ms(&mut self) -> u64 {
@@ -293,6 +302,10 @@ fn status_page_is_open_and_shows_state_with_words() {
     assert!(t.contains("203.0.113.5:4569"));
     assert!(t.contains("654321"));
     assert!(t.contains("Receiving"));
+    assert!(t.contains("Jitter buffer 60 ms \u{00b7} late 1 \u{00b7} lost 2 \u{00b7} concealed 3 \u{00b7} dropped 0"));
+    assert!(t.contains("2 settings not in use"));
+    assert!(t.contains("Not taking new calls or links:</strong> a firmware update is in progress."));
+    assert!(t.contains("href=\"/settings\""));
     assert!(t.contains("transceive"));
     assert!(t.contains("Log in"));
     assert!(t.contains("/app.js"));
@@ -319,7 +332,7 @@ fn every_page_warns_while_the_password_is_the_default() {
 fn login_with_the_default_then_change_the_password() {
     let (mut ui, mut b, mut br) = (ui(None), Fake::new(), Browser::new());
     assert!(ui.is_default_password());
-    assert_eq!(ui.update_gate(), UpdateGate::DefaultPassword);
+    assert!(ui.gate(true).admin_password_is_default);
     let r = br.login(&mut ui, &mut b, "asterism");
     assert_eq!(r.status, 303);
     assert_eq!(r.header("Location"), Some("/settings"));
@@ -338,7 +351,8 @@ fn login_with_the_default_then_change_the_password() {
     assert!(text(&r).contains("Password changed"));
     assert!(!text(&r).contains("still the default"));
     assert!(!ui.is_default_password());
-    assert_eq!(ui.update_gate(), UpdateGate::Allowed);
+    assert!(!ui.gate(true).admin_password_is_default);
+    assert!(ui.updates_unlocked());
     // Stored hashed, never as text.
     let stored = b.get("webui_admin").unwrap().to_string();
     assert!(stored.starts_with("pbkdf2-sha256$"));
@@ -496,7 +510,7 @@ fn every_admin_post_needs_the_session_csrf_token() {
     let (mut ui, mut b, mut br) = (ui(None), Fake::new(), Browser::new());
     br.login(&mut ui, &mut b, "asterism");
     let good = csrf_of(&br.get(&mut ui, &mut b, "/settings"));
-    let form = "wifi_ssid=example-network&node_number=654321&allow_same_nat=on&webui=on&test_client_user=example-client";
+    let form = "wifi_ssid=example-network&node_number=654321&allow_same_nat=on&webui=on&announce=on&test_client_user=example-client";
     for path in [
         "/settings",
         "/password",
@@ -658,11 +672,12 @@ fn dns_rebinding_hosts_are_refused() {
 }
 
 #[test]
-fn firmware_page_is_gated_by_the_default_password() {
+fn firmware_page_without_an_update_service() {
+    // The gate itself is tested in tests/update.rs with an update service.
     let (mut ui, mut b, mut br) = (ui(None), Fake::new(), Browser::new());
     br.login(&mut ui, &mut b, "asterism");
     let r = br.get(&mut ui, &mut b, "/firmware");
-    assert!(text(&r).contains("need the admin password changed first"));
+    assert!(text(&r).contains("cannot update itself"));
     assert!(!text(&r).contains("type=\"file\""));
     let csrf = csrf_of(&br.get(&mut ui, &mut b, "/password"));
     br.post(
@@ -673,13 +688,13 @@ fn firmware_page_is_gated_by_the_default_password() {
     );
     let r = br.get(&mut ui, &mut b, "/firmware");
     assert!(!text(&r).contains("need the admin password changed first"));
-    assert!(text(&r).contains("not available in this version"));
+    assert!(text(&r).contains("cannot update itself"));
 }
 
 #[test]
 fn an_unreadable_record_locks_logins_and_keeps_the_gate_closed() {
     let (mut ui, mut b, mut br) = (ui(Some("garbage")), Fake::new(), Browser::new());
-    assert_eq!(ui.update_gate(), UpdateGate::DefaultPassword);
+    assert!(ui.gate(true).admin_password_is_default);
     assert!(!ui.is_default_password());
     let r = br.login(&mut ui, &mut b, "asterism");
     assert_eq!(r.status, 403);
@@ -698,7 +713,7 @@ fn settings_pages_never_show_secrets() {
     // A save with new secrets: stored, not echoed.
     let csrf = csrf_of(&page);
     let body = format!(
-        "csrf={csrf}&wifi_ssid=example-network&node_number=123456&allow_same_nat=on&webui=on\
+        "csrf={csrf}&wifi_ssid=example-network&node_number=123456&allow_same_nat=on&webui=on&announce=on\
 &test_client_user=example-client&node_password=new-fake-node-password-1"
     );
     let r = br.post(&mut ui, &mut b, "/settings", &body);
@@ -719,7 +734,7 @@ fn saving_needs_a_restart_and_offers_one() {
     let (mut ui, mut b, mut br) = (ui(None), Fake::new(), Browser::new());
     br.login(&mut ui, &mut b, "asterism");
     let csrf = csrf_of(&br.get(&mut ui, &mut b, "/settings"));
-    let base = "wifi_ssid=example-network&node_number=123456&allow_same_nat=on&webui=on&test_client_user=example-client";
+    let base = "wifi_ssid=example-network&node_number=123456&allow_same_nat=on&webui=on&announce=on&test_client_user=example-client";
     // Unchanged: nothing written, no restart needed.
     let r = br.post(&mut ui, &mut b, "/settings", &format!("csrf={csrf}&{base}"));
     assert!(text(&r).contains("Saved"));

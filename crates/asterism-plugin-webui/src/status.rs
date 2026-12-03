@@ -79,6 +79,23 @@ pub struct Link {
     pub receiving: bool,
     /// We are sending it audio.
     pub sending: bool,
+    /// Its jitter buffer (`None` for a local leg).
+    pub jitter: Option<Jitter>,
+}
+
+/// A link's jitter buffer, as the status page shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Jitter {
+    /// Current target playout delay, milliseconds.
+    pub target_ms: u32,
+    /// Frames that arrived too late (or duplicated, or overflowed).
+    pub late: u32,
+    /// Frames lost.
+    pub lost: u32,
+    /// Frames of concealment audio played.
+    pub concealed: u32,
+    /// Frames dropped to shorten the delay.
+    pub dropped: u32,
 }
 
 /// Everything on the status page.
@@ -100,6 +117,13 @@ pub struct StatusView {
     pub connecting: Vec<String>,
     /// The node's counters; `None` until it has published a snapshot.
     pub counters: Option<NodeCounters>,
+    /// Settings the node could not use at start (disabled accounts,
+    /// refused node lists).
+    pub config_problems: u32,
+    /// The node refuses new calls and links (maintenance).
+    pub refusing_new: bool,
+    /// What holds the maintenance lock ("a firmware update"), when known.
+    pub maintenance: Option<String>,
 }
 
 impl StatusView {
@@ -123,12 +147,23 @@ impl StatusView {
                 transceive: l.role == LegRole::Transceive,
                 receiving: l.rx_keyed,
                 sending: l.tx_keyed,
+                jitter: l.kind.map(|_| Jitter {
+                    target_ms: l.jitter.target_ms,
+                    late: l.jitter.late,
+                    lost: l.jitter.lost,
+                    concealed: l.jitter.concealed,
+                    dropped: l.jitter.dropped,
+                }),
             })
             .collect();
         links.sort_by(|a, b| a.name.cmp(&b.name));
         self.links = links;
         self.connecting = snapshot.connecting.iter().map(|(_, n)| n.clone()).collect();
         self.counters = Some(snapshot.counters);
+        self.config_problems = self
+            .config_problems
+            .saturating_add(snapshot.config_problems);
+        self.refusing_new = snapshot.refusing_new;
         if self.node_number.is_none() {
             self.node_number = Some(snapshot.node_number.clone());
         }

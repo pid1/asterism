@@ -6,24 +6,43 @@ old one by itself if the new one does not pass a self-test. Updates are
 signed, and only happen when you ask (or when you turn on automatic
 updates, which are off by default).
 
-**Status.** Every check below has a host test. **Verified on hardware**
-(a Heltec E290, December 2026):
+**Status.** Every check below has a host test, and the web UI's firmware
+page and upload route also run against a stand-in on `asterism-host`.
+Updates start from the web UI's **Firmware** page
+([web UI](configuration.md#the-web-ui)) or with the one-shot `ota_url`
+setting below.
 
-- a signed update installed, the restart into it and its self-test;
-- rollback after an image that crashes, including when an installed
-  update was replaced by a second install before the restart;
+**Verified on hardware** (a Heltec E290, December 2026):
+
+- a signed update uploaded to the board (1.8 MB in about 37 s), the restart
+  into it and its self-test;
+- rollback after an image that crashes, back to the previous version,
+  including when an installed update was replaced by a second install
+  before the restart;
 - a second install refused while one waits for a restart;
-- the one-shot `ota_url` setting.
+- the check before an upload (`/firmware/check`, 30 to 80 ms) agreed with
+  the upload itself in every case tried: default password, not logged in,
+  another key, a bad signature, another board, an older version with and
+  without the confirmation, a pending update with and without replacing
+  it, a call up, an unsigned image with the override, and a version that
+  does not match the manifest. A bad image hash passes the check and fails
+  at the end of the upload with a readable reply;
+- the one-shot `ota_url` setting: fetched once, installed, restarted and
+  passed its self-test;
+- an unauthenticated large POST during an upload: refused at once, the
+  upload installed, pages still answered, no reset;
+- an aborted upload: the next one accepted a few seconds later;
+- a stalled upload is dropped by the receive timeout after about 12 s (the
+  15-minute limit below is only a backstop).
 
 **Not verified on hardware yet:**
 
 - the daily automatic-update schedule;
 - that `ota_url` never replaces a pending update (host tests only);
+- the Firmware page in a real browser: its requests were driven by a
+  script, which is how the check before an upload and the upload were
+  tested;
 - the release signing key and the CI release job, which have never run.
-
-The web page that uploads an update and turns on automatic updates is part
-of the web UI's firmware page; on this branch alone, the way to start an
-update on a board is the one-shot `ota_url` setting below.
 
 ## The two app slots
 
@@ -36,8 +55,8 @@ until the new image has been completely received and checked.
 
 | How | Who can | Signed with this board's key? | Older version? |
 |---|---|---|---|
-| Upload a file in the web UI *(when #13 lands)* | A logged-in admin whose password is not the default | Required, unless the admin uses the override | Only after the UI warns and the admin confirms |
-| "Fetch the latest release" in the web UI *(when #13 lands)* | Same | Same | Same |
+| Upload a file on the web UI's Firmware page | A logged-in admin whose password is not the default | Required, unless the admin uses the override | Only after the UI warns and the admin confirms |
+| "Fetch and install" on the Firmware page | Same | Same | Same |
 | Automatic updates (daily), off by default | The board, after an admin turned it on | Required, no override | Never: only newer releases |
 | `ota_url` written with `provision` over USB | Whoever holds the board and its USB cable | Required, no override | Only with `ota_allow_older = "true"` |
 
@@ -105,7 +124,8 @@ pieces.
 ## Calls are never disturbed
 
 Erasing a flash sector stalls the chip's other core, where the node's 20 ms
-audio tick runs, for tens of milliseconds. So:
+audio tick runs, for tens of milliseconds: on an E290 a 1.8 MB upload made
+about 450 ticks run more than 5 ms late, the worst by 49 ms. So:
 
 - an update does not start while any call, link or call setup is up: an
   upload or "fetch latest" is refused with "a call is up; try again when
@@ -266,10 +286,62 @@ cargo run -p asterism-ota-tool -- verify --public ~/asterism-ota.pub.pem \
     --board esp32s3-generic --running 0.1.0 --package asterism-esp32s3-generic-ota.bin
 ```
 
+## The web UI's Firmware page
+
+Logged in, with the admin password changed, the page shows the running
+version and app slot, the update in progress (it refreshes itself), and
+says plainly that an update starts only when no call or link is up and
+that the node takes no new calls or links until it ends (an update not
+finished within 15 minutes is abandoned, and the page shows that as a
+failure). While an update or a Bluetooth onboarding window holds the
+maintenance lock, the status page says the node is not taking new calls
+and why. The page offers:
+
+- **Install from a file**: an update package (`…-ota.bin`). The browser
+  sends the file as the request body with the session's CSRF token in the
+  `X-CSRF-Token` header; the board checks the session, the token, the
+  password gate and the declared size **before it reads the first byte**,
+  then streams the body into the slot in 16 KB pieces (it is never held
+  whole). The page shows how much has been sent. If the package is older,
+  the page says so and offers **Install the older version**. If an update
+  is already installed and waiting for a restart, the upload is refused
+  before its body is sent on, and the browser asks whether this file should
+  replace it. The upload runs on its own worker (ESP-IDF's async request
+  API), not on the web server's task, so pages keep loading while it
+  streams, and a second upload started meanwhile is answered at once (409,
+  "an update is already being uploaded or fetched"). Everything that needs
+  no body (login, CSRF token, password gate, size, another update running
+  or waiting) is checked before the body: a refused request is answered at
+  once and its connection closed without reading the body (a client still
+  sending may see the connection reset after the answer). An accepted
+  upload that stops early is answered first, then at most 64 KB (2 s) of
+  what is still in flight is read before the connection is closed.
+  Because a browser that is still sending cannot read such an early answer,
+  the page first sends only the file's first 264 bytes (the signed manifest
+  and the image header with its version), its size and the confirmation
+  flags to `/firmware/check`. The board answers exactly what the upload
+  would (the same checks on the same bytes: login, password, size, update
+  running or waiting, key, signature, board, version, version match), and
+  the page shows the reason or asks for the confirmation; only then does it
+  send the file. The check is advisory: the upload makes every check again.
+  If the answer to the upload itself is lost, the page shows the board's
+  last result instead. Without JavaScript the upload form is not shown.
+- **Fetch and install**: the latest release from GitHub, with an "install
+  it even if it is older" box.
+- **Automatic updates**: on or off, with what it contacts. Takes effect at
+  once.
+- **Unsigned image (override)**: folded away, with a warning, its own
+  confirmation box and a second confirmation in the browser.
+
+While the password is the default the page shows only the version, the
+state and how to unlock updates; the board refuses every update request
+from the web UI on its own as well (`asterism_plugin_ota::authorize`, with
+the web UI's one gate, `WebUi::gate`).
+
 ## The override
 
-A logged-in admin (password changed) can tick "install anyway" in the web
-UI to install an image that is unsigned (a bare `app.bin`) or signed with a
+A logged-in admin (password changed) can confirm the override on the
+Firmware page to install an image that is unsigned (a bare `app.bin`) or signed with a
 different key. The board still checks the board id (when there is a
 manifest), the chip, the size and the hash, and the self-test and rollback
 still apply; a bare image has no version, so it also needs the downgrade
@@ -302,6 +374,14 @@ setting lives in the board's NVS (`ota` namespace) and is reset to off when
 you re-provision.
 
 ## Memory
+
+Measured on an E290 with the display on: 97.1 KiB static plus 173 KiB of
+heap, 270.1 KiB of internal RAM in use at the peak of an upload, under the
+280 KiB budget. The `ota` thread used at most 5.5 KB of its 12 KB stack
+(6804 bytes least free).
+
+The web UI adds, during an upload, one 16 KB read buffer (in PSRAM) and
+a few hundred bytes of request state; its server task's stack is in PSRAM.
 
 Static internal RAM grows by 280 bytes (131 312 to 131 592 bytes for the
 generic build: IRAM, DRAM data and BSS); the app image by about 140 KB

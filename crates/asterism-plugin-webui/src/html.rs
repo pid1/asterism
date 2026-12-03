@@ -4,9 +4,10 @@
 use alloc::string::String;
 use core::fmt::Write as _;
 
+use crate::accounts::{Accounts, SecretStatus, Slot};
 use crate::settings::{Field, Kind, Problem, SecretState, Section, Settings, FIELDS};
 use crate::status::{Link, LinkKind, Registration, StatusView};
-use crate::UpdateGate;
+use crate::update::{UpdatePhase, UpdateStatus};
 
 /// Appends `s` with `& < > " '` escaped.
 pub fn esc(out: &mut String, s: &str) {
@@ -29,6 +30,8 @@ pub enum Nav {
     Status,
     /// Settings.
     Settings,
+    /// Client accounts.
+    Accounts,
     /// Admin password.
     Password,
     /// Firmware.
@@ -40,14 +43,10 @@ pub enum Nav {
 }
 
 /// Navigation entries shown when logged in: `(path, label, entry)`.
-///
-/// EXTENSION POINT (issue #27, client accounts): the client accounts page
-/// adds its entry here, between Settings and Password, and its routes in
-/// `WebUi::route_admin` (look for the same marker). Its secrets follow the
-/// same rule as the settings page: write-only, shown as set or not set.
-const ADMIN_NAV: [(&str, &str, Nav); 4] = [
+const ADMIN_NAV: [(&str, &str, Nav); 5] = [
     ("/", "Status", Nav::Status),
     ("/settings", "Settings", Nav::Settings),
+    ("/accounts", "Accounts", Nav::Accounts),
     ("/password", "Password", Nav::Password),
     ("/firmware", "Firmware", Nav::Firmware),
 ];
@@ -148,7 +147,7 @@ pub fn status_page(out: &mut String, c: &Chrome<'_>, v: &StatusView) {
     page(out, c, true, |out| {
         out.push_str("<h1>Status</h1><p id=\"live-note\" class=\"errors\" role=\"status\" hidden>\
 <span class=\"sym\" aria-hidden=\"true\">\u{26a0}</span> Not updating: the node did not answer. This page will catch up when it does.</p>\
-<div id=\"live\">");
+<div id=\"live\" data-live=\"/status/live\">");
         status_fragment(out, v);
         out.push_str("</div>");
         if c.csrf.is_none() {
@@ -159,6 +158,27 @@ pub fn status_page(out: &mut String, c: &Chrome<'_>, v: &StatusView) {
 
 /// The part of the status page that refreshes itself.
 pub fn status_fragment(out: &mut String, v: &StatusView) {
+    if v.refusing_new {
+        out.push_str("<div class=\"banner\" role=\"status\"><strong><span class=\"sym\" aria-hidden=\"true\">\u{23f8}</span> Not taking new calls or links:</strong> ");
+        match &v.maintenance {
+            Some(m) => {
+                esc(out, m);
+                out.push_str(" is in progress.");
+            }
+            None => out.push_str("maintenance is in progress."),
+        }
+        out.push_str(" Calls already up continue; new ones are accepted again when it ends.</div>");
+    }
+    if v.config_problems > 0 {
+        let _ = write!(
+            out,
+            "<div class=\"banner\" role=\"status\"><strong><span class=\"sym\" aria-hidden=\"true\">\u{26a0}</span> {} setting{} not in use.</strong> \
+The node started without part of its configuration (an account or a node list it could not use; refused node lists refuse every inbound link). \
+<a href=\"/settings\">Review the settings</a> and <a href=\"/accounts\">accounts</a>.</div>",
+            v.config_problems,
+            if v.config_problems == 1 { "" } else { "s" }
+        );
+    }
     out.push_str("<section class=\"card\" aria-labelledby=\"h-node\"><h2 id=\"h-node\">Node</h2><dl class=\"facts\">");
     out.push_str("<dt>Node number</dt><dd>");
     match &v.node_number {
@@ -276,7 +296,15 @@ fn link(out: &mut String, l: &Link) {
         (false, true) => state(out, "ok", "\u{2191}", "Sending"),
         (false, false) => state(out, "muted", "\u{00b7}", "Idle"),
     }
-    out.push_str("</span></li>");
+    out.push_str("</span>");
+    if let Some(j) = l.jitter {
+        let _ = write!(
+            out,
+            "<span class=\"jitter\">Jitter buffer {} ms \u{00b7} late {} \u{00b7} lost {} \u{00b7} concealed {} \u{00b7} dropped {}</span>",
+            j.target_ms, j.late, j.lost, j.concealed, j.dropped
+        );
+    }
+    out.push_str("</li>");
 }
 
 /// The login form. `token` is the login CSRF token (also in a cookie).
@@ -344,6 +372,7 @@ pub fn settings_page(
     notice: SettingsNotice<'_>,
     restart_needed: bool,
     can_restart: bool,
+    updates_unlocked: bool,
 ) {
     let csrf = c.csrf.unwrap_or("");
     page(out, c, false, |out| {
@@ -380,14 +409,14 @@ A wrong Wi-Fi setting takes the node off the network, and then only <code>provis
             out.push_str(section.title());
             out.push_str("</legend>");
             for f in FIELDS.iter().filter(|f| f.section == section) {
-                field_html(out, f, s);
+                field_html(out, f, s, updates_unlocked);
             }
             out.push_str("</fieldset>");
         }
         out.push_str("<button type=\"submit\">Save settings</button></form>");
 
         out.push_str("<section class=\"card\" aria-labelledby=\"h-export\"><h2 id=\"h-export\">Export and import</h2>\
-<p>The export holds every setting except the secrets (Wi-Fi passphrase, node password, test client secret), which stay as they are on import.</p>\
+<p>The export holds every setting except the Wi-Fi passphrase, the node password and the client accounts, which stay as they are on import.</p>\
 <p><a class=\"button secondary\" href=\"/config.json\" download=\"asterism-config.json\">Download the settings</a></p>\
 <form method=\"post\" action=\"/config/import\">");
         hidden_csrf(out, csrf);
@@ -408,12 +437,68 @@ A wrong Wi-Fi setting takes the node off the network, and then only <code>provis
     });
 }
 
-fn field_html(out: &mut String, f: &Field, s: &Settings) {
+fn field_html(out: &mut String, f: &Field, s: &Settings, updates_unlocked: bool) {
     let id = |out: &mut String| {
         out.push_str("f-");
         out.push_str(f.name);
     };
     match f.kind {
+        Kind::AutoUpdate => {
+            // Only where the platform has an update service.
+            if s.get(f.name).is_none() {
+                return;
+            }
+            if !updates_unlocked {
+                out.push_str("<p class=\"stored\"><strong>");
+                out.push_str(f.label);
+                out.push_str(":</strong> ");
+                state(out, "muted", "\u{25cb}", "Off");
+                out.push_str(". It can be turned on once the <a href=\"/password\">admin password</a> has been changed.</p>");
+                return;
+            }
+            out.push_str("<label class=\"check\" for=\"");
+            id(out);
+            out.push_str("\"><input type=\"checkbox\" id=\"");
+            id(out);
+            out.push_str("\" name=\"");
+            out.push_str(f.name);
+            out.push('"');
+            if s.flag(f.name) {
+                out.push_str(" checked");
+            }
+            out.push('>');
+            out.push_str(f.label);
+            out.push_str("</label>");
+        }
+        Kind::Choice(values) => {
+            out.push_str("<label for=\"");
+            id(out);
+            out.push_str("\">");
+            out.push_str(f.label);
+            out.push_str("</label><select id=\"");
+            id(out);
+            out.push_str("\" name=\"");
+            out.push_str(f.name);
+            out.push_str("\">");
+            let current = s.text(f.name).unwrap_or("");
+            out.push_str("<option value=\"\"");
+            if current.is_empty() {
+                out.push_str(" selected");
+            }
+            out.push_str(">Default</option>");
+            for v in values {
+                out.push_str("<option value=\"");
+                out.push_str(v);
+                out.push('"');
+                if *v == current {
+                    out.push_str(" selected");
+                }
+                out.push('>');
+                out.push_str(v);
+                out.push_str("</option>");
+            }
+            out.push_str("</select>");
+        }
         Kind::Flag { .. } => {
             out.push_str("<label class=\"check\" for=\"");
             id(out);
@@ -546,20 +631,381 @@ pub fn password_page(out: &mut String, c: &Chrome<'_>, notice: PasswordNotice<'_
     });
 }
 
-/// The firmware page: today only the gate, as firmware update arrives with
-/// the OTA work.
-pub fn firmware_page(out: &mut String, c: &Chrome<'_>, gate: UpdateGate) {
-    page(out, c, false, |out| {
-        out.push_str("<h1>Firmware</h1><section class=\"card\"><dl class=\"facts\"><dt>Running</dt><dd>Asterism ");
-        esc(out, c.version);
-        out.push_str("</dd><dt>Board</dt><dd>");
-        esc(out, c.board);
-        out.push_str("</dd></dl></section>");
-        match gate {
-            UpdateGate::DefaultPassword => out.push_str("<div class=\"banner\" role=\"status\"><strong><span class=\"sym\" aria-hidden=\"true\">\u{26a0}</span> Firmware updates need the admin password changed first.</strong> \
-While the password is the default, firmware cannot be updated from this page. <a href=\"/password\">Change the admin password</a></div>"),
-            UpdateGate::Allowed => out.push_str("<p>Updating the firmware from this page is not available in this version yet. Use <code>flash</code> over USB.</p>"),
+/// The firmware page: what runs, the update in progress, and (once the
+/// admin password has been changed) upload, fetch, automatic updates and the
+/// unsigned-image override. `unlocked`: the admin password is not the
+/// default. `status`: the update service, if this build has one.
+pub fn firmware_page(
+    out: &mut String,
+    c: &Chrome<'_>,
+    unlocked: bool,
+    status: Option<&UpdateStatus>,
+    notice: Option<Result<&str, &str>>,
+) {
+    let csrf = c.csrf.unwrap_or("");
+    page(out, c, true, |out| {
+        out.push_str("<h1>Firmware</h1>");
+        match notice {
+            Some(Ok(m)) => {
+                out.push_str("<div class=\"notice\" role=\"status\"><span class=\"sym\" aria-hidden=\"true\">\u{2713}</span> ");
+                esc(out, m);
+                out.push_str("</div>");
+            }
+            Some(Err(m)) => {
+                out.push_str("<div class=\"errors\" role=\"alert\"><strong><span class=\"sym\" aria-hidden=\"true\">\u{2717}</span> Not done:</strong> ");
+                esc(out, m);
+                out.push_str("</div>");
+            }
+            None => {}
         }
+        out.push_str("<section class=\"card\" aria-labelledby=\"h-running\"><h2 id=\"h-running\">Running</h2><dl class=\"facts\"><dt>Version</dt><dd>Asterism ");
+        match status {
+            Some(s) => esc(out, &s.running_version),
+            None => esc(out, c.version),
+        }
+        out.push_str("</dd>");
+        if let Some(s) = status {
+            if let Some(slot) = &s.slot {
+                out.push_str("<dt>App slot</dt><dd>");
+                esc(out, slot);
+                out.push_str("</dd>");
+            }
+            out.push_str("<dt>Board id</dt><dd>");
+            esc(out, &s.board);
+            out.push_str("</dd><dt>Accepts updates signed with key</dt><dd>");
+            esc(out, &s.key_id);
+            out.push_str("</dd>");
+        } else {
+            out.push_str("<dt>Board</dt><dd>");
+            esc(out, c.board);
+            out.push_str("</dd>");
+        }
+        out.push_str("</dl>");
+        if let Some(s) = status {
+            if s.development_key {
+                out.push_str("<p class=\"stored\">");
+                state(out, "bad", "\u{26a0}", "Development key.");
+                out.push_str(" Anyone can sign updates this board accepts. Build with your own key for a node you keep on the air.</p>");
+            }
+            if s.unconfirmed {
+                out.push_str("<p class=\"stored\">");
+                state(out, "muted", "\u{2026}", "New firmware: self-test running.");
+                out.push_str(" Updates wait until it passes.</p>");
+            }
+        }
+        out.push_str("</section>");
+        let Some(s) = status else {
+            out.push_str(
+                "<p>This build cannot update itself. Use <code>flash</code> over USB.</p>",
+            );
+            return;
+        };
+        out.push_str("<section class=\"card\" aria-labelledby=\"h-update\"><h2 id=\"h-update\">Update</h2>\
+<p>An update starts only when no call or link is up, and the node takes no new calls or links until it ends (at most 15 minutes). An update that has not finished by then is abandoned and nothing changes.</p><div id=\"live\" data-live=\"/firmware/live\">");
+        firmware_state(out, csrf, Some(s));
+        out.push_str("</div></section>");
+        if !unlocked {
+            out.push_str("<div class=\"banner\" role=\"status\"><strong><span class=\"sym\" aria-hidden=\"true\">\u{26a0}</span> Firmware updates need the admin password changed first.</strong> \
+While the password is the default, firmware cannot be installed from this page and the automatic update stays off. <a href=\"/password\">Change the admin password</a></div>");
+            return;
+        }
+        let max_kb = s.max_upload / 1024;
+        // Upload: needs the script (the body is the file itself).
+        out.push_str("<section class=\"card\" aria-labelledby=\"h-upload\"><h2 id=\"h-upload\">Install from a file</h2>\
+<noscript><p>Installing from a file needs JavaScript in this browser. Fetching the latest release below works without it.</p></noscript>\
+<div class=\"upload\" data-upload=\"/firmware/upload\" data-csrf=\"");
+        esc(out, csrf);
+        let _ = write!(out, "\" data-max=\"{}\" hidden>", s.max_upload);
+        let _ = write!(
+            out,
+            "<p>An update package for board <strong>{}</strong> (<code>…-ota.bin</code> from a release), at most {} KB.</p>",
+            Esc(&s.board),
+            max_kb
+        );
+        out.push_str("<label for=\"f-file\">Update package</label><input type=\"file\" id=\"f-file\" accept=\".bin,application/octet-stream\">\
+<div class=\"actions\"><button type=\"button\" data-action=\"upload\" data-confirm-replace=\"An update is already installed and waiting for a restart. Replace it with this file?\">Install</button></div>\
+<div class=\"progress\" hidden><progress max=\"100\" value=\"0\"></progress><p class=\"progress-text\" role=\"status\"></p></div>\
+<p class=\"result\" role=\"status\" hidden></p>\
+<div class=\"confirm-older\" hidden><p><strong><span class=\"sym\" aria-hidden=\"true\">\u{26a0}</span> This package is older than the running firmware</strong> (or its version is unknown). Installing it is a downgrade.</p>\
+<button type=\"button\" class=\"secondary\" data-action=\"upload-older\">Install the older version</button></div></div></section>");
+        // Fetch.
+        out.push_str("<section class=\"card\" aria-labelledby=\"h-fetch\"><h2 id=\"h-fetch\">Install the latest release</h2>");
+        if s.can_fetch {
+            out.push_str("<p>Downloads the latest release for this board from GitHub (github.com), checks its signature and installs it.</p><form method=\"post\" action=\"/firmware/fetch\">");
+            hidden_csrf(out, csrf);
+            out.push_str("<label class=\"check\"><input type=\"checkbox\" name=\"older\">Install it even if it is older than this firmware</label>\
+<button type=\"submit\">Fetch and install</button></form>");
+        } else {
+            out.push_str(
+                "<p>This build cannot download releases; install from a file instead.</p>",
+            );
+        }
+        out.push_str("</section>");
+        // Automatic updates.
+        out.push_str("<section class=\"card\" aria-labelledby=\"h-auto\"><h2 id=\"h-auto\">Automatic updates</h2>\
+<p>When on, the board asks GitHub (github.com) once a day for a newer release and installs it while no call is up. When off, it never contacts GitHub on its own.</p>\
+<form method=\"post\" action=\"/firmware/auto\">");
+        hidden_csrf(out, csrf);
+        out.push_str("<label class=\"check\"><input type=\"checkbox\" name=\"auto_update\"");
+        if s.auto_update {
+            out.push_str(" checked");
+        }
+        out.push_str(">Install new releases automatically</label><button type=\"submit\" class=\"secondary\">Save</button></form><p class=\"stored\">Now: ");
+        if s.auto_update {
+            state(out, "ok", "\u{25cf}", "On");
+        } else {
+            state(out, "muted", "\u{25cb}", "Off");
+        }
+        out.push_str("</p></section>");
+        // The override.
+        out.push_str("<section class=\"card\" aria-labelledby=\"h-override\"><h2 id=\"h-override\">Unsigned image (override)</h2>\
+<details><summary>Install an image this board cannot verify</summary>\
+<div class=\"banner\"><strong><span class=\"sym\" aria-hidden=\"true\">\u{26a0}</span> Warning.</strong> An unsigned image, or one signed with another key, can do anything on this board, including sending your node password and Wi-Fi passphrase elsewhere. Install one only if you built it yourself.</div>\
+<div class=\"upload\" data-upload=\"/firmware/upload\" data-unsigned=\"1\" data-csrf=\"");
+        esc(out, csrf);
+        let _ = write!(out, "\" data-max=\"{}\" hidden>", s.max_upload);
+        out.push_str("<label for=\"f-file-unsigned\">Image or package</label><input type=\"file\" id=\"f-file-unsigned\" accept=\".bin,application/octet-stream\">\
+<label class=\"check\"><input type=\"checkbox\" data-role=\"accept\">I built this image, and I accept that this board will run code no key vouches for</label>\
+<div class=\"actions\"><button type=\"button\" class=\"secondary\" data-action=\"upload\" data-confirm=\"Install an image this board cannot verify?\" data-confirm-replace=\"An update is already installed and waiting for a restart. Replace it with this image?\">Install the unsigned image</button></div>\
+<div class=\"progress\" hidden><progress max=\"100\" value=\"0\"></progress><p class=\"progress-text\" role=\"status\"></p></div>\
+<p class=\"result\" role=\"status\" hidden></p>\
+<div class=\"confirm-older\" hidden><p><strong><span class=\"sym\" aria-hidden=\"true\">\u{26a0}</span> This image is older than the running firmware</strong> (or its version is unknown).</p>\
+<button type=\"button\" class=\"secondary\" data-action=\"upload-older\">Install it anyway</button></div></div></details></section>");
+    });
+}
+
+/// The update state part of the firmware page, which refreshes itself.
+pub fn firmware_state(out: &mut String, csrf: &str, status: Option<&UpdateStatus>) {
+    let Some(s) = status else {
+        out.push_str("<p>This build cannot update itself.</p>");
+        return;
+    };
+    out.push_str("<p class=\"stored\">");
+    match &s.phase {
+        UpdatePhase::Idle => state(out, "muted", "\u{00b7}", "No update running"),
+        UpdatePhase::Checking => state(out, "muted", "\u{2026}", "Checking for the latest release"),
+        UpdatePhase::Receiving { received, total } => {
+            state(out, "muted", "\u{2193}", "Receiving");
+            match total {
+                Some(t) => {
+                    let _ = write!(out, " {} of {} KB", received / 1024, t / 1024);
+                }
+                None => {
+                    let _ = write!(out, " {} KB", received / 1024);
+                }
+            }
+        }
+        UpdatePhase::Installed { version } => {
+            state(out, "ok", "\u{2713}", "Installed");
+            match version {
+                Some(v) => {
+                    out.push_str(": Asterism ");
+                    esc(out, v);
+                }
+                None => out.push_str(": an image without a version"),
+            }
+            out.push_str(". It runs after a restart.");
+        }
+        UpdatePhase::Failed { error } => {
+            state(out, "bad", "\u{2717}", "Last update failed");
+            out.push_str(": ");
+            esc(out, error);
+        }
+    }
+    out.push_str("</p>");
+    if let Some(l) = &s.last_result {
+        out.push_str("<p class=\"help\">Last result: ");
+        esc(out, l);
+        out.push_str("</p>");
+    }
+    if matches!(s.phase, UpdatePhase::Installed { .. }) {
+        out.push_str("<form method=\"post\" action=\"/firmware/restart\">");
+        hidden_csrf(out, csrf);
+        out.push_str("<button type=\"submit\">Restart into the new firmware</button></form>");
+    }
+}
+
+/// `Display` that escapes.
+struct Esc<'a>(&'a str);
+
+impl core::fmt::Display for Esc<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let mut s = String::new();
+        esc(&mut s, self.0);
+        f.write_str(&s)
+    }
+}
+
+/// What the accounts page says above the list.
+pub enum AccountsNotice<'a> {
+    /// Nothing.
+    None,
+    /// Done.
+    Done(&'a str),
+    /// Refused.
+    Error(&'a str),
+}
+
+fn restart_banner(out: &mut String, csrf: &str, restart_needed: bool, can_restart: bool) {
+    if !restart_needed {
+        return;
+    }
+    out.push_str("<div class=\"banner\" role=\"status\"><strong>Restart to apply.</strong> The node reads settings and accounts when it starts, so saved changes take effect after a restart.");
+    if can_restart {
+        out.push_str("<form method=\"post\" action=\"/restart\">");
+        hidden_csrf(out, csrf);
+        out.push_str("<button type=\"submit\">Restart now</button></form>");
+    } else {
+        out.push_str(" This build cannot restart itself: restart it by hand.");
+    }
+    out.push_str("</div>");
+}
+
+/// The client accounts page.
+pub fn accounts_page(
+    out: &mut String,
+    c: &Chrome<'_>,
+    accounts: &Accounts,
+    notice: AccountsNotice<'_>,
+    restart_needed: bool,
+    can_restart: bool,
+) {
+    let csrf = c.csrf.unwrap_or("");
+    page(out, c, false, |out| {
+        out.push_str("<h1>Client accounts</h1>");
+        match notice {
+            AccountsNotice::None => {}
+            AccountsNotice::Done(m) => {
+                out.push_str("<div class=\"notice\" role=\"status\"><strong><span class=\"sym\" aria-hidden=\"true\">\u{2713}</span> ");
+                esc(out, m);
+                out.push_str("</strong></div>");
+            }
+            AccountsNotice::Error(m) => {
+                out.push_str("<div class=\"errors\" role=\"alert\"><strong><span class=\"sym\" aria-hidden=\"true\">\u{2717}</span> Not saved:</strong> ");
+                esc(out, m);
+                out.push_str("</div>");
+            }
+        }
+        restart_banner(out, csrf, restart_needed, can_restart);
+        out.push_str("<p>IAX clients (phone apps, softphones) log in with a username and a secret. Every change here takes effect when the node restarts; until then the node keeps the accounts it started with, and a client that is connected stays connected. Secrets are never shown again after they are set.</p>");
+        let _ = write!(
+            out,
+            "<section class=\"card\" aria-labelledby=\"h-list\"><h2 id=\"h-list\">Accounts</h2><p class=\"help\">{} of {} slots in use.</p>",
+            accounts.used_slots(),
+            crate::accounts::MAX_ACCOUNTS
+        );
+        if accounts.list().next().is_none() {
+            out.push_str("<p>No accounts.</p>");
+        }
+        for a in accounts.list() {
+            out.push_str("<div class=\"account\"><p class=\"name\">");
+            match &a.username {
+                Some(u) => esc(out, u),
+                None => out.push_str("(no username)"),
+            }
+            out.push_str("</p><dl class=\"facts\"><dt>Secret</dt><dd>");
+            match a.secret {
+                SecretStatus::Set => state(out, "ok", "\u{25cf}", "Set"),
+                SecretStatus::NotSet => state(out, "muted", "\u{25cb}", "Not set"),
+                SecretStatus::Unusable(_) => state(out, "bad", "\u{2717}", "Set but unusable"),
+            }
+            out.push_str("</dd><dt>DTMF commands</dt><dd>");
+            if a.may_command {
+                state(out, "ok", "\u{2713}", "Allowed");
+            } else {
+                state(out, "muted", "\u{2013}", "Not allowed");
+            }
+            out.push_str("</dd>");
+            if let Some(p) = accounts.problem(a) {
+                out.push_str("<dt>State</dt><dd>");
+                state(out, "bad", "\u{26a0}", "Disabled");
+                out.push_str("<br><span class=\"muted\">");
+                out.push_str(problem_words(p));
+                out.push_str("</span></dd>");
+            }
+            if a.slot == Slot::Legacy {
+                out.push_str("<dt>Stored as</dt><dd><span class=\"muted\">the test client of earlier provisioning</span></dd>");
+            }
+            out.push_str(
+                "</dl><div class=\"actions\"><form method=\"post\" action=\"/accounts/command\">",
+            );
+            hidden_csrf(out, csrf);
+            let _ = write!(
+                out,
+                "<input type=\"hidden\" name=\"slot\" value=\"{}\"><input type=\"hidden\" name=\"on\" value=\"{}\"><button type=\"submit\" class=\"secondary\">{}</button></form>",
+                a.slot.id(),
+                if a.may_command { "0" } else { "1" },
+                if a.may_command { "Stop DTMF commands" } else { "Allow DTMF commands" }
+            );
+            out.push_str("<form method=\"post\" action=\"/accounts/revoke\">");
+            hidden_csrf(out, csrf);
+            let _ = write!(
+                out,
+                "<input type=\"hidden\" name=\"slot\" value=\"{}\"><button type=\"submit\" class=\"secondary\">Revoke</button></form></div></div>",
+                a.slot.id()
+            );
+        }
+        out.push_str("</section>");
+        out.push_str("<section class=\"card\" aria-labelledby=\"h-add\"><h2 id=\"h-add\">Add an account</h2>");
+        if accounts.used_slots() >= crate::accounts::MAX_ACCOUNTS {
+            out.push_str(
+                "<p>All 8 account slots are in use: revoke one to add another.</p></section>",
+            );
+            return;
+        }
+        out.push_str("<form method=\"post\" action=\"/accounts/add\">");
+        hidden_csrf(out, csrf);
+        out.push_str("<label for=\"f-user\">Username</label><input type=\"text\" id=\"f-user\" name=\"username\" maxlength=\"32\" required autocapitalize=\"off\" spellcheck=\"false\">\
+<p class=\"help\">1 to 32 letters, digits, dots, underscores or dashes. Not radio or allstar-public.</p>\
+<fieldset><legend>Secret</legend>\
+<label class=\"check\"><input type=\"radio\" name=\"secret_mode\" value=\"generate\" checked>Make a random secret here (recommended)</label>\
+<label class=\"check\"><input type=\"radio\" name=\"secret_mode\" value=\"typed\">Use the secret I type</label>\
+<label for=\"f-secret\">Secret to use</label><input type=\"password\" id=\"f-secret\" name=\"secret\" autocomplete=\"new-password\" minlength=\"24\" maxlength=\"128\" placeholder=\"Only with \u{201c}Use the secret I type\u{201d}\">\
+<p class=\"help\">24 to 128 printable characters, no spaces.</p></fieldset>\
+<label class=\"check\"><input type=\"checkbox\" name=\"may_command\">May run DTMF commands (link and unlink nodes)</label>\
+<button type=\"submit\">Add account</button></form></section>");
+    });
+}
+
+fn problem_words(p: asterism_device_config::ClientProblem) -> &'static str {
+    use asterism_device_config::ClientProblem as P;
+    match p {
+        P::Incomplete => "It has a username or a secret, not both.",
+        P::BadUsername => "Its username has characters the board cannot use.",
+        P::ReservedUsername => "Its username is reserved for node links or web logins.",
+        P::SecretLength => "Its secret is not 24 to 128 characters long.",
+        P::SecretCharacters => "Its secret has spaces or characters the board cannot use.",
+        P::DuplicateUsername => "Another account has the same username.",
+    }
+}
+
+/// The page after an account was added with a generated secret: the only
+/// time that secret is ever shown.
+pub fn account_created_page(out: &mut String, c: &Chrome<'_>, username: &str, secret: &str) {
+    page(out, c, true, |out| {
+        out.push_str("<h1>Account added</h1><div class=\"notice\" role=\"status\"><strong><span class=\"sym\" aria-hidden=\"true\">\u{2713}</span> ");
+        esc(out, username);
+        out.push_str(" was added.</strong> It can log in after the node restarts.</div>\
+<section class=\"card\" aria-labelledby=\"h-secret\"><h2 id=\"h-secret\">Its secret</h2>\
+<p><strong><span class=\"sym\" aria-hidden=\"true\">\u{26a0}</span> It will not be shown again.</strong> Enter it in the client now, or copy it somewhere safe.</p><code class=\"secret\" id=\"new-secret\">");
+        esc(out, secret);
+        out.push_str("</code><div class=\"actions\"><button type=\"button\" data-copy=\"new-secret\" hidden>Copy the secret</button><a class=\"button secondary\" href=\"/accounts\">Done</a></div></section>");
+    });
+}
+
+/// Asks before revoking an account.
+pub fn revoke_confirm_page(out: &mut String, c: &Chrome<'_>, slot: Slot, username: &str) {
+    let csrf = c.csrf.unwrap_or("");
+    page(out, c, false, |out| {
+        out.push_str("<h1>Revoke ");
+        esc(out, username);
+        out.push_str("?</h1><p>The account and its secret are deleted. It can no longer log in once the node restarts; a client that is connected now stays connected until then.</p><div class=\"actions\"><form method=\"post\" action=\"/accounts/revoke\">");
+        hidden_csrf(out, csrf);
+        let _ = write!(
+            out,
+            "<input type=\"hidden\" name=\"slot\" value=\"{}\"><input type=\"hidden\" name=\"confirm\" value=\"1\"><button type=\"submit\">Revoke</button></form><a class=\"button secondary\" href=\"/accounts\">Cancel</a></div>",
+            slot.id()
+        );
     });
 }
 

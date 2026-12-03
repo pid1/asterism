@@ -58,12 +58,21 @@ restart.
 - `html` and `assets`: the pages, a stylesheet and a small script, gzipped
   at build time. `tests/budget.rs` (and `build.rs` for the assets) keeps
   pages and assets within 150 KB; today they are about 17 KB.
-- `WebUi::update_gate`: the check the firmware-update pages will call; it
-  refuses while the admin password is the default.
+- `WebUi::gate`: the one gate (`asterism_plugin_ota::Gate`) shared with
+  the update service; firmware update, the override and the auto-update
+  setting are refused while the admin password is the default.
+- `update`: the `Updater` trait the platform's update service implements
+  (`Backend::updater`), and the streaming upload route:
+  `WebUi::authorize_upload` checks session, CSRF token (query or
+  `X-CSRF-Token`), gate and size before the body is read, `run_upload`
+  streams it in pieces, `WebUi::upload_response` answers. `asterism-host`
+  has a stand-in (`webui_ota`) that runs the real update session and
+  installs nothing.
 
-Client accounts (issue #27) plug in where `EXTENSION POINT` is marked in
-`html.rs` and `lib.rs`: a navigation entry and routes behind the same
-session and CSRF checks.
+- `accounts`: the client accounts of `asterism-device-config` as the
+  Accounts page edits them (add with a generated or typed secret, DTMF
+  permission, revoke), checked with the device's own `username_problem` and
+  `secret_problem`; secrets are write-only.
 
 On a board, `asterism-plugin-webui-esp32` runs the server task at priority
 5 on core 0 (the node thread runs at 20 on core 1), with its stack and page

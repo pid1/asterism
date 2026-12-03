@@ -77,20 +77,26 @@ fn main() -> anyhow::Result<()> {
 
     let running = Running::start(&cfg, station)?;
     sys::log_heap("after node start");
-    // The LAN web UI (asterism-plugin-webui-esp32; `webui` setting, on by
-    // default). If it cannot start, the node runs on without it.
-    let _webui = asterism_plugin_webui_esp32::start(&nvs, &cfg, running.status_feed(), board::NAME)
-        .unwrap_or_else(|e| {
-            error!("webui: not started: {e:#}");
-            None
-        });
-    let mut show_status = screen.each_second(&cfg, running.status_feed());
     let ota = Ota::start(OtaSetup {
         board: board::OTA_ID,
-        nvs,
+        nvs: nvs.clone(),
         feed: running.status_feed(),
         boot,
     });
+    // The LAN web UI (asterism-plugin-webui-esp32; `webui` setting, on by
+    // default). If it cannot start, the node runs on without it.
+    let _webui = asterism_plugin_webui_esp32::start(
+        &nvs,
+        &cfg,
+        running.status_feed(),
+        board::NAME,
+        Some(ota.clone()),
+    )
+    .unwrap_or_else(|e| {
+        error!("webui: not started: {e:#}");
+        None
+    });
+    let mut show_status = screen.each_second(&cfg, running.status_feed());
     running.service(move || {
         let _ = led.toggle();
         show_status();

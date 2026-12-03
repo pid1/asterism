@@ -206,8 +206,10 @@ name = "asterism-plugin-webui"
 version = "0.1.0"
 dependencies = [
  "asterism-core",
+ "asterism-device-config",
  "asterism-plugin-auth-asl-node",
  "asterism-plugin-lookup-asl-dns",
+ "asterism-plugin-ota",
  "asterism-plugin-reg-asl-http",
  "flate2",
  "hmac",
@@ -219,7 +221,10 @@ name = "asterism-plugin-webui-esp32"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "asterism-device-config",
  "asterism-platform-esp32",
+ "asterism-plugin-ota",
+ "asterism-plugin-ota-esp32",
  "asterism-plugin-webui",
  "esp-idf-svc",
  "log",
