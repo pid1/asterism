@@ -234,6 +234,9 @@ fn on_internal_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) 
     }
 }
 
+/// Wi-Fi's station has started (so the PHY is on and calibrated).
+static WIFI_STARTED: AtomicBool = AtomicBool::new(false);
+
 /// Least free stack seen on an `onboard-io` thread, bytes.
 static IO_STACK_FREE: AtomicU32 = AtomicU32::new(u32::MAX);
 
@@ -335,6 +338,11 @@ impl Onboard {
         {
             let w = wifi.clone();
             subs.push(sys_loop.subscribe::<WifiEvent, _>(move |e| {
+                match e {
+                    WifiEvent::StaStarted => WIFI_STARTED.store(true, Ordering::Relaxed),
+                    WifiEvent::StaStopped => WIFI_STARTED.store(false, Ordering::Relaxed),
+                    _ => {}
+                }
                 let new = match e {
                     WifiEvent::StaStarted | WifiEvent::StaConnected(_) => Some(Wifi::Joining),
                     WifiEvent::StaDisconnected(d) => Some(Wifi::Failed { reason: d.reason() }),
@@ -573,7 +581,21 @@ impl Worker {
                 }
                 sys::log_heap("onboard: before Bluetooth");
                 let passkey = self.ctx.pairing == Pairing::Passkey;
-                match on_internal_stack(move || nimble::start(passkey).map_err(|e| e.to_string())) {
+                let start = move || nimble::start(passkey).map_err(|e| e.to_string());
+                // With Wi-Fi started the radio's PHY is already on and
+                // calibrated, so starting Bluetooth touches no flash and
+                // runs here, on this PSRAM stack: no internal stack on top
+                // of what controller enable allocates (7 KiB measured on a
+                // running node). Before Wi-Fi (at boot, or on a board that
+                // is not provisioned) the PHY's first enable may read its
+                // calibration from NVS, so it runs on onboard-io; the node
+                // is not running then.
+                let started = if WIFI_STARTED.load(Ordering::Relaxed) {
+                    Some(start())
+                } else {
+                    on_internal_stack(start)
+                };
+                match started {
                     Some(Ok(())) => {
                         info!("onboard: window open, Bluetooth on");
                         self.sync_due = Some(now_ms() + SYNC_WAIT_MS);

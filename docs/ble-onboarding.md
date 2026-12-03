@@ -334,7 +334,7 @@ terminal to answer it.
 
   | What | Where now | Internal RAM saved while open |
   |---|---|---|
-  | `onboard` thread stack (6 KiB) | PSRAM; reading NVS and starting Bluetooth (which may load PHY calibration from NVS), the apply's NVS writes and the restart run on a short-lived `onboard-io` thread with a 6 KiB internal stack, only for those moments. Stopping Bluetooth touches no flash and runs on `onboard` itself | 6 KiB |
+  | `onboard` thread stack (6 KiB) | PSRAM; reading NVS, starting Bluetooth before Wi-Fi has started (the PHY's first enable may load its calibration from NVS), the apply's NVS writes and the restart run on a short-lived `onboard-io` thread with a 6 KiB internal stack, only for those moments. Starting Bluetooth on a running node (Wi-Fi up, PHY on) and stopping it touch no flash and run on `onboard` itself, so no internal stack overlaps controller init or de-init | 6 KiB |
   | NimBLE host task stack (4 KiB) | PSRAM: the firmware starts the host thread itself instead of `nimble_port_freertos_init` | 4 KiB |
   | Bluetooth 5 features (extended advertising, 2M and coded PHY) | off (`CONFIG_BT_NIMBLE_50_FEATURE_SUPPORT=n`), also in the controller | not measured; expected under 2 KiB |
   | Filter accept list (12 to 1), connection re-attempts, signed writes, sample services | off | under 0.5 KiB, mostly code |
