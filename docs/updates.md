@@ -14,13 +14,24 @@ setting below.
 
 **Verified on hardware** (a Heltec E290, December 2026):
 
-- a signed update uploaded from the Firmware page, the restart into it and
-  its self-test;
-- rollback after an image that crashes, including when an installed
-  update was replaced by a second install before the restart;
+- a signed update uploaded to the board (1.8 MB in about 37 s), the restart
+  into it and its self-test;
+- rollback after an image that crashes, back to the previous version,
+  including when an installed update was replaced by a second install
+  before the restart;
 - a second install refused while one waits for a restart;
-- the one-shot `ota_url` setting;
-- no reset with uploads arriving at the same time;
+- the check before an upload (`/firmware/check`, 30 to 80 ms) agreed with
+  the upload itself in every case tried: default password, not logged in,
+  another key, a bad signature, another board, an older version with and
+  without the confirmation, a pending update with and without replacing
+  it, a call up, an unsigned image with the override, and a version that
+  does not match the manifest. A bad image hash passes the check and fails
+  at the end of the upload with a readable reply;
+- the one-shot `ota_url` setting: fetched once, installed, restarted and
+  passed its self-test;
+- an unauthenticated large POST during an upload: refused at once, the
+  upload installed, pages still answered, no reset;
+- an aborted upload: the next one accepted a few seconds later;
 - a stalled upload is dropped by the receive timeout after about 12 s (the
   15-minute limit below is only a backstop).
 
@@ -28,8 +39,9 @@ setting below.
 
 - the daily automatic-update schedule;
 - that `ota_url` never replaces a pending update (host tests only);
-- the page's check before an upload (it posts the file's first bytes so a
-  refusal reaches the browser) in a real browser;
+- the Firmware page in a real browser: its requests were driven by a
+  script, which is how the check before an upload and the upload were
+  tested;
 - the release signing key and the CI release job, which have never run.
 
 ## The two app slots
@@ -112,7 +124,8 @@ pieces.
 ## Calls are never disturbed
 
 Erasing a flash sector stalls the chip's other core, where the node's 20 ms
-audio tick runs, for tens of milliseconds. So:
+audio tick runs, for tens of milliseconds: on an E290 a 1.8 MB upload made
+about 450 ticks run more than 5 ms late, the worst by 49 ms. So:
 
 - an update does not start while any call, link or call setup is up: an
   upload or "fetch latest" is refused with "a call is up; try again when
@@ -361,6 +374,11 @@ setting lives in the board's NVS (`ota` namespace) and is reset to off when
 you re-provision.
 
 ## Memory
+
+Measured on an E290 with the display on: 97.1 KiB static plus 173 KiB of
+heap, 270.1 KiB of internal RAM in use at the peak of an upload, under the
+280 KiB budget. The `ota` thread used at most 5.5 KB of its 12 KB stack
+(6804 bytes least free).
 
 The web UI adds, during an upload, one 16 KB read buffer (in PSRAM) and
 a few hundred bytes of request state; its server task's stack is in PSRAM.
