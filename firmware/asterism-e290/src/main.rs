@@ -19,6 +19,10 @@ use std::time::Duration;
 
 use asterism_platform_esp32::config::DeviceConfig;
 use asterism_platform_esp32::{sys, wifi, Running};
+use asterism_plugin_ota_esp32::{BootCheck, Ota, OtaSetup};
+
+// The app descriptor carries the crate version, which signed updates check.
+asterism_plugin_ota_esp32::app_desc!();
 use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::gpio::PinDriver;
 use esp_idf_svc::hal::peripherals::Peripherals;
@@ -30,6 +34,8 @@ fn main() -> anyhow::Result<()> {
     esp_idf_svc::log::EspLogger::initialize_default();
 
     info!("Asterism {} on {}", env!("CARGO_PKG_VERSION"), board::NAME);
+    // First: notes whether this image is a new, unconfirmed update.
+    let boot = BootCheck::start();
     sysinfo::log_boot_report();
 
     let peripherals = Peripherals::take()?;
@@ -79,9 +85,16 @@ fn main() -> anyhow::Result<()> {
             None
         });
     let mut show_status = screen.each_second(&cfg, running.status_feed());
+    let ota = Ota::start(OtaSetup {
+        board: board::OTA_ID,
+        nvs,
+        feed: running.status_feed(),
+        boot,
+    });
     running.service(move || {
         let _ = led.toggle();
         show_status();
+        ota.each_second();
     })
 }
 

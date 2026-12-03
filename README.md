@@ -71,8 +71,18 @@ Today:
   starts as `asterism`: change it first** (every page warns until you do).
   Plain HTTP on your LAN; HTTPS is not offered. See
   [the web UI](docs/configuration.md#the-web-ui).
+- **Signed updates with rollback.** The board writes an update into its
+  second app slot, checks it is signed with the key it was built with, and
+  goes back to the old firmware by itself if the new one fails a self-test
+  after boot. Started with a one-shot setting written over USB. An update
+  runs only while no call or link is up and refuses new ones until it
+  ends. See [Updates](docs/updates.md).
 
 Built but not yet verified on hardware:
+
+- **Automatic updates** (a daily check of the project's releases, off by
+  default), and **release-signed images**: the release signing key and the
+  release workflow have not run yet.
 
 - **An e-ink status screen** on the E290 (callsign, node number,
   registration, address, links and who was last heard), off by default
@@ -86,7 +96,9 @@ Planned:
 - **Encrypted settings storage**, flash encryption and Secure Boot for
   release builds.
 - **Onboards from your phone** over Bluetooth.
-- **Updates itself** with signed A/B firmware images, only when you ask.
+- **Update from the web UI** on your LAN, and the switch for automatic
+  updates (the update code is built; the web UI's firmware page is a
+  placeholder).
 
 ## What it looks like
 
@@ -178,6 +190,7 @@ See [Installation](docs/installation.md) for the full steps and
 | [Configuration](docs/configuration.md) | Settings, provisioning, and the current security level |
 | [Networking](docs/networking.md) | Port forwarding, NAT and what works without it |
 | [Security](docs/security.md) | What the node exposes and what it does not protect yet |
+| [Updates](docs/updates.md) | Signed updates, rollback, your own signing key, automatic updates |
 | [Platforms](docs/platforms/) | Supported boards and what has been verified on each, with the [tested-hardware chart](docs/platforms/README.md#tested-hardware) |
 | [Development](docs/development.md) | The dev environment, commands, toolchains and pinned versions |
 

@@ -39,7 +39,8 @@ The reference board for Asterism's first version. Firmware crate:
 | E-ink status screen (`asterism-plugin-display-e290`, `display` feature, off by default) | Driven on hardware 2026-11-30: BUSY timing, full and partial refreshes, frames identical to the host render, deferral while keyed, no tick later than 5 ms. **What the panel shows has not been checked by eye yet** (see [Bring-up results](#bring-up-results-2026-11-30)) |
 | SX1262 mesh receive (Meshtastic, MeshCore) | Planned, optional |
 | LAN web UI (`webui`: status page, settings, admin password, export and import) | Verified on hardware 2026-12-01: pages served on the LAN, status polled every 2 s during the soak (figures in the memory section), browsing every page adds about 2 KiB of internal heap and a save plus two password changes about 4 KiB more; admin password hash on the SHA accelerator (20 000 iterations in 1336 ms, so new passwords use 5 000), no watchdog reset; saves refused during calls; 54 of 54 saves accepted while the panel refreshed. Plain HTTP only: **HTTPS is not offered** |
-| BLE onboarding, encrypted NVS, OTA | Planned |
+| Signed updates with rollback (`asterism-plugin-ota-esp32`, started with `ota_url`) | Verified on hardware 2026-12: a signed update installed, restarted and passed its self-test; rollback after a crashing image, including an install replaced by a second one before the restart; a second install refused while one waits for a restart. **Not yet run on hardware:** the automatic-update schedule; that `ota_url` never replaces a pending update (host tests only); the release signing key and release workflow |
+| BLE onboarding, encrypted NVS | Planned |
 
 ## Verified on hardware
 

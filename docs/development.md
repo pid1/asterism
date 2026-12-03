@@ -52,7 +52,7 @@ toolchain from scratch, delete `firmware/.embuild` and `firmware/target`.
 | `deny [checks]` | `cargo deny check` on the host, `firmware/` and `fuzz/` workspaces with the one `deny.toml`: `advisories`, `licenses` and `sources` by default, or the checks you name. Uses the host toolchain for all three, so firmware needs no `esp-setup`. What CI's `deny` job runs |
 | `esp-setup` | Installs the Xtensa Rust toolchain with espup |
 | `build-firmware [board] [cargo options]` | Release build of a board's crate: `e290` (default, `firmware/asterism-e290`) or `generic` (`firmware/asterism-esp32s3-generic`); cargo options such as `--features display` are passed on. Writes the app image `<crate>.bin`, `partitions.bin` and `<crate>-merged.bin` (bootloader, partition table and app, flashed at 0x0). Then `firmware/tools/check_image_secrets.py` fails if the ELF, app image, merged image or bootloader contains a credential from `firmware/secrets.toml`, and `check_image_secrets_selftest.py` plants dummy credentials in copies of the images and fails unless the check catches every one. Last, `firmware/tools/ram_report.py` prints the image's static internal RAM (IRAM and DRAM), so a change shows up in review (`--top N` lists the largest symbols) |
-| `flash [board] [--no-provision] [cargo options]` | Builds, flashes bootloader, `partitions.csv` and the app with espflash, then runs `provision`. `--no-provision` flashes the app only. `board` as for `build-firmware`; other options (such as `--features display`) go to cargo |
+| `flash [board] [--no-provision] [cargo options]` | Builds, flashes bootloader, `partitions.csv` and the app (to `ota_0`) with espflash and erases `otadata`, so the board boots what was flashed whatever earlier updates left, then runs `provision`. `--no-provision` flashes the app only. `board` as for `build-firmware`; other options (such as `--features display`) go to cargo |
 | `provision` | `firmware/tools/provision.py`: writes the settings from `firmware/secrets.toml` (asking for missing ones on a terminal) into the `nvs` partition with `espflash write-bin` (or esptool). `--secrets PATH`, `--port P`, `--check`, `--flasher`, `--reset-admin-password` (otherwise it reads the board's NVS first and keeps the web UI admin password unless `web_admin_password` sets one). It also compares the board's settings with the file's and names, without values, what writing would discard; it asks on a terminal, `--yes` skips the question, and without a terminal it refuses unless `--yes`. `--export FILE` saves the board's non-secret settings in `secrets.toml` form. Also runs without devenv from a virtual environment with `firmware/tools/requirements-provision.txt` |
 | `flash-phrases <bank>` | `firmware/tools/flash_phrases.py`: checks an announcement phrase bank (magic, version, CRC-32, fits) and writes it at the `phrases` partition's offset with `espflash write-bin` (or esptool); nothing else on the board changes. `--erase` erases the partition, `--where` prints offset and size, `--dry-run` prints the command only, `--port P`, `--flasher`. A synthetic test bank (tones, not speech): `cargo run -p asterism-plugin-announce --example phrasebank -- synth-bank test-bank.bin`. Also runs without devenv (standard library plus espflash or esptool) |
 | `monitor` | Shows the board's serial output without restarting it (`firmware/tools/monitor.py`); `--reset` restarts it through `espflash reset` first, so the output starts with the boot log. `--seconds N` stops after N seconds, `--log FILE` saves a copy, `--port P` picks the port. Ctrl+C quits. Holds the port lock while it runs, so `flash`, `provision` and `flash-phrases` refuse instead of stalling (see Serial console) |
@@ -163,7 +163,7 @@ ESP-IDF build in `firmware/target` serves every crate. Board differences
 | `phy_init` | 4 KB | RF calibration |
 | `nvs_keys` | 4 KB | Keys for encrypted NVS (planned) |
 | `ota_0` | 3 MB | App slot A (development builds flash here) |
-| `ota_1` | 3 MB | App slot B (OTA, planned) |
+| `ota_1` | 3 MB | App slot B; updates alternate between the two ([Updates](updates.md)) |
 | `phrases` | 256 KB at 0x620000 | Announcement phrase bank, raw (subtype `undefined`), memory-mapped at boot; written by `flash-phrases`. Erased or invalid: tones and CW |
 
 The remaining flash (about 9.6 MB) is unallocated. A LittleFS partition for
@@ -184,7 +184,7 @@ as 0x40; the firmware finds the partition by its label.
 The bootloader logs `E (29) boot: ota data partition invalid and no factory,
 will try all partitions` on every boot. That is expected: `flash` does not
 write `otadata`, so the bootloader falls back to the first app slot. It goes
-away when OTA (planned) writes `otadata`.
+away after the first update, which writes `otadata`.
 
 ### Serial console
 
@@ -263,7 +263,8 @@ generic one is what releases ship.
 | `asl-validate` | core 0, 5 | HTTPS token checks for `allstar-public` logins (5 s deadline); bounded channels to `node` |
 | `asl-register` | core 0, 4 | HTTPS registration with `register.allstarlink.org`, only with a node password |
 | `display` (only with `--features display`) | core 0, 2 | Renders the status screen and drives the e-ink panel over SPI; statuses arrive over a bounded channel, the newest wins |
-| main task | core 0, 1 | Formats and logs node events and call-setup trace records (one line each, received over a bounded channel; the node and sender threads do not format them), a status and heap line every 60 s; keeps Wi-Fi up; LED |
+| main task | core 0, 1 | Formats and logs node events and call-setup trace records (one line each, received over a bounded channel; the node and sender threads do not format them), a status and heap line every 60 s; keeps Wi-Fi up; LED; once a second, the update self-test and schedule (`Ota::each_second`) |
+| `ota` (only during an update) | core 0, 3 | Receives or fetches an update and writes it to the inactive slot (12 KB stack in internal RAM, which flash writes need; least free stack on the status line as `ota`; the manifest's signature check runs on a short-lived `ota-verify` thread with a PSRAM stack); exits when the update ends. Holds the maintenance lock: starts only with no call or link up, and the node refuses new ones until it ends (15 minutes at most) |
 
 ESP-IDF settings that matter for audio (`firmware/sdkconfig.defaults`):
 `CONFIG_FREERTOS_HZ=1000` (the node thread's socket timeout is the tick
@@ -294,6 +295,7 @@ reserve once.
 | esp-idf-hal | 0.48.0 | `firmware/Cargo.toml` |
 | esp-idf-sys | 0.39.0 | `firmware/Cargo.toml` |
 | embuild | 0.33.7 | `firmware/Cargo.toml` |
+| ed25519-dalek (update signatures) | 3.0.0 | `crates/asterism-plugin-ota/Cargo.toml` |
 | esp-idf-nvs-partition-gen (used by `provision`) | 0.1.9 | ESP-IDF v5.5.5's Python environment in `firmware/.embuild`; `firmware/tools/requirements-provision.txt` for use without devenv |
 | esptool (flashing and provisioning without devenv) | 5.6.0 | `firmware/tools/requirements-provision.txt` |
 | GitHub Actions | by full commit SHA, version in a comment | `.github/workflows/*.yml` |
@@ -331,7 +333,61 @@ in the repo but are not release artifacts. The workflow builds from scratch
 (no cache), runs the image secret check and its self-test on the files it
 ships, writes `SHA256SUMS`, records build provenance with GitHub artifact
 attestations, and creates a **draft** release with the merged image, the
-app, bootloader and partition table images, the ELF and `SHA256SUMS`.
+app, bootloader and partition table images, the ELF, the signed update
+package (`asterism-esp32s3-generic-ota.bin`, fetched by boards) and its
+manifest, and `SHA256SUMS`.
+
+### Release signing
+
+Release images embed the release public key,
+`firmware/keys/ota-release.pub.pem`, and the release workflow signs each
+update package's manifest with its private half. The workflow's `sign` job
+is the only job in the `release-signing` environment, which holds the
+`OTA_SIGNING_KEY` secret and needs the maintainer's approval for each run.
+It runs OpenSSL and `.github/scripts/sign-manifest.sh` only (no build, no
+project code), writes the key to a mode-600 temporary file for one
+`openssl pkeyutl -sign` call, removes it, and checks the signature against
+the public key in the image. A tag build fails if the public key file is
+missing, if it is the development key, if the image does not hold it, if the
+image holds the development key, or if the secret is missing. A manual run
+of the workflow (a dry run) signs with the development key instead, with no
+environment or secret; `tests.yml` does the same on every pull request and
+runs the board's checks on the result.
+
+Once, before the first signed release (maintainer only):
+
+1. On a trusted computer, make the key pair (OpenSSL 3 or later):
+
+   ```sh
+   umask 077
+   openssl genpkey -algorithm ed25519 -out asterism-ota-release.pem
+   openssl pkey -in asterism-ota-release.pem -pubout -out firmware/keys/ota-release.pub.pem
+   ```
+
+   (`cargo run -p asterism-ota-tool -- keygen --private asterism-ota-release.pem
+   --public firmware/keys/ota-release.pub.pem` does the same.)
+2. In the repository's Settings → Environments, create the environment
+   `release-signing`: add yourself under "Required reviewers" (leave
+   "Prevent self-review" unticked: you are the only reviewer), and under
+   "Deployment branches and tags" choose "Selected branches and tags" and
+   add a tag rule `v*`, so only release tags can reach the key.
+3. In that environment (not as a repository secret), add the secret
+   `OTA_SIGNING_KEY` with the whole contents of `asterism-ota-release.pem`,
+   `-----BEGIN PRIVATE KEY-----` and `-----END PRIVATE KEY-----` lines
+   included:
+
+   ```sh
+   gh secret set OTA_SIGNING_KEY --env release-signing < asterism-ota-release.pem
+   ```
+
+4. Keep an offline backup of `asterism-ota-release.pem` (boards built with
+   this public key accept updates only from it; losing it means every board
+   needs one USB flash with a new key), then delete the working copy.
+5. Commit `firmware/keys/ota-release.pub.pem` through a pull request.
+
+To replace the key, repeat with a new pair: boards running a release built
+with the old key accept the first release signed with the new one only by
+override or a USB flash, so announce it in that release's notes.
 
 ### Cutting a release
 
@@ -344,7 +400,9 @@ app, bootloader and partition table images, the ELF and `SHA256SUMS`.
 3. Tag the merge commit and push the tag: `git tag -s v<version> && git push
    origin v<version>`. The workflow refuses a tag that is not
    `v<version>`.
-4. Review the draft release: the notes (from `.github/release-notes.md`,
+4. Approve the `sign` job when GitHub asks (the `release-signing`
+   environment), after checking the run is for the tag you pushed.
+5. Review the draft release: the notes (from `.github/release-notes.md`,
    with the checksums appended), the attached files, and the provenance
    (`gh attestation verify <file> --repo pid1/asterism`). Edit the notes
    for anything new in this release, then publish it.

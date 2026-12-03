@@ -58,6 +58,7 @@ pub fn describe(e: &Event) -> String {
             let why = match reason {
                 CallRejectReason::LegLimit => "bridge full",
                 CallRejectReason::Codec => "no ulaw",
+                CallRejectReason::Maintenance => "maintenance",
             };
             format!("call rejected from {from}: {why}")
         }

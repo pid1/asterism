@@ -25,6 +25,7 @@ pub mod config;
 pub mod events;
 pub mod https;
 pub mod lookup;
+pub mod maintenance;
 pub mod node;
 pub mod registration;
 pub mod sender;
@@ -93,6 +94,11 @@ impl StatusFeed {
     /// 10 s); `None` while it is not.
     pub fn ip(&self) -> Option<Ipv4Addr> {
         self.ip.lock().ok().and_then(|ip| *ip)
+    }
+
+    /// 20 ms ticks the node thread has run (published once a second).
+    pub fn ticks(&self) -> u64 {
+        self.stats.lock().map(|s| s.ticks).unwrap_or(0)
     }
 }
 
@@ -328,6 +334,17 @@ impl Running {
                 c.blocked,
                 snap.config_problems,
             );
+            if let Some(what) = maintenance::current() {
+                info!(
+                    "status: maintenance: {} in progress{}",
+                    what.describe(),
+                    if snap.refusing_new {
+                        "; new calls and links refused"
+                    } else {
+                        ""
+                    }
+                );
+            }
             for (leg, node) in &snap.connecting {
                 info!("status: {leg} link to node {node}: connecting");
             }
@@ -363,7 +380,7 @@ impl Running {
         sys::record_stack_high_water(sys::StackSlot::Main);
         let stack = sys::stack_free_min()
             .iter()
-            .zip(["node", "validate", "register", "dns", "main", "send"])
+            .zip(["node", "validate", "register", "dns", "main", "send", "ota"])
             .map(|(v, n)| match v {
                 Some(b) => format!("{n} {b}"),
                 None => format!("{n} -"),

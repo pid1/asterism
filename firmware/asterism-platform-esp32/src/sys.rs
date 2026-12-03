@@ -232,9 +232,12 @@ pub enum StackSlot {
     Main = 4,
     /// The UDP sender.
     Send = 5,
+    /// The transient `ota` thread (one per update). Kept as the least
+    /// free stack over every update since boot.
+    Ota = 6,
 }
 
-const SLOTS: usize = 6;
+const SLOTS: usize = 7;
 #[allow(clippy::declare_interior_mutable_const)]
 const UNKNOWN: AtomicU32 = AtomicU32::new(u32::MAX);
 static STACK_FREE_MIN: [AtomicU32; SLOTS] = [UNKNOWN; SLOTS];
@@ -244,11 +247,21 @@ static STACK_FREE_MIN: [AtomicU32; SLOTS] = [UNKNOWN; SLOTS];
 pub fn record_stack_high_water(slot: StackSlot) {
     // SAFETY: a null handle means the calling task; ESP-IDF counts bytes.
     let free = unsafe { sys::uxTaskGetStackHighWaterMark(core::ptr::null_mut()) };
-    STACK_FREE_MIN[slot as usize].store(free, Ordering::Relaxed);
+    match slot {
+        // A new thread per update: keep the worst over all of them.
+        StackSlot::Ota => STACK_FREE_MIN[slot as usize].fetch_min(free, Ordering::Relaxed),
+        _ => STACK_FREE_MIN[slot as usize].swap(free, Ordering::Relaxed),
+    };
+}
+
+/// The calling task's least free stack so far, in bytes.
+pub fn stack_free_now() -> u32 {
+    // SAFETY: a null handle means the calling task.
+    unsafe { sys::uxTaskGetStackHighWaterMark(core::ptr::null_mut()) }
 }
 
 /// Least free stack (bytes) seen per thread: node, validate, register,
-/// dns, main, send. `None` until that thread has recorded it.
+/// dns, main, send, ota. `None` until that thread has recorded it.
 pub fn stack_free_min() -> [Option<u32>; SLOTS] {
     let mut out = [None; SLOTS];
     for (o, a) in out.iter_mut().zip(STACK_FREE_MIN.iter()) {
