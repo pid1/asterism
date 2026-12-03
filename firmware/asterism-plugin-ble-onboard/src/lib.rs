@@ -57,6 +57,8 @@ use esp_idf_svc::nvs::EspDefaultNvsPartition;
 use esp_idf_svc::wifi::WifiEvent;
 use log::{info, warn};
 
+/// How long after start the host must have synced before that is reported.
+const SYNC_WAIT_MS: u64 = 5_000;
 /// Button and clock sampling period.
 const TICK: Duration = Duration::from_millis(20);
 /// How often Wi-Fi and registration are re-read for Status.
@@ -185,7 +187,14 @@ fn spawn_worker(ctx: Arc<Ctx>) {
             stack: 6 * 1024,
             stack_in: StackIn::Psram,
         },
-        move || Worker { ctx, last_facts: 0 }.run(),
+        move || {
+            Worker {
+                ctx,
+                last_facts: 0,
+                sync_due: None,
+            }
+            .run()
+        },
     );
     if let Err(e) = r {
         warn!("onboard: could not start the onboarding thread: {e:#}");
@@ -472,12 +481,26 @@ impl Sampler {
 struct Worker {
     ctx: Arc<Ctx>,
     last_facts: u64,
+    /// When the host should have synced after a start; cleared once it
+    /// has, or once the missing sync was reported.
+    sync_due: Option<u64>,
 }
 
 impl Worker {
     fn run(mut self) {
         loop {
             let now = now_ms();
+            if let Some(due) = self.sync_due {
+                if nimble::synced() {
+                    self.sync_due = None;
+                } else if now >= due {
+                    warn!(
+                        "onboard: the Bluetooth host has not synced with the controller {} s after start: not advertising",
+                        SYNC_WAIT_MS / 1000
+                    );
+                    self.sync_due = None;
+                }
+            }
             let facts = (now.saturating_sub(self.last_facts) >= FACTS_EVERY_MS).then(|| {
                 self.last_facts = now;
                 self.facts()
@@ -553,6 +576,7 @@ impl Worker {
                 match on_internal_stack(move || nimble::start(passkey).map_err(|e| e.to_string())) {
                     Some(Ok(())) => {
                         info!("onboard: window open, Bluetooth on");
+                        self.sync_due = Some(now_ms() + SYNC_WAIT_MS);
                         sys::log_heap("onboard: Bluetooth on");
                     }
                     Some(Err(e)) => warn!("onboard: Bluetooth did not start: {e}"),

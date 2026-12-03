@@ -64,6 +64,13 @@ static STATUS_UUID: sys::ble_uuid128_t = uuid128(uuid::STATUS);
 static STATUS_HANDLE: AtomicU16 = AtomicU16::new(0);
 static OWN_ADDR_TYPE: AtomicU8 = AtomicU8::new(0);
 static RUNNING: AtomicBool = AtomicBool::new(false);
+/// The host reached sync (on_sync ran) since the last start.
+static SYNCED: AtomicBool = AtomicBool::new(false);
+
+/// Whether the host has synced with the controller since the last start.
+pub fn synced() -> bool {
+    SYNCED.load(Ordering::Relaxed)
+}
 static PASSKEY_PAIRING: AtomicBool = AtomicBool::new(false);
 
 struct Table(*const sys::ble_gatt_svc_def);
@@ -179,6 +186,7 @@ pub fn start(passkey: bool) -> Result<(), EspError> {
         return Ok(());
     }
     PASSKEY_PAIRING.store(passkey, Ordering::Relaxed);
+    SYNCED.store(false, Ordering::Relaxed);
     let svcs = table(passkey);
     // SAFETY: called from one thread (the onboarding thread) while the
     // stack is down; ble_hs_cfg is NimBLE's global configuration, set
@@ -188,7 +196,14 @@ pub fn start(passkey: bool) -> Result<(), EspError> {
         // ("Bluetooth MAC: …", tag BLE_INIT); keep that tag to warnings.
         // Our own line names only the advertised suffix.
         sys::esp_log_level_set(c"BLE_INIT".as_ptr(), sys::esp_log_level_t_ESP_LOG_WARN);
-        esp!(sys::nimble_port_init())?;
+        // Controller init and enable, then the host (nimble_port_init does
+        // all three in ESP-IDF v5.5).
+        let rc = sys::nimble_port_init();
+        if rc != sys::ESP_OK {
+            warn!("onboard: nimble_port_init (controller and host) failed: rc {rc}");
+            return esp!(rc);
+        }
+        info!("onboard: nimble_port_init: controller enabled, host initialised");
         let cfg = &mut *ptr::addr_of_mut!(sys::ble_hs_cfg);
         cfg.sync_cb = Some(on_sync);
         cfg.reset_cb = Some(on_reset);
@@ -211,12 +226,19 @@ pub fn start(passkey: bool) -> Result<(), EspError> {
             rc
         };
         if rc != 0 {
-            warn!("onboard: GATT table refused ({rc})");
+            warn!("onboard: GATT table refused (count_cfg/add_svcs rc {rc})");
             let _ = sys::nimble_port_deinit();
             return esp!(sys::ESP_FAIL);
         }
-        sys::ble_svc_gap_device_name_set(name().as_ptr());
+        let rc = sys::ble_svc_gap_device_name_set(name().as_ptr());
+        info!("onboard: Bluetooth initialised; GATT table registered; name set (rc {rc})");
     }
+    // Up from here on, BEFORE the host thread exists: the host runs at
+    // priority 21 and can reach sync (and call on_sync, which advertises
+    // only while up) before this lower-priority thread runs again. Setting
+    // this afterwards let on_sync find the stack "down" and skip
+    // advertising without a word.
+    RUNNING.store(true, Ordering::Relaxed);
     // The host task, with its stack in PSRAM rather than the internal RAM
     // nimble_port_freertos_init would take (4 KiB). Same core and priority
     // as ESP-IDF's own (core 0, configMAX_PRIORITIES - 4). It never touches
@@ -241,13 +263,14 @@ pub fn start(passkey: bool) -> Result<(), EspError> {
     match host {
         Ok(h) => *HOST.lock().unwrap_or_else(|e| e.into_inner()) = Some(h),
         Err(e) => {
+            RUNNING.store(false, Ordering::Relaxed);
             warn!("onboard: NimBLE host thread did not start: {e:#}");
             // SAFETY: the host never ran; undo nimble_port_init.
             let _ = unsafe { sys::nimble_port_deinit() };
             return esp!(sys::ESP_FAIL);
         }
     }
-    RUNNING.store(true, Ordering::Relaxed);
+    info!("onboard: NimBLE host thread started; waiting for host sync");
     Ok(())
 }
 
@@ -282,10 +305,18 @@ unsafe extern "C" fn on_sync() {
     // SAFETY: plain NimBLE calls on the host task once the host is in
     // sync with the controller.
     unsafe {
-        sys::ble_hs_util_ensure_addr(0);
+        let rc = sys::ble_hs_util_ensure_addr(0);
         let mut t = 0u8;
-        if sys::ble_hs_id_infer_auto(0, &mut t) == 0 {
+        let rc2 = sys::ble_hs_id_infer_auto(0, &mut t);
+        if rc2 == 0 {
             OWN_ADDR_TYPE.store(t, Ordering::Relaxed);
+        }
+        SYNCED.store(true, Ordering::Relaxed);
+        // The address type only (0 public, 1 random), never the address.
+        if rc == 0 && rc2 == 0 {
+            info!("onboard: host in sync with the controller (address type {t})");
+        } else {
+            warn!("onboard: host in sync, but no usable address (ensure_addr rc {rc}, infer_auto rc {rc2})");
         }
     }
     advertise();
@@ -299,12 +330,14 @@ unsafe extern "C" fn on_reset(reason: c_int) {
 /// in the scan response.
 pub fn advertise() {
     if !running() {
+        warn!("onboard: not advertising: Bluetooth is not up");
         return;
     }
     // SAFETY: the structures live across the calls, which copy them; the
     // UUID and name are 'static.
     unsafe {
         if sys::ble_gap_adv_active() != 0 {
+            info!("onboard: already advertising");
             return;
         }
         let mut f = sys::ble_hs_adv_fields {
@@ -339,7 +372,9 @@ pub fn advertise() {
             ptr::null_mut(),
         );
         if rc != 0 || rc2 != 0 || rc3 != 0 {
-            warn!("onboard: advertising failed ({rc}, {rc2}, {rc3})");
+            warn!(
+                "onboard: advertising failed: adv_set_fields rc {rc}, adv_rsp_set_fields rc {rc2}, adv_start rc {rc3}"
+            );
         } else {
             info!(
                 "onboard: advertising as {}",
