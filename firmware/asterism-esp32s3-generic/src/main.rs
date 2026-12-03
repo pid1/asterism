@@ -5,8 +5,9 @@
 //! the USB console, reads its configuration from NVS (written by `provision`;
 //! the image holds no credentials), joins Wi-Fi and runs the node
 //! (`asterism-platform-esp32`). It touches no pins except an optional status
-//! LED ([`board::status_led`]). Without Wi-Fi settings in NVS it says so and
-//! idles.
+//! LED ([`board::status_led`]) and an optional onboarding button
+//! ([`board::button`]). Without Wi-Fi settings in NVS it says so, idles and
+//! advertises for Bluetooth LE onboarding (`asterism-plugin-ble-onboard`).
 
 mod board;
 // The boot report is not board-specific; share the E290's rather than copy it.
@@ -17,6 +18,8 @@ use std::time::Duration;
 
 use asterism_platform_esp32::config::DeviceConfig;
 use asterism_platform_esp32::{sys, wifi, Running};
+use asterism_plugin_ble_onboard::asterism_ble_onboard::BoardCaps;
+use asterism_plugin_ble_onboard::{ButtonReader, Onboard, Setup};
 use asterism_plugin_ota_esp32::{BootCheck, Ota, OtaSetup};
 
 // The app descriptor carries the crate version, which signed updates check.
@@ -40,12 +43,31 @@ fn main() -> anyhow::Result<()> {
     let sys_loop = EspSystemEventLoop::take()?;
     let nvs = EspDefaultNvsPartition::take()?;
     let mut led = board::status_led(&nvs);
+    let button = board::button(&nvs);
 
     let cfg = DeviceConfig::load(nvs.clone())?;
     info!("config (from NVS): {cfg:?}");
+    // Bluetooth onboarding, pairing by button press (no display). Without
+    // a button, only a board that is not provisioned, has just applied
+    // settings or has ble_boot_window set opens a window.
+    let onboard = Onboard::start(
+        Setup {
+            board: board::NAME,
+            button: button.map(|b| -> ButtonReader { Box::new(move || b.is_low()) }),
+            passkey: None,
+            caps: BoardCaps {
+                gpio_settings: true,
+            },
+        },
+        nvs.clone(),
+        &sys_loop,
+        cfg.check().is_ok(),
+    )?;
     if let Err(problem) = cfg.check() {
-        error!("config: {problem}");
-        idle(&mut led, &problem.to_string());
+        // A board that cannot run has a Bluetooth setup window open.
+        let why = format!("{problem}; or set up over Bluetooth (setup window open)");
+        error!("config: {why}");
+        idle(&mut led, &why);
     }
     let (ssid, pass) = (
         cfg.wifi_ssid.as_deref().unwrap_or_default(),
@@ -55,14 +77,17 @@ fn main() -> anyhow::Result<()> {
         Ok(s) => s,
         Err(e) => {
             error!("Wi-Fi bring-up failed: {e:#}");
-            // A restart retries cleanly (the driver cannot be rebuilt here).
+            // A restart retries cleanly (the driver cannot be rebuilt here),
+            // but not while an onboarding client may be reading why.
             std::thread::sleep(Duration::from_secs(30));
+            onboard.wait_while_open();
             esp_idf_svc::hal::reset::restart();
         }
     };
     sys::log_heap("after Wi-Fi");
 
     let running = Running::start(&cfg, station)?;
+    onboard.attach(running.status_feed());
     sys::log_heap("after node start");
     let ota = Ota::start(OtaSetup {
         board: board::OTA_ID,

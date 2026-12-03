@@ -16,6 +16,52 @@ purpose. To report a vulnerability, see [SECURITY.md](../SECURITY.md).
   services, and DNS. GitHub (HTTPS, `github.com` and
   `*.githubusercontent.com`) only when an update is asked for, or daily if
   you turn automatic updates on (off by default). See [Updates](updates.md).
+- **Bluetooth LE, during an onboarding window only** (below). A second radio
+  interface that can change every setting while it is open.
+
+## Bluetooth onboarding
+
+Settings can be written over Bluetooth LE
+([profile](ble-onboarding.md)). That is a way in that does not need the
+network or the USB cable, so it is kept narrow:
+
+- **No calls during a window.** While a window is open the node refuses
+  new calls and links, for up to 5 minutes (until set up, on a new board).
+  Anyone who can press the button can do that; it is a local action.
+- **Off unless a window is open.** Bluetooth is not initialised at all
+  outside a window. A window opens when the board has no usable settings
+  (until it is set up), after a 3-second button press on a configured board
+  (5 minutes), after an apply (5 minutes, to read the result), and with
+  `ble_boot_window` set, after every power-on (5 minutes). A configured
+  board without a button and without `ble_boot_window` never listens.
+- **Encrypted links only** (LE Secure Connections; legacy pairing is
+  compiled out), one connection at a time, no bonds kept.
+- **Passkey on boards with a display** (the E290 with its screen): a fresh
+  6-digit passkey per pairing, shown on the board, typed into the client.
+  Someone in radio range cannot pair or listen in without seeing the
+  screen. Five failed pairings close the window.
+- **A button press on boards without one.** Their pairing (Just Works) does
+  not authenticate the client, and **an attacker within Bluetooth range
+  during the window can pair first, or sit in the middle of your
+  connection and read the Wi-Fi passphrase and node password you send.**
+  The board accepts settings only from a client admitted by a press on its
+  button (one press, one client), which limits this to the moments you are
+  at the board; it does not stop a nearby attacker. On a board with no
+  button, the power-on that opened the window counts as that press. Use
+  windows only where you trust everyone within range, and check the result.
+- **Secrets are write-only.** No characteristic returns the Wi-Fi
+  passphrase, node password or web admin password; they are never notified
+  or logged, and the passkey is never logged (not even as a frame
+  checksum). The web admin password is stored only as the web UI's salted
+  hash ([the admin password record](configuration.md#the-admin-password-record)),
+  never as text, and cannot be cleared back to the default over Bluetooth.
+- **All or nothing.** Settings are staged in RAM and stored only after the
+  whole configuration passes the same checks as `provision`; a dropped
+  connection stores nothing.
+- **Readable without pairing:** the profile version, firmware version,
+  board name, pairing method, whether the board is set up and which
+  settings it takes (the Info characteristic). The board's Bluetooth
+  address is its fixed public one while it advertises.
 
 ## Who can connect
 

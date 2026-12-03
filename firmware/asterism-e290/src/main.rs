@@ -10,6 +10,11 @@
 //!
 //! With the `display` feature (off by default) it also shows its status on
 //! the e-ink panel ([`screen`]).
+//!
+//! Bluetooth LE onboarding (`asterism-plugin-ble-onboard`): a board without
+//! settings advertises until it is set up; a long press on the button
+//! (GPIO21) opens a 5-minute window on a configured one. With the display,
+//! pairing uses a passkey shown on the panel; without it, a button press.
 
 mod board;
 mod screen;
@@ -19,12 +24,14 @@ use std::time::Duration;
 
 use asterism_platform_esp32::config::DeviceConfig;
 use asterism_platform_esp32::{sys, wifi, Running};
+use asterism_plugin_ble_onboard::asterism_ble_onboard::BoardCaps;
+use asterism_plugin_ble_onboard::{Onboard, Setup};
 use asterism_plugin_ota_esp32::{BootCheck, Ota, OtaSetup};
 
 // The app descriptor carries the crate version, which signed updates check.
 asterism_plugin_ota_esp32::app_desc!();
 use esp_idf_svc::eventloop::EspSystemEventLoop;
-use esp_idf_svc::hal::gpio::PinDriver;
+use esp_idf_svc::hal::gpio::{PinDriver, Pull};
 use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::nvs::EspDefaultNvsPartition;
 use log::{error, info};
@@ -44,6 +51,7 @@ fn main() -> anyhow::Result<()> {
     #[cfg(not(feature = "display"))]
     let parts = board::split(peripherals.pins);
     let mut led = PinDriver::output(parts.led)?;
+    let button = PinDriver::input(parts.button, Pull::Up)?;
     #[cfg(feature = "display")]
     let screen = screen::Screen::start(parts.display);
     #[cfg(not(feature = "display"))]
@@ -53,10 +61,27 @@ fn main() -> anyhow::Result<()> {
 
     let cfg = DeviceConfig::load(nvs.clone())?;
     info!("config (from NVS): {cfg:?}");
+    info!("onboarding button: GPIO{}", board::BUTTON_GPIO);
+    // Bluetooth onboarding: a window opens now if the board is not
+    // provisioned (or after an apply, or with ble_boot_window); a long
+    // press on the button opens one later.
+    let onboard = Onboard::start(
+        Setup {
+            board: board::NAME,
+            button: Some(Box::new(move || button.is_low())),
+            passkey: screen.passkey_sink(),
+            caps: BoardCaps::default(),
+        },
+        nvs.clone(),
+        &sys_loop,
+        cfg.check().is_ok(),
+    )?;
     if let Err(problem) = cfg.check() {
-        error!("config: {problem}");
+        // A board that cannot run has a Bluetooth setup window open.
+        let why = format!("{problem}; or set up over Bluetooth (setup window open)");
+        error!("config: {why}");
         screen.not_provisioned(&cfg);
-        idle(&mut led, &problem.to_string());
+        idle(&mut led, &why);
     }
     screen.starting(&cfg);
     let (ssid, pass) = (
@@ -68,14 +93,17 @@ fn main() -> anyhow::Result<()> {
         Err(e) => {
             error!("Wi-Fi bring-up failed: {e:#}");
             screen.no_wifi(&cfg);
-            // A restart retries cleanly (the driver cannot be rebuilt here).
+            // A restart retries cleanly (the driver cannot be rebuilt here),
+            // but not while an onboarding client may be reading why.
             std::thread::sleep(Duration::from_secs(30));
+            onboard.wait_while_open();
             esp_idf_svc::hal::reset::restart();
         }
     };
     sys::log_heap("after Wi-Fi");
 
     let running = Running::start(&cfg, station)?;
+    onboard.attach(running.status_feed());
     sys::log_heap("after node start");
     let ota = Ota::start(OtaSetup {
         board: board::OTA_ID,

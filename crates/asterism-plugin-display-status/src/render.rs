@@ -277,6 +277,7 @@ pub fn render(status: &Status, last_heard: Option<&str>) -> Framebuffer {
             let y = header(&mut fb, status);
             message(&mut fb, y, Some(sym_none), "No Wi-Fi", "Reconnecting");
         }
+        State::Passkey(p) => passkey(&mut fb, &p.text()),
         State::Online {
             registration,
             address,
@@ -438,6 +439,99 @@ fn message(fb: &mut Framebuffer, above: i32, sym: Option<Symbol>, title: &str, d
     text_fit(fb, detail, MARGIN, dbase, MEDIUM, RIGHT - MARGIN);
 }
 
+/// Draws into a [`Framebuffer`] at an integer scale: each pixel becomes a
+/// `k` x `k` block, offset by `(x, y)`. Used to blow up ProFont's largest
+/// size for the passkey.
+struct Scaled<'a> {
+    fb: &'a mut Framebuffer,
+    k: i32,
+    x: i32,
+    y: i32,
+}
+
+impl OriginDimensions for Scaled<'_> {
+    fn size(&self) -> Size {
+        Size::new(WIDTH, HEIGHT)
+    }
+}
+
+impl DrawTarget for Scaled<'_> {
+    type Color = BinaryColor;
+    type Error = core::convert::Infallible;
+
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = Pixel<BinaryColor>>,
+    {
+        for Pixel(p, c) in pixels {
+            if c == INK {
+                fill(
+                    self.fb,
+                    self.x + p.x * self.k,
+                    self.y + p.y * self.k,
+                    self.k,
+                    self.k,
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The instruction under the passkey.
+pub(crate) const PASSKEY_INSTRUCTION: &str = "Type this passkey to pair";
+/// Clear space between the passkey and the instruction.
+const PASSKEY_GAP: i32 = 10;
+
+/// The largest integer scale of [`LARGE`] at which `n` characters fit
+/// across the panel and their capitals fit in `height` pixels.
+pub(crate) fn passkey_scale(n: usize, height: i32) -> i32 {
+    let fits =
+        |k: i32| text_width(LARGE, n) * k <= RIGHT - MARGIN && cap_height(LARGE) * k <= height;
+    let mut k = 1;
+    while fits(k + 1) {
+        k += 1;
+    }
+    k
+}
+
+/// Room for the passkey's capitals: from the top margin to the
+/// instruction line, less the gap.
+fn passkey_room() -> i32 {
+    let ibase = BOTTOM - descent(MEDIUM);
+    ibase - cap_height(MEDIUM) - PASSKEY_GAP - MARGIN
+}
+
+/// The pairing screen: the passkey as large as it fits, centred, and one
+/// line of instruction.
+fn passkey(fb: &mut Framebuffer, digits: &str) {
+    let room = passkey_room();
+    let k = passkey_scale(digits.len(), room);
+    let w = text_width(LARGE, digits.len()) * k;
+    let x = (WIDTH as i32 - w) / 2;
+    let cap_top = MARGIN + (room - cap_height(LARGE) * k) / 2;
+    // The glyph cell's top sits above the capitals by the font's ascent
+    // less its cap height.
+    let ascent = glyph_baseline(LARGE) - cap_height(LARGE);
+    let mut target = Scaled {
+        fb,
+        k,
+        x,
+        y: cap_top - ascent * k,
+    };
+    let ts = TextStyleBuilder::new().baseline(Baseline::Top).build();
+    let _ = Text::with_text_style(digits, Point::zero(), style(LARGE), ts).draw(&mut target);
+    let ibase = BOTTOM - descent(MEDIUM);
+    let iw = text_width(MEDIUM, PASSKEY_INSTRUCTION.len());
+    text_left(
+        fb,
+        PASSKEY_INSTRUCTION,
+        (WIDTH as i32 - iw) / 2,
+        ibase,
+        MEDIUM,
+    );
+}
+
 /// The not-provisioned screen: what is wrong and what to do.
 fn not_provisioned(fb: &mut Framebuffer, status: &Status) {
     let s = cap_height(LARGE) + 2;
@@ -458,7 +552,7 @@ fn not_provisioned(fb: &mut Framebuffer, status: &Status) {
     let b2 = b1 + 20;
     text_fit(
         fb,
-        "Run provision over USB.",
+        "Set up by Bluetooth or USB.",
         MARGIN,
         b2,
         MEDIUM,
@@ -489,6 +583,36 @@ mod tests {
             .filter(|&y| (0..WIDTH).any(|x| fb.is_ink(x, y as u32)))
             .collect();
         (rows[0], *rows.last().unwrap())
+    }
+
+    #[test]
+    fn passkey_is_as_large_as_fits() {
+        let room = passkey_room();
+        let k = passkey_scale(6, room);
+        assert!(k >= 3, "scale {k}");
+        let next = k + 1;
+        assert!(
+            text_width(LARGE, 6) * next > RIGHT - MARGIN || cap_height(LARGE) * next > room,
+            "scale {next} would also fit"
+        );
+        // The digits' ink is exactly k times the font's capitals.
+        let f = render(
+            &Status {
+                callsign: None,
+                node_number: None,
+                state: State::Passkey(crate::Passkey::new(888_888)),
+            },
+            None,
+        );
+        let ink_rows: alloc::vec::Vec<u32> = (0..HEIGHT)
+            .filter(|&y| (0..WIDTH).any(|x| f.is_ink(x, y)))
+            .collect();
+        let first = ink_rows[0] as i32;
+        let digits_bottom = (first..HEIGHT as i32)
+            .take_while(|&y| (0..WIDTH).any(|x| f.is_ink(x, y as u32)))
+            .last()
+            .unwrap();
+        assert_eq!(digits_bottom - first + 1, cap_height(LARGE) * k);
     }
 
     #[test]

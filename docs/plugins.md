@@ -25,6 +25,7 @@ Board-specific plugins live in the firmware workspace and use ESP-IDF:
 | `firmware/asterism-plugin-display-e290` | Heltec Vision Master E290 | Drives the e-ink panel (SSD1680) with `asterism-plugin-display-status`; behind the `display` feature of `asterism-e290`, off by default, not yet verified on hardware |
 | `firmware/asterism-plugin-webui-esp32` | every board | Serves `asterism-plugin-webui` with ESP-IDF's `esp_http_server` on port 80; stores settings in NVS as `provision` does; on unless `webui = "false"`; not yet verified on hardware |
 | `firmware/asterism-plugin-ota-esp32` | Any ESP32-S3 board (both builds link it) | Writes updates into the inactive app slot, runs the self-test and rollback, fetches releases, and the opt-in daily update; the API the web UI calls. Not yet verified on hardware |
+| `firmware/asterism-plugin-ble-onboard` | Any ESP32-S3 (both builds) | Bluetooth LE onboarding on NimBLE: the GATT server, the button, NVS commits; the profile, validation and state machine are in the host-tested `crates/asterism-ble-onboard` (`no_std` + `alloc`). See [Bluetooth LE onboarding](ble-onboarding.md); verified on the E290 with the display, not yet on boards without one |
 
 The host tool `crates/asterism-ota-tool` makes keys, signs packages and runs
 a board's exact checks on a package (`verify`).
@@ -133,7 +134,10 @@ Refresh policy (`RefreshPolicy`, unit-tested):
 - at most one refresh every 30 s while the screen stays the same kind
   (link, talker or registration changes on the node screen); a change to
   another kind of screen (the node coming online, Wi-Fi lost) after
-  5 s. Until then the panel
+  5 s; the Bluetooth passkey appearing or going at once, whatever was
+  refreshed before (pairing gives the person 30 s and a full refresh takes
+  3.3 s; while pairing is pending the E290 sends the display only the
+  passkey screen, so no status change can replace it). Until then the panel
   keeps the last frame, and the next refresh shows the newest status;
 - **every refresh is full** (about 3.3 s on the E290, with the black and
   white flash). Partial refreshes are not used: on the E290 the controller

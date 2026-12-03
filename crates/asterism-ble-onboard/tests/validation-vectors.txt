@@ -1,0 +1,128 @@
+# Validation cases shared by this crate's tests (tests/vectors.rs) and
+# conformance/tests/selftest/test_ble_onboard_vectors.py, which runs them
+# through firmware/tools/provision.py, so the two validators cannot drift.
+#
+# Each case starts from wifi_ssid = example-network, wifi_pass =
+# example-passphrase, node_number = 123456, then applies its lines:
+#   set <key> <value>    (the value is the rest of the line; may be empty)
+#   unset <key>
+#   expect ok            the configuration is accepted
+#   expect <key>         it is refused, and the first problem names <key>
+# Made-up values only.
+
+case base
+expect ok
+
+case open network
+set wifi_pass
+expect ok
+
+case no ssid
+unset wifi_ssid
+expect wifi_ssid
+
+case ssid 33 bytes
+set wifi_ssid example-network-example-network-x
+expect wifi_ssid
+
+case short passphrase
+set wifi_pass short
+expect wifi_pass
+
+case 64-byte passphrase
+set wifi_pass 0123456789012345678901234567890123456789012345678901234567890123
+expect ok
+
+case 65-byte passphrase
+set wifi_pass 01234567890123456789012345678901234567890123456789012345678901234
+expect wifi_pass
+
+case no node number
+unset node_number
+expect node_number
+
+case node number with a letter
+set node_number 12345a
+expect node_number
+
+case port 0
+set iax_port 0
+expect iax_port
+
+case port 65536
+set iax_port 65536
+expect iax_port
+
+case port 4570
+set iax_port 4570
+expect ok
+
+case allowlist
+set link_allowlist 1999, 2000
+expect ok
+
+case bad allowlist
+set link_allowlist 1999,abc
+expect link_allowlist
+
+case node table
+set nodes 654321=192.0.2.10:4569,654322=[2001:db8::1]:4570
+expect ok
+
+case node table with a host name
+set nodes 654321=node.example.org
+expect nodes
+
+case domain
+set dns_domain nodes.example.org
+expect ok
+
+case bad domain
+set dns_domain localhost
+expect dns_domain
+
+case same nat off
+set allow_same_nat false
+expect ok
+
+case same nat maybe
+set allow_same_nat maybe
+expect allow_same_nat
+
+case led gpio
+set status_led_gpio 48
+expect ok
+
+case led on a strapping pin
+set status_led_gpio 0
+expect status_led_gpio
+
+case button on boot
+set button_gpio 0
+expect ok
+
+case button on a strapping pin
+set button_gpio 45
+expect button_gpio
+
+case button and led on one pin
+set button_gpio 21
+set status_led_gpio 21
+expect button_gpio
+
+case boot window on
+set ble_boot_window true
+expect ok
+
+case boot window bad
+set ble_boot_window sometimes
+expect ble_boot_window
+
+case test client alone
+set test_client_user example-client
+expect test_client_user
+
+case reserved test client
+set test_client_user radio
+set test_client_secret example-client-secret-not-real-000
+expect test_client_user

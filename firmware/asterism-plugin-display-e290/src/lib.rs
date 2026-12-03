@@ -178,7 +178,7 @@ fn run(mut panel: Panel, rx: Receiver<Status>) {
                     RefreshKind::Full => counts.0 += 1,
                     RefreshKind::Partial => counts.1 += 1,
                 }
-                // The scene's state word and
+                // The scene's state word (never a passkey's digits) and
                 // whether the controller ran a waveform, so a log tells
                 // "requested and driven" from "not requested".
                 let state = scene
@@ -203,18 +203,24 @@ fn run(mut panel: Panel, rx: Receiver<Status>) {
                     counts.1,
                     stack_free(),
                 );
-                // The frame checksum, to compare with the host's rendering
-                // (heltec-e290.md); quiet unless built with `frame-log`.
-                log::log!(
-                    if cfg!(feature = "frame-log") {
-                        log::Level::Info
-                    } else {
-                        log::Level::Debug
-                    },
-                    "display: frame fnv1a 0x{:08x} (panel RAM fnv1a 0x{:08x}); scene {scene}",
-                    frame_checksum,
-                    asterism_plugin_display_status::framebuffer::fnv1a32(&new),
-                );
+                if matches!(status.state, State::Passkey(_)) {
+                    // A checksum of the passkey frame would give the
+                    // passkey away (a million candidates to try).
+                    info!("display: scene {scene} (no checksum: it would reveal the passkey)");
+                } else {
+                    // The frame checksum, to compare with the host's rendering
+                    // (heltec-e290.md); quiet unless built with `frame-log`.
+                    log::log!(
+                        if cfg!(feature = "frame-log") {
+                            log::Level::Info
+                        } else {
+                            log::Level::Debug
+                        },
+                        "display: frame fnv1a 0x{:08x} (panel RAM fnv1a 0x{:08x}); scene {scene}",
+                        frame_checksum,
+                        asterism_plugin_display_status::framebuffer::fnv1a32(&new),
+                    );
+                }
             }
             Err(e) => warn!("display: refresh failed: {e:#}"),
         }

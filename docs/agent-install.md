@@ -45,8 +45,23 @@ storage is planned for release builds, not available today.
 builds a generic ESP32-S3 image that can be flashed without the Rust
 toolchain ([Release image instead of a build](#release-image-instead-of-a-build)),
 but no release has been published yet, and that build has not been run on
-real hardware. Bluetooth onboarding from Pocket Shack, a web UI and
-over-the-air updates are planned, not available.
+real hardware. Both builds also take settings over Bluetooth LE
+([profile](ble-onboarding.md)). That is verified on the E290 with its
+screen and the reference client, not yet with the setup page in Chrome or
+on boards without a display: use USB provisioning (the steps below) unless
+the person asks for Bluetooth, and then say which of those is untested.
+The person needs the board's screen in view before connecting: there are
+about 25 seconds to type the passkey. A native onboarding app is planned,
+not available.
+
+**Bluetooth onboarding, if used.** Never type, paste or relay the person's
+Wi-Fi passphrase or node password into a Bluetooth client yourself: the
+person enters them in the setup page or at the prompts of
+`firmware/tools/ble_onboard.py` (which reads a secrets file or prompts; it
+takes no secrets on the command line). The passkey on the E290's screen is
+read and typed by the person, not by you. On a board without a display, tell
+the person that pairing there is weaker against someone in radio range
+([Security](security.md#bluetooth-onboarding)).
 
 ## 1. Check the computer
 

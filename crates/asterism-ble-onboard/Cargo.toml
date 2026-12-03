@@ -1,0 +1,16 @@
+[package]
+name = "asterism-ble-onboard"
+version.workspace = true
+description = "Asterism Bluetooth LE onboarding: the GATT profile's encodings, settings validation (the same rules as provision.py) and the onboarding window and pairing state machine, without any Bluetooth stack"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.80"
+categories = ["embedded", "no-std"]
+keywords = ["allstarlink", "bluetooth", "ham-radio", "no-std"]
+
+[dependencies]
+asterism-core = { path = "../asterism-core" }
+asterism-plugin-lookup-asl-dns = { path = "../asterism-plugin-lookup-asl-dns" }
+# The admin password's stored form and policy (`password::set_admin_password`).
+asterism-plugin-webui = { path = "../asterism-plugin-webui" }

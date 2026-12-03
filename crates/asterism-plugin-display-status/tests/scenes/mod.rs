@@ -2,7 +2,9 @@
 //! `render-scenes` example. Example data only: node 123456, private nodes
 //! 1996 to 1999, callsign N0CALL, documentation addresses.
 
-use asterism_plugin_display_status::{Leg, Mode, Registration, State, Status, StatusDisplay};
+use asterism_plugin_display_status::{
+    Leg, Mode, Passkey, Registration, State, Status, StatusDisplay,
+};
 
 /// One scene: a file name, a caption and what to render.
 #[allow(dead_code)] // the golden tests do not use the caption
@@ -165,6 +167,16 @@ pub fn all() -> Vec<Scene> {
                 callsign: None,
                 node_number: None,
                 state: State::NotProvisioned,
+            },
+            last_heard: None,
+        },
+        Scene {
+            name: "passkey",
+            caption: "Bluetooth pairing: the passkey to type into the setup page or client",
+            status: Status {
+                callsign: Some("N0CALL".into()),
+                node_number: Some("123456".into()),
+                state: State::Passkey(Passkey::new(482_915)),
             },
             last_heard: None,
         },

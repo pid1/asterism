@@ -79,12 +79,24 @@ Today:
   setting written over USB. An update runs only while no call or link is
   up and refuses new ones until it ends. See [Updates](docs/updates.md).
 
+- **Onboarding over Bluetooth LE** from a phone or laptop: the reference
+  Python client writes Wi-Fi, node settings and the web UI admin password,
+  checked by the board with the same rules as USB provisioning. Bluetooth
+  runs only during a short onboarding window (a new board, or a long press
+  on an idle node's button) and new calls wait until it closes; the E290
+  with its screen pairs by passkey (about 25 seconds to type it). Verified
+  on the E290 with its screen. See
+  [Bluetooth LE onboarding](docs/ble-onboarding.md).
+
 Built but not yet verified on hardware:
 
 - **Automatic updates** (a daily check of the project's releases, off by
   default), **fetching the latest release** from the firmware page, and
   **release-signed images**: the release signing key and the release
   workflow have not run yet.
+- **The Bluetooth setup page** (Web Bluetooth, so Chrome and Edge; not
+  Safari on iPhone) and **Bluetooth onboarding on boards without a
+  display** (Just Works pairing, admitted by a button press).
 
 - **An e-ink status screen** on the E290 (callsign, node number,
   registration, address, links and who was last heard), off by default
@@ -97,7 +109,8 @@ Planned:
   list and tools exist; the voice clips do not yet).
 - **Encrypted settings storage**, flash encryption and Secure Boot for
   release builds.
-- **Onboards from your phone** over Bluetooth.
+- **A native onboarding app** for iPhone (Bluetooth onboarding works
+  from Chrome or Edge and `ble_onboard.py` today).
 
 ## What it looks like
 
@@ -187,6 +200,7 @@ See [Installation](docs/installation.md) for the full steps and
 | [Installation](docs/installation.md) | Flashing and provisioning a development build |
 | [Install with your AI agent](docs/agent-install.md) | Step-by-step instructions written for an AI coding agent |
 | [Configuration](docs/configuration.md) | Settings, provisioning, and the current security level |
+| [Bluetooth LE onboarding](docs/ble-onboarding.md) | The GATT profile, pairing, the setup page and the reference client |
 | [Networking](docs/networking.md) | Port forwarding, NAT and what works without it |
 | [Security](docs/security.md) | What the node exposes and what it does not protect yet |
 | [Updates](docs/updates.md) | Signed updates, rollback, your own signing key, automatic updates |

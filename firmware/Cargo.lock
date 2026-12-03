@@ -51,6 +51,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "asterism-ble-onboard"
+version = "0.1.0"
+dependencies = [
+ "asterism-core",
+ "asterism-plugin-lookup-asl-dns",
+ "asterism-plugin-webui",
+]
+
+[[package]]
 name = "asterism-core"
 version = "0.1.0"
 dependencies = [
@@ -76,7 +85,9 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "asterism-platform-esp32",
+ "asterism-plugin-ble-onboard",
  "asterism-plugin-display-e290",
+ "asterism-plugin-display-status",
  "asterism-plugin-ota-esp32",
  "asterism-plugin-webui-esp32",
  "embuild",
@@ -90,6 +101,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "asterism-platform-esp32",
+ "asterism-plugin-ble-onboard",
  "asterism-plugin-ota-esp32",
  "asterism-plugin-webui-esp32",
  "embuild",
@@ -146,6 +158,19 @@ name = "asterism-plugin-auth-iaxclient"
 version = "0.1.0"
 dependencies = [
  "asterism-core",
+]
+
+[[package]]
+name = "asterism-plugin-ble-onboard"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "asterism-ble-onboard",
+ "asterism-platform-esp32",
+ "asterism-plugin-reg-asl-http",
+ "asterism-plugin-webui-esp32",
+ "esp-idf-svc",
+ "log",
 ]
 
 [[package]]

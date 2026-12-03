@@ -121,3 +121,70 @@ CONFIG_HTTPD_MAX_REQ_HDR_LEN=2048
 # confirms it after its self-test. Uses otadata only; burns no eFuses
 # (no anti-rollback: CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK stays off).
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# Bluetooth LE onboarding (asterism-plugin-ble-onboard; docs/ble-onboarding.md).
+# NimBLE, peripheral only, one connection. Bluetooth runs only while an
+# onboarding window is open; outside one the controller and host are
+# de-initialised and their heap returned.
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_CONTROLLER_ENABLED=y
+CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y
+CONFIG_BT_NIMBLE_ROLE_BROADCASTER=y
+CONFIG_BT_NIMBLE_ROLE_CENTRAL=n
+CONFIG_BT_NIMBLE_ROLE_OBSERVER=n
+CONFIG_BT_NIMBLE_GATT_CLIENT=n
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
+# One advertising set plus one connection (828 bytes each in the controller).
+CONFIG_BT_CTRL_BLE_MAX_ACT=2
+CONFIG_BT_CTRL_BLE_SCAN_DUPL=n
+# Controller features a peripheral does not use: scanning, direct test mode.
+CONFIG_BT_CTRL_BLE_SCAN=n
+CONFIG_BT_CTRL_DTM_ENABLE=n
+# The controller's code in flash instead of IRAM: about 20 KiB more
+# internal heap all the time, for a connection that may stall while flash
+# is being erased (an NVS write). Bluetooth runs only during onboarding,
+# where a stalled or dropped link costs a reconnect; audio is unaffected.
+CONFIG_BT_CTRL_RUN_IN_FLASH_ONLY=y
+# Small buffers: a session moves a few hundred bytes.
+CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=185
+CONFIG_BT_NIMBLE_ATT_MAX_PREP_ENTRIES=16
+CONFIG_BT_NIMBLE_MSYS_1_BLOCK_COUNT=8
+CONFIG_BT_NIMBLE_MSYS_2_BLOCK_COUNT=8
+CONFIG_BT_NIMBLE_TRANSPORT_ACL_FROM_LL_COUNT=8
+CONFIG_BT_NIMBLE_TRANSPORT_EVT_COUNT=12
+CONFIG_BT_NIMBLE_TRANSPORT_EVT_DISCARD_COUNT=4
+# The host's own allocations (mbufs, GATT tables) in PSRAM; the controller's
+# must be internal.
+CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
+# LE Secure Connections only; no bonds are kept.
+CONFIG_BT_NIMBLE_SECURITY_ENABLE=y
+CONFIG_BT_NIMBLE_SM_LEGACY=n
+CONFIG_BT_NIMBLE_SM_SC=y
+CONFIG_BT_NIMBLE_SM_SC_ONLY=1
+CONFIG_BT_NIMBLE_NVS_PERSIST=n
+CONFIG_BT_NIMBLE_MAX_BONDS=1
+CONFIG_BT_NIMBLE_MAX_CCCDS=1
+# Bluetooth 5 features off (extended and periodic advertising, 2M and coded
+# PHY): legacy advertising on the 1M PHY is all onboarding uses, and the
+# controller then sets up no extended-advertising state (internal RAM).
+CONFIG_BT_NIMBLE_50_FEATURE_SUPPORT=n
+# Host features a peripheral that keeps no bonds does not use: connection
+# re-attempts (central), a 12-entry filter accept list, signed writes, and
+# the sample Proximity, Alert Notification and Current Time services.
+CONFIG_BT_NIMBLE_ENABLE_CONN_REATTEMPT=n
+CONFIG_BT_NIMBLE_WHITELIST_SIZE=1
+CONFIG_BT_NIMBLE_SM_SIGN_CNT=n
+CONFIG_BT_NIMBLE_PROX_SERVICE=n
+CONFIG_BT_NIMBLE_ANS_SERVICE=n
+CONFIG_BT_NIMBLE_CTS_SERVICE=n
+# NimBLE's INFO lines describe GATT procedures; warnings and errors only.
+CONFIG_BT_NIMBLE_LOG_LEVEL_WARNING=y
+# Coexistence with Wi-Fi: ESP-IDF's software arbitration, required when both
+# radios run. The Bluetooth controller and host tasks stay on core 0 with
+# Wi-Fi, so they never preempt the node thread on core 1.
+CONFIG_ESP_COEX_SW_COEXIST_ENABLE=y
+CONFIG_BT_CTRL_PINNED_TO_CORE_0=y
+CONFIG_BT_NIMBLE_PINNED_TO_CORE_0=y
+# No power saving: Bluetooth modem sleep off, as Wi-Fi's is.
+CONFIG_BT_CTRL_MODEM_SLEEP=n
