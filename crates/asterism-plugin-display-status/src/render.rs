@@ -552,7 +552,7 @@ fn not_provisioned(fb: &mut Framebuffer, status: &Status) {
     let b2 = b1 + 20;
     text_fit(
         fb,
-        "Run provision over USB.",
+        "Set up by Bluetooth or USB.",
         MARGIN,
         b2,
         MEDIUM,

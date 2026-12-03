@@ -77,9 +77,11 @@ fn main() -> anyhow::Result<()> {
         cfg.check().is_ok(),
     )?;
     if let Err(problem) = cfg.check() {
-        error!("config: {problem}");
+        // A board that cannot run has a Bluetooth setup window open.
+        let why = format!("{problem}; or set up over Bluetooth (setup window open)");
+        error!("config: {why}");
         screen.not_provisioned(&cfg);
-        idle(&mut led, &problem.to_string());
+        idle(&mut led, &why);
     }
     screen.starting(&cfg);
     let (ssid, pass) = (

@@ -70,8 +70,11 @@ What the node does with them:
 
 - **No Wi-Fi settings** (a freshly flashed or erased board): it logs
   `config: not provisioned (no Wi-Fi settings in NVS); run `flash` or
-  `provision`` and idles, blinking its LED.
-- **No node number**: it logs that and idles.
+  `provision`; or set up over Bluetooth (setup window open)`, idles
+  blinking its LED, and keeps a [Bluetooth setup window](#bluetooth-onboarding)
+  open; the E290's screen says `Set up by Bluetooth or USB.`
+- **No node number**: it logs that, idles and keeps a Bluetooth setup
+  window open.
 - **No node password**: it joins Wi-Fi and runs, but logs `registration: no
   node_password in NVS; node … runs UNREGISTERED` and never contacts the
   registration server. It still answers calls on your LAN.

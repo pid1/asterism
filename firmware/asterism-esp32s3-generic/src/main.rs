@@ -64,8 +64,10 @@ fn main() -> anyhow::Result<()> {
         cfg.check().is_ok(),
     )?;
     if let Err(problem) = cfg.check() {
-        error!("config: {problem}");
-        idle(&mut led, &problem.to_string());
+        // A board that cannot run has a Bluetooth setup window open.
+        let why = format!("{problem}; or set up over Bluetooth (setup window open)");
+        error!("config: {why}");
+        idle(&mut led, &why);
     }
     let (ssid, pass) = (
         cfg.wifi_ssid.as_deref().unwrap_or_default(),
