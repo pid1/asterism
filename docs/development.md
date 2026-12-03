@@ -55,6 +55,7 @@ toolchain from scratch, delete `firmware/.embuild` and `firmware/target`.
 | `flash [board] [--no-provision] [cargo options]` | Builds, flashes bootloader, `partitions.csv` and the app (to `ota_0`) with espflash and erases `otadata`, so the board boots what was flashed whatever earlier updates left, then runs `provision`. `--no-provision` flashes the app only. `board` as for `build-firmware`; other options (such as `--features display`) go to cargo |
 | `provision` | `firmware/tools/provision.py`: writes the settings from `firmware/secrets.toml` (asking for missing ones on a terminal) into the `nvs` partition with `espflash write-bin` (or esptool). `--secrets PATH`, `--port P`, `--check`, `--flasher`, `--reset-admin-password` (otherwise it reads the board's NVS first and keeps the web UI admin password unless `web_admin_password` sets one). It also compares the board's settings with the file's and names, without values, what writing would discard; it asks on a terminal, `--yes` skips the question, and without a terminal it refuses unless `--yes`. `--export FILE` saves the board's non-secret settings in `secrets.toml` form. Also runs without devenv from a virtual environment with `firmware/tools/requirements-provision.txt` |
 | `flash-phrases <bank>` | `firmware/tools/flash_phrases.py`: checks an announcement phrase bank (magic, version, CRC-32, fits) and writes it at the `phrases` partition's offset with `espflash write-bin` (or esptool); nothing else on the board changes. `--erase` erases the partition, `--where` prints offset and size, `--dry-run` prints the command only, `--port P`, `--flasher`. A synthetic test bank (tones, not speech): `cargo run -p asterism-plugin-announce --example phrasebank -- synth-bank test-bank.bin`. Also runs without devenv (standard library plus espflash or esptool) |
+| `harden [plan\|keys\|build\|simulate\|apply\|check-build] [--mode release\|development]` | Opt-in flash encryption and encrypted settings (`firmware/tools/harden.py`). Only reports (the default `plan`), generates keys on this computer, builds into `firmware/target/hardened-<mode>`, or simulates the eFuse steps on a virtual eFuse file, unless `apply --execute`, which burns eFuses after a typed confirmation. `build-firmware` runs `harden check-build`, which fails if a normal build would burn eFuses. See [Security](security.md#hardening) |
 | `monitor` | Shows the board's serial output without restarting it (`firmware/tools/monitor.py`); `--reset` restarts it through `espflash reset` first, so the output starts with the boot log. `--seconds N` stops after N seconds, `--log FILE` saves a copy, `--port P` picks the port. Ctrl+C quits. Holds the port lock while it runs, so `flash`, `provision` and `flash-phrases` refuse instead of stalling (see Serial console) |
 
 Run any of them without entering the shell with `devenv shell -- <command>`.
@@ -176,7 +177,7 @@ ESP-IDF build in `firmware/target` serves every crate. Board differences
 | `nvs` | 64 KB | Config (planned) |
 | `otadata` | 8 KB | Which app slot boots |
 | `phy_init` | 4 KB | RF calibration |
-| `nvs_keys` | 4 KB | Keys for encrypted NVS (planned) |
+| `nvs_keys` | 4 KB | Keys for encrypted NVS, on [hardened](security.md#hardening) boards only |
 | `ota_0` | 3 MB | App slot A (development builds flash here) |
 | `ota_1` | 3 MB | App slot B; updates alternate between the two ([Updates](updates.md)) |
 | `phrases` | 256 KB at 0x620000 | Announcement phrase bank, raw (subtype `undefined`), memory-mapped at boot; written by `flash-phrases`. Erased or invalid: tones and CW |
@@ -260,7 +261,8 @@ and the client accounts live in the board's NVS partition, written by
 `provision` (also the last step of `flash`) from the gitignored
 `firmware/secrets.toml`; see [Configuration](configuration.md). `build.rs`
 reads no secrets, and `build-firmware` checks every image for the values in
-`firmware/secrets.toml`. NVS is not encrypted yet.
+`firmware/secrets.toml`. NVS is not encrypted unless the board is
+[hardened](security.md#hardening).
 
 ### Firmware structure
 

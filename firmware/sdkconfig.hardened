@@ -1,0 +1,31 @@
+# Hardened builds only (`harden build`), on top of sdkconfig.defaults and
+# one of sdkconfig.hardened-release / sdkconfig.hardened-development.
+# Published images and normal builds never use this file: they burn no
+# eFuses. See docs/security.md, "Hardening".
+#
+# A bootloader built with these settings ENCRYPTS THE FLASH AND BURNS eFUSES
+# ON ITS FIRST BOOT. That cannot be undone.
+
+# Flash encryption (XTS-AES-128). `harden apply` burns a key it generated on
+# the host into BLOCK_KEY0 first, so the bootloader uses that key ("Using
+# pre-loaded flash encryption key in efuse") instead of making one nobody
+# can read; the owner keeps the key file to recover the board over USB.
+CONFIG_SECURE_FLASH_ENC_ENABLED=y
+CONFIG_SECURE_FLASH_ENCRYPTION_AES128=y
+# The app aborts if flash encryption is not actually on (a hardened app on
+# an unhardened board fails its update self-test and rolls back).
+CONFIG_SECURE_FLASH_CHECK_ENC_EN_IN_APP=y
+
+# Encrypted NVS: XTS keys in the `nvs_keys` partition, which flash encryption
+# protects. `harden apply` writes host-generated keys there before the first
+# boot, so `provision` can keep writing settings (encrypted with the same
+# keys) from the host.
+CONFIG_NVS_ENCRYPTION=y
+CONFIG_NVS_SEC_KEY_PROTECT_USING_FLASH_ENC=y
+
+# With flash encryption the bootloader outgrows the 32 KB before the
+# partition table (0x81b0 bytes at the default INFO log level). Warnings and
+# errors only keeps it under, and keeps the flash layout (and `provision`'s
+# offsets) the same as a normal build's. The first boot's progress lines are
+# not printed; its warnings and errors are.
+CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y

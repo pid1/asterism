@@ -160,6 +160,7 @@ in
       # The merged image must end below the phrase-bank partition, so
       # flashing it never touches a bank (or leaves an erased one erased).
       python tools/flash_phrases.py --check-image "$out/$crate-merged.bin"
+      python tools/harden.py check-build "$out"   # a normal build burns no eFuses
       echo "✓ firmware/$out/$crate"
     '';
 
@@ -217,6 +218,14 @@ in
     # board's output without restarting it; --reset restarts it through
     # espflash first. Ctrl+C quits. Not espflash monitor: on macOS it
     # restarts the ESP32-S3 into download mode.
+    # harden [plan|keys|build|simulate|apply|check-build] [--mode M]:
+    # opt-in flash encryption and encrypted settings. Reports only (a dry
+    # run) unless `apply --execute`, which asks for a typed confirmation
+    # before it burns eFuses. See docs/security.md, "Hardening".
+    harden.exec = ''
+      python "${root}/firmware/tools/harden.py" "$@"
+    '';
+
     monitor.exec = ''
       python "${root}/firmware/tools/monitor.py" "$@"
     '';
@@ -258,6 +267,7 @@ in
     echo "  provision        write Wi-Fi and node settings to the board's NVS"
     echo "  flash-phrases    write (or --erase) the announcement phrase bank on the board"
     echo "  monitor          show the board's serial output, no restart (--reset: restart first)"
+    echo "  harden           opt-in flash encryption + encrypted settings (dry run unless told)"
     echo ""
     if ! rustup toolchain list 2>/dev/null | grep -q '^esp'; then
       echo "Firmware: run esp-setup once to install the Xtensa toolchain."
