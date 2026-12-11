@@ -28,6 +28,7 @@ checks behavior against a real ASL3 reference peer (`reference/asl3`).
 | `firmware/` | Separate Cargo workspace for ESP32 boards (Xtensa `esp` toolchain, ESP-IDF via embuild) |
 | `firmware/asterism-e290` | Heltec Vision Master E290 firmware |
 | `firmware/asterism-esp32s3-generic` | Generic ESP32-S3 firmware (16 MB flash, 8 MB octal PSRAM): the release build |
+| `firmware/asterism-nanit` | Nanit Light & Sound night light firmware: speaker, clock display, lamp |
 | `firmware/asterism-plugin-display-e290` | E290 e-ink panel driver and display thread (`display` feature, off by default) |
 | `crates/asterism-plugin-webui` | LAN web UI without the HTTP server: LAN-only check, sessions, CSRF, admin password hashing, settings schema, pages (host-tested) |
 | `firmware/asterism-plugin-webui-esp32` | The web UI on `esp_http_server`, settings in NVS as `provision` stores them (`webui` setting, on by default) |
@@ -67,7 +68,7 @@ All commands run inside `devenv shell` (or as `devenv shell -- <command>`).
 | `fuzz [target\|all] [seconds] [libFuzzer options]` | A cargo-fuzz target (`parse_frame` by default, `parse_ies`, `dns_wire`, or `all`) for 60 s by default, on the nightly pinned in `fuzz/rust-toolchain.toml`, from the committed seeds plus the local corpus; a crash fails and leaves the input in `fuzz/artifacts/`. CI's `fuzz` jobs |
 | `deny [checks]` | `cargo deny` (advisories, licenses, sources by default) on all three workspaces with the one `deny.toml`. CI's `deny` job |
 | `esp-setup` | Install the Xtensa Rust toolchain (once) |
-| `build-firmware [board] [cargo options]` | Build a board's firmware, `e290` (default) or `generic` (cargo options such as `--features display` are passed on), plus a merged image; fails if an image contains a value from `firmware/secrets.toml`, or if the check's self-test (planted dummy values) is not caught; prints the static internal RAM (`firmware/tools/ram_report.py`) |
+| `build-firmware [board] [cargo options]` | Build a board's firmware, `e290` (default), `generic` or `nanit` (cargo options such as `--features display` are passed on), plus a merged image; fails if an image contains a value from `firmware/secrets.toml`, or if the check's self-test (planted dummy values) is not caught; prints the static internal RAM (`firmware/tools/ram_report.py`) |
 | `flash [board] [--no-provision] [cargo options]` | Build, flash and provision NVS from `firmware/secrets.toml` (default `e290`; e.g. `flash e290 --features display`); set `ESPFLASH_PORT` to pick the port |
 | `provision` | Write Wi-Fi and node settings to the board's NVS partition, no rebuild |
 | `flash-phrases <bank> [--port P] [--dry-run]` | Checks an announcement phrase bank (magic, version, CRC-32, size) and writes it into the board's `phrases` partition (0x620000, 256 KiB) with espflash (or esptool), touching nothing else; `--erase` erases the partition (tones and CW again); `--where` prints offset and size |

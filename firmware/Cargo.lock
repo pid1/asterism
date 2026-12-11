@@ -114,6 +114,22 @@ name = "asterism-maintenance"
 version = "0.1.0"
 
 [[package]]
+name = "asterism-nanit"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "asterism-core",
+ "asterism-platform-esp32",
+ "asterism-plugin-ble-onboard",
+ "asterism-plugin-ota-esp32",
+ "asterism-plugin-reg-asl-http",
+ "asterism-plugin-webui-esp32",
+ "embuild",
+ "esp-idf-svc",
+ "log",
+]
+
+[[package]]
 name = "asterism-platform-esp32"
 version = "0.1.0"
 dependencies = [

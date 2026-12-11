@@ -55,6 +55,16 @@ const LOG_QUEUE: usize = 64;
 /// Status and heap line interval.
 const STATUS_EVERY: Duration = Duration::from_secs(60);
 
+/// Optional board hardware for [`Running::start_with`].
+#[derive(Default)]
+pub struct Extras {
+    /// A loudspeaker: the node adds a receive-only local leg and offers
+    /// each mixed 20 ms frame (8 kHz linear PCM) here. Linked audio and
+    /// announcements for local legs (connect, disconnect) both arrive this
+    /// way. The receiver should drain it promptly; full means dropped.
+    pub speaker: Option<std::sync::mpsc::SyncSender<asterism_core::jitter::Pcm>>,
+}
+
 /// The running node, serviced by the caller's task.
 pub struct Running {
     log: Receiver<LogMsg>,
@@ -156,6 +166,15 @@ impl Running {
     /// Starts everything after Wi-Fi is up. `cfg` must have passed
     /// [`DeviceConfig::check`].
     pub fn start(cfg: &DeviceConfig, station: wifi::Station) -> anyhow::Result<Running> {
+        Running::start_with(cfg, station, Extras::default())
+    }
+
+    /// [`Running::start`] with a board's optional hardware ([`Extras`]).
+    pub fn start_with(
+        cfg: &DeviceConfig,
+        station: wifi::Station,
+        extras: Extras,
+    ) -> anyhow::Result<Running> {
         let node_number = cfg
             .node_number
             .clone()
@@ -218,6 +237,7 @@ impl Running {
             config_problems: cfg.access.problems.len() as u32,
             own_public: own_public.clone(),
             announcer,
+            speaker: extras.speaker,
         })?;
 
         let registration = match cfg.node_password.as_deref() {

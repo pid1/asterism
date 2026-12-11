@@ -118,6 +118,10 @@ pub struct NodeSetup {
     pub own_public: Arc<OwnPublicIp>,
     /// Audio announcements, if on ([`crate::announce::setup`]).
     pub announcer: Option<crate::announce::Announcer>,
+    /// A board's loudspeaker, if it has one ([`crate::Extras::speaker`]):
+    /// a receive-only local leg whose mixed frames (linked audio and
+    /// announcements) are offered here, never waiting.
+    pub speaker: Option<SyncSender<Pcm>>,
 }
 
 /// Inbound node links waiting for their lookup, at most.
@@ -276,11 +280,28 @@ impl Echo {
     }
 }
 
+/// Receive-only local leg for a loudspeaker: hands each mixed frame to the
+/// board's audio thread without waiting (a full queue drops the frame). It
+/// never pushes, so the bridge never sees it keyed.
+struct Speaker {
+    leg: LegId,
+    out: SyncSender<Pcm>,
+}
+
+impl Speaker {
+    fn step<A: Auth>(&mut self, node: &mut Node<A>) {
+        while let Some(f) = node.local_pull(self.leg) {
+            let _ = self.out.try_send(f);
+        }
+    }
+}
+
 struct Runner {
     socket: Arc<UdpSocket>,
     sender: Sender,
     node: Node<AuthChain>,
     echo: Option<Echo>,
+    speaker: Option<Speaker>,
     validator: Option<Validator>,
     /// Outstanding external checks and their deadlines (ms).
     pending: Vec<(AuthTicket, u64)>,
@@ -589,6 +610,15 @@ fn run(setup: NodeSetup, socket: Arc<UdpSocket>, sender: Sender) -> io::Result<(
     } else {
         None
     };
+    let speaker = match setup.speaker {
+        Some(out) => {
+            let leg = node
+                .add_local_leg()
+                .ok_or_else(|| io::Error::other("no room for the speaker leg"))?;
+            Some(Speaker { leg, out })
+        }
+        None => None,
+    };
     node.set_lookup(Box::new(setup.lookup.clone()));
     node.set_config_problems(setup.config_problems);
     if let Some((config, voice)) = setup.announcer {
@@ -600,6 +630,7 @@ fn run(setup: NodeSetup, socket: Arc<UdpSocket>, sender: Sender) -> io::Result<(
         sender,
         node,
         echo,
+        speaker,
         validator: setup.validator,
         pending: Vec::new(),
         log: setup.log,
@@ -647,6 +678,9 @@ fn run(setup: NodeSetup, socket: Arc<UdpSocket>, sender: Sender) -> io::Result<(
             r.sender.flush();
             if let Some(echo) = &mut r.echo {
                 echo.step(&mut r.node, now_ms);
+            }
+            if let Some(speaker) = &mut r.speaker {
+                speaker.step(&mut r.node);
             }
             next_tick_us += TICK_US;
             if next_tick_us <= now_us {

@@ -1,0 +1,32 @@
+[package]
+name = "asterism-nanit"
+version.workspace = true
+description = "Asterism firmware for the Nanit Light & Sound night light (ESP32-S3-WROOM-1U)"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[[bin]]
+name = "asterism-nanit"
+harness = false # no test harness on the device; keeps rust-analyzer quiet
+
+[features]
+default = ["announce"]
+# Audio announcements: *70 status and link changes, played on the speaker.
+announce = ["asterism-platform-esp32/announce"]
+
+[dependencies]
+esp-idf-svc = { workspace = true, features = ["std", "binstart"] }
+asterism-core.workspace = true
+asterism-platform-esp32.workspace = true
+asterism-plugin-ble-onboard.workspace = true
+asterism-plugin-ota-esp32.workspace = true
+asterism-plugin-webui-esp32.workspace = true
+asterism-plugin-reg-asl-http.workspace = true
+log.workspace = true
+anyhow.workspace = true
+
+[build-dependencies]
+embuild.workspace = true
