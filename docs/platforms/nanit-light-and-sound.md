@@ -89,5 +89,10 @@ On one unit, 2026-12-11, firmware 0.1.0 built from this branch, flashed with
   number scrolls out, then `JOIn`, `rEG` while registering, then `On`. During
   a client call the leg's scroll, `L   1` and the lit colon show, though the
   lamp's glow makes them hard to read on camera.
-- **Not yet checked:** the passkey on the clock, announcements on the
-  speaker (needs a node link), the top button.
+- **Node link and announcements:** the test client sent `*2` and later `*1`
+  for a public node (monitor only, by agreement: nothing was sent to it).
+  The link came up and went down cleanly, no audio arrived over it, and the
+  laptop microphone recorded two bursts of CW at about 790 Hz from the
+  speaker, the connect and the disconnect announcements.
+- **Not yet checked:** the passkey on the clock, the top button, a
+  transceive link to a node of our own.
