@@ -76,14 +76,18 @@ On one unit, 2026-12-11, firmware 0.1.0 built from this branch, flashed with
   KiB free at boot, 211 KiB after Wi-Fi, node and web UI; static internal RAM
   106.2 KiB.
 - **Wi-Fi, node, web UI:** connected, power save off, UDP bound on the
-  configured port, web UI answering on port 80. Unregistered (no node
-  password yet).
+  configured port, web UI answering on port 80.
+- **Registration:** HTTPS registration accepted (`registered node …; server
+  sees …:<port>`), on a server record of its own with its own IAX port.
 - **Speaker:** a harness client (MD5 account) called the node over the LAN
   and sent four tones in turn (440, 554, 659, 880 Hz, 1 s each); a laptop
   microphone beside the unit recorded 430, 552, 660 and 890 Hz in that order
   (peak bins of 0.5 s windows), then silence after the hang-up.
 - **Lamp:** green throughout that call's audio and off about 1.5 s after it
   (seen through the laptop camera).
-- **Not yet checked:** the clock display by eye, the passkey on the clock,
-  announcements on the speaker (needs a node link), registration, the top
-  button.
+- **Clock** (by eye, through the laptop camera): after a restart the node
+  number scrolls out, then `JOIn`, `rEG` while registering, then `On`. During
+  a client call the leg's scroll, `L   1` and the lit colon show, though the
+  lamp's glow makes them hard to read on camera.
+- **Not yet checked:** the passkey on the clock, announcements on the
+  speaker (needs a node link), the top button.
