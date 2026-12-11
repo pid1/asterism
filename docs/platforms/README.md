@@ -8,7 +8,7 @@ Anything short of all three is a candidate.
 |---|---|---|
 | Heltec Vision Master E290 (ESP32-S3R8) | Reference board. Runs as a registered node on real hardware: client calls, bridge, HTTPS registration, outbound node links | [heltec-e290.md](heltec-e290.md) |
 | ESP32-S3, generic (16 MB flash, 8 MB octal PSRAM) | The release build. Builds in CI; verified on E290 hardware (2026-11-30); not yet run on a plain ESP32-S3 dev kit | [esp32-s3-generic.md](esp32-s3-generic.md) |
-| Nanit Light & Sound (ESP32-S3-WROOM-1U) | A night light with a speaker, clock display and lamp. Builds locally; speaker and lamp verified on one unit (2026-12-11) | [nanit-light-and-sound.md](nanit-light-and-sound.md) |
+| Nanit Light & Sound (ESP32-S3-WROOM-1U) | A night light with a speaker, clock display and lamp. Builds in CI; speaker and lamp verified on one unit (2026-12-11) | [nanit-light-and-sound.md](nanit-light-and-sound.md) |
 | Host (Linux, macOS) | For CI and the conformance harness, not a deployment target | [Development](../development.md) |
 | RP2350 / Pico 2 W, STM32 + Ethernet, nRF | Candidates, not committed | |
 
