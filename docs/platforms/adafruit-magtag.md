@@ -123,13 +123,17 @@ only, and once over the web UI's signed update) and provisioned with
   direction and node number, the audience.
 - **Speaker:** a harness client called the node and sent 440, 554, 659 and
   880 Hz tones. The call completed with no watchdog resets (300 frames). A
-  laptop microphone heard 554, 659 and 880 Hz in order, quietly. Listening
-  in person is still to do.
+  laptop microphone heard 554, 659 and 880 Hz in order, quietly. Later, a
+  live net over a monitor-only link was heard in person on the speaker,
+  quiet, as expected of the small speaker (2026-12-12).
 - **NeoPixels:** by eye, during that call, green, green, yellow, red: the
   level meter at full scale.
-- **Node link:** the test client sent `*2` for a public node (monitor only,
-  by agreement: nothing was sent to it). The link came up as monitor-only,
-  nothing was transmitted, and `*1` dropped it.
+- **Node link:** the test client sent `*2` for public nodes (monitor only,
+  by agreement: nothing was sent to them). The links came up as
+  monitor-only and nothing was transmitted; `*1` drops a link. One node
+  never brought the link up; the reason was not seen.
+- **Flashing:** `flash magtag --no-provision` from download mode (esptool,
+  headers kept as built) booted, and the settings in NVS survived it.
 - **Buttons:** A, B, C and D, pressed in person: mute, volume down, volume
   up and dark mode all worked.
 - **Not yet checked:** the connect and disconnect CW heard in person (the
