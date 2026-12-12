@@ -44,7 +44,7 @@ toolchain from scratch, delete `firmware/.embuild` and `firmware/target`.
 | Command | What it does |
 |---|---|
 | `check` | `cargo fmt --check` and `cargo clippy --all-targets -D warnings` on the host workspace, `cargo fmt --check` on firmware and fuzz, and `firmware/tools/version.py` (one version for both workspaces; see [Versions and releases](#versions-and-releases)) |
-| `check-firmware` | `cargo clippy -D warnings` on the firmware workspace (all but the MagTag), then on `asterism-e290` with `--features display`, then on `asterism-magtag` for `xtensa-esp32s2-espidf` |
+| `check-firmware` | `cargo clippy -D warnings` on the firmware workspace (all but the MagTag), then on `asterism-e290` with `--features display`, then on `asterism-esp32s3-generic` with `--features no-auth` (no auth plugin: the core's `DenyAll` is the only policy, for AUTH-00 on hardware), then on `asterism-magtag` for `xtensa-esp32s2-espidf` |
 | `tests` | `cargo test --workspace` (host); extra arguments are passed on. Not `test`, which is a shell builtin. `devenv test` runs `check` then `tests` |
 | `conformance` | `python -m pytest` in `conformance/`; extra arguments are passed on |
 | `conformance-suite [links\|registration\|md5\|none\|clients\|webui] [-- pytest args]` | Builds `asterism-host` and runs every DUT scenario against it, the running ASL3 reference VM and the local registration mock (only `links` needs the VM), failing on unexpected skips (`conformance/run-dut-suite`); what CI's `links (ASL3 reference peer)` job runs. See [Conformance](conformance.md#ways-to-run-it) |

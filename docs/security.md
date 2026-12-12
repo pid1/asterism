@@ -184,6 +184,11 @@ network or the USB cable, so it is kept narrow:
   who can start updates can therefore keep the node unreachable for that
   long, once per update; the web UI needs the admin password for that.
 
+A board built with `--features no-auth` has no auth plugin at all: the
+core's `DenyAll` is the only policy, and it refuses every inbound call and
+link. That build exists to prove the node fails closed (AUTH-00), on any
+board; it never adds a bypass.
+
 ## Hardening
 
 **Off unless you turn it on, and irreversible when you do.** Published

@@ -15,6 +15,10 @@ harness = false # no test harness on the device
 default = []
 # Audio announcements (*70 status, link changes). The board crates turn it on.
 announce = ["dep:asterism-plugin-announce"]
+# No auth plugin in the chain: the core's DenyAll is the only policy, so the
+# node refuses every inbound call and link (AUTH-00 on hardware, #8). It
+# only leaves plugins out; it never adds a bypass.
+no-auth = []
 
 [dependencies]
 esp-idf-svc = { workspace = true, features = ["std"] }

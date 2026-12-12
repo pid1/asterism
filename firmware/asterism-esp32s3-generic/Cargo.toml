@@ -17,6 +17,8 @@ default = ["announce"]
 # Audio announcements: *70 status and link changes, as tones and CW until a
 # phrase-bank partition exists (see docs/configuration.md).
 announce = ["asterism-platform-esp32/announce"]
+# A build with no auth plugin: refuses every inbound call (AUTH-00, #8).
+no-auth = ["asterism-platform-esp32/no-auth"]
 
 [dependencies]
 esp-idf-svc = { workspace = true, features = ["std", "binstart"] }

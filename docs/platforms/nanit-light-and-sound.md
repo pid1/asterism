@@ -94,5 +94,12 @@ On one unit, 2026-12-11, firmware 0.1.0 built at commit 255badb, flashed with
   The link came up and went down cleanly, no audio arrived over it, and the
   laptop microphone recorded two bursts of CW at about 790 Hz from the
   speaker, the connect and the disconnect announcements.
+- **AUTH-00** (2026-12-12, a spare Nanit, hardened, built with
+  `--features no-auth` and installed as a signed update): from a Mac on the
+  LAN, `ASTERISM_DUT_AUTH=none conformance scenarios` passed TOK-02 and
+  AUTH-00. A node's and a client's NEW were both rejected after the token
+  check. As a control, the test client with its valid account was also
+  rejected, with no MD5 challenge, while the same node had accepted it on
+  a normal build.
 - **Not yet checked:** the passkey on the clock, the top button, a
   transceive link to a node of our own.
