@@ -89,10 +89,9 @@ by AllStarLink DNS (TXT over UDP on an `asl-dns` thread, codec in
 `allow_same_nat`, `announce`, `announce_mode`; see docs/configuration.md).
 Announcements (`asterism-plugin-announce`, cargo feature `announce`, on in
 `asterism-host` and both boards) are tones and CW unless the user builds a
-phrase bank and flashes it (docs/announcements.md: from their own ASL3
-node's sound files with `build-phrases`, or their own ElevenLabs clips).
-The project ships no voice audio: never commit an AllStar sound file, an
-ElevenLabs clip, a phrase bank built from either, an API key or a voice id
+phrase bank from their own ASL3 node's sound files with `build-phrases`
+and flashes it (docs/announcements.md). The project ships no voice audio:
+never commit an AllStar sound file or a phrase bank built from them
 (a conformance selftest fails on audio files in the tree). For testing,
 copy the reference VM's sounds into `target/`. To link the ASL3 VM with the
 board, follow "Manual check" in docs/platforms/heltec-e290.md: for that test
