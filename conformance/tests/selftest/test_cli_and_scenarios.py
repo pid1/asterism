@@ -96,6 +96,8 @@ def test_scenarios_against_scripted_server(tmp_path, auth_mode):
     # Link scenarios need a managed asterism-host (ASTERISM_HOST_BIN), which
     # _env() strips: they must skip cleanly here.
     expect.update({s: "skip" for s in LINK_SCENARIOS})
+    # BR-03 is long and opt-in (ASTERISM_BR03=1): it skips here.
+    expect["BR-03"] = "skip"
     try:
         out = subprocess.run([sys.executable, "-m", "pytest", "scenarios", "-q", "-p", "no:cacheprovider"],
                              cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
