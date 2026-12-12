@@ -20,8 +20,9 @@ unattended a board that holds credentials you care about without erasing it
 first (`espflash erase-flash`; on the MagTag, `esptool --chip esp32s2
 erase-flash` in download mode).
 
-Hardening (flash encryption and encrypted NVS) is opt-in, irreversible,
-and not yet verified on hardware: see [Security](security.md#hardening) for
+Hardening (flash encryption and encrypted NVS) is opt-in and
+irreversible, and so far verified on hardware in development mode on one
+Nanit: see [Security](security.md#hardening) for
 exactly what each mode protects. When `firmware/hardening.local/nvs-keys.bin`
 exists, `provision` asks the board whether flash encryption is on
 (`esptool get-security-info`, read-only) and encrypts the settings with

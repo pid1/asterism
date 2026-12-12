@@ -239,17 +239,26 @@ is no Secure Boot, so flash encryption keeps code from being *replaced*
 usefully (in release mode) but does not cryptographically verify it.
 Secure Boot v2 is not part of hardening yet.
 
-**Unverified**: `harden apply --execute` has never been run on a board, and
-nobody has yet confirmed on hardware that a hardened board boots, reads
-encrypted settings, takes `provision`, or takes an OTA update. What *was*
-checked: the hardened builds compile and their bootloaders fit (the E290,
-generic and Nanit builds for the ESP32-S3; the MagTag's for the ESP32-S2,
-whose bootloader has 0x7000 bytes from 0x1000, so on the S2 it logs nothing:
-`sdkconfig.hardened.esp32s2`); every eFuse step runs
-against a virtual eFuse file for both chips (`harden simulate`); a hardened
-Nanit build holds the owner's update key and not the development key;
-`provision` writes an encrypted image with no plaintext secrets in it. Try
-it first on a board you are prepared to lose.
+**Verified on one Nanit (ESP32-S3), development mode, 2026-12-12:**
+`harden apply --execute` burned the key and flashed; the first boot
+encrypted the flash and burned the development-mode eFuses
+(`get-security-info`: flash encryption on, `SPI_BOOT_CRYPT_CNT` 0x1,
+`BLOCK_KEY0` an XTS-AES-128 key). The node then booted with its encrypted
+settings (`NVS partition "nvs" is encrypted`), joined Wi-Fi and registered,
+as board `nanit-hardened` taking only the owner's key. Read back over USB,
+the settings partition held none of the Wi-Fi name, Wi-Fi passphrase or
+node password, and the app was ciphertext. `provision` found flash
+encryption on, wrote encrypted settings, and the board used them. A
+hardened build signed with the owner's key installed with `ota_url` into
+the other (encrypted) slot and passed its self-test; a normal Nanit package
+was refused (`built for board nanit, this board is nanit-hardened`).
+
+**Not yet verified on hardware:** release mode (Secure Download Mode, flash
+that cannot be read back), any ESP32-S2 board (the MagTag's hardened build
+compiles and its bootloader fits in the S2's 0x7000 bytes from 0x1000, so
+it logs nothing: `sdkconfig.hardened.esp32s2`; its eFuse steps pass on
+virtual eFuses), and the E290 and generic builds on hardware. Try release
+mode first on a board you are prepared to lose.
 
 ## What is not protected yet
 
