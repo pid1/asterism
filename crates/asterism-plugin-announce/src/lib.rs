@@ -17,10 +17,12 @@
 //! flash still beeps and sends CW. An announcement is either spoken
 //! entirely or sent entirely as tones and CW, never a mix.
 //!
-//! No phrase bank ships with Asterism yet. `phrases.txt` is the word list;
-//! `tools/generate_clips.py` would make the clips with a text-to-speech
-//! service and `cargo run -p asterism-plugin-announce --example phrasebank --
-//! build <dir> <out>` packs them. [`bank::synthetic_bank`] builds a bank of
+//! The phrase bank Asterism ships is `voice/phrases.bin` (clips in
+//! `voice/clips/`, provenance in `voice/NOTICE`): `phrases.txt` spoken by
+//! the `en_US-ljspeech-high` voice (MIT, trained on the public-domain LJ
+//! Speech dataset), rendered offline with Piper by `tools/generate_clips.py`
+//! and packed by `cargo run -p asterism-plugin-announce --example phrasebank
+//! -- build <dir> <out>`. [`bank::synthetic_bank`] builds a bank of
 //! test tones (not speech) for tests and trials.
 //!
 //! `no_std` + `alloc`. Rendering allocates when an announcement starts

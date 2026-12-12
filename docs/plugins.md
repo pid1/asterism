@@ -193,9 +193,12 @@ On the boards the bank lives in the raw `phrases` partition (256 KiB at
 
 Word list: `crates/asterism-plugin-announce/phrases.txt` (18 phrases: the
 digits, "node", "connected", "disconnected", "connection failed", "linked
-to", "no links", "monitor", "transceive"). At about 0.5 s a phrase, a bank is
-roughly 9 s of audio, about 75 KB at 8 000 bytes a second; 128 KiB leaves
-room for slower speech.
+to", "no links", "monitor", "transceive"). The committed bank,
+`crates/asterism-plugin-announce/voice/phrases.bin`, is 62,907 bytes (about
+7.8 s of audio, a quarter of the 256 KiB partition); its clips are in
+`voice/clips/` and its provenance in `voice/NOTICE` (voice
+`en_US-ljspeech-high`, MIT, trained on the public-domain LJ Speech dataset,
+rendered with Piper).
 
 Tools:
 
@@ -206,7 +209,7 @@ Tools:
 | `flash-phrases <bank>` / `--erase` | Writes a bank into a board's `phrases` partition, or erases it (`firmware/tools/flash_phrases.py`) |
 | `… --example phrasebank -- synth <dir>` | Writes synthetic clips (a tone per phrase, not speech), for trying the tools without voice audio |
 | `… --example phrasebank -- info <bank>` | Checks a bank and lists its clips |
-| `crates/asterism-plugin-announce/tools/generate_clips.py --voice <id> --out <dir> [--dry-run]` | Generates the clips with ElevenLabs text-to-speech (`ulaw_8000`). The API key comes from `ELEVENLABS_API_KEY` in the environment only and is never printed. `--dry-run` lists the requests and the billed characters. Check the service's terms allow redistribution before committing any audio |
+| `crates/asterism-plugin-announce/tools/generate_clips.py [--listen <dir>] [--dry-run]` | Renders every phrase offline with Piper and the pinned `en_US-ljspeech-high` voice, writes `voice/clips/*.ulaw` and builds `voice/phrases.bin`; see [Development: the announcement voice](development.md#the-announcement-voice) |
 
 ## auth-asl-node: inbound node links
 

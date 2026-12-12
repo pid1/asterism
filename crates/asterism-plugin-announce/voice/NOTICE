@@ -1,0 +1,26 @@
+Asterism announcement voice: clips/*.ulaw and phrases.bin
+
+These clips are the 18 phrases in ../phrases.txt spoken by a synthetic
+voice, resampled to 8 kHz and encoded G.711 mu-law. The rendered audio is
+distributed under this project's licence (BSD-3-Clause, see ../../../LICENSE).
+
+Voice
+  en_US-ljspeech-high, from rhasspy/piper-voices
+  (https://huggingface.co/rhasspy/piper-voices), MIT licence,
+  revision 5e5cbfd83ff2692b1220d72e3effc4a4a62c6dd7
+  en_US-ljspeech-high.onnx       SHA-256 5d4f08ba6a2a48c44592eed3ce56bf85e9de3dd4e20df90541ae68a8310c029a
+  en_US-ljspeech-high.onnx.json  SHA-256 7e1f4634af596d83cca997fb7a931ba80b70f8a316a2655ee69c55365e0ace14
+  Its model card: trained from scratch on the LJ Speech dataset.
+
+Dataset
+  The LJ Speech Dataset, Keith Ito and Linda Johnson (2017),
+  https://keithito.com/LJ-Speech-Dataset/ — public domain.
+
+Engine used to render them
+  Piper (piper-tts 1.9.1, https://github.com/OHF-Voice/piper1-gpl),
+  GPL-3.0-or-later, with espeak-ng (GPL-3.0) for phonemes. A build-time
+  tool only: the clips contain no part of Piper or espeak-ng, and neither is
+  included in this repository, the firmware or the host build.
+
+Rendered with ../tools/generate_clips.py (onnxruntime seed 1; the engine's
+exact versions and hashes are in ../tools/requirements-piper.txt).

@@ -86,9 +86,13 @@ by AllStarLink DNS (TXT over UDP on an `asl-dns` thread, codec in
 `inbound_allow`, `inbound_deny`, `link_allowlist`, `nodes`, `dns_domain`,
 `allow_same_nat`, `announce`, `announce_mode`; see docs/configuration.md).
 Announcements (`asterism-plugin-announce`, cargo feature `announce`, on in
-`asterism-host` and both boards) are tones and CW until a phrase bank
-exists; never generate, download or commit voice audio without the
-maintainer's say-so (the licence check is theirs). To link the ASL3 VM with the
+`asterism-host` and both boards) speak from the committed phrase bank
+(`crates/asterism-plugin-announce/voice/phrases.bin`) once it is written to the board (`flash-phrases`), tones and CW
+otherwise. Its clips are rendered offline by
+`crates/asterism-plugin-announce/tools/generate_clips.py` (Piper, GPL, in a
+scratch venv under `target/`: never commit Piper, espeak-ng or the venv, and
+never add them to Cargo or devenv runtime inputs). Do not add voice audio
+from any other source without the maintainer's say-so. To link the ASL3 VM with the
 board, follow "Manual check" in docs/platforms/heltec-e290.md: for that test
 the board runs as the VM's private node 1997, unregistered. The
 `monitor` command attaches without restarting the board (status lines come

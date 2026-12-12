@@ -1,8 +1,8 @@
 """Announcement tooling: the `announce` provisioning keys in
-firmware/tools/provision.py, and the phrase-clip generation script
-(crates/asterism-plugin-announce/tools/generate_clips.py), which is never
-run against the service here: only its dry run and the request it would
-build. Made-up values only."""
+firmware/tools/provision.py, the phrase-clip generator
+(crates/asterism-plugin-announce/tools/generate_clips.py: its pins and dry
+run only; rendering needs Piper and a download, so it is not run here), the
+committed voice's NOTICE, and flash_phrases.py. Made-up values only."""
 
 from __future__ import annotations
 
@@ -59,33 +59,48 @@ def test_word_list_matches_the_plugin(generate):
     assert ("connection_failed", "connection failed") in [(n, t) for _, n, t in phrases]
 
 
-def test_key_goes_in_a_header_only(generate):
-    key = "example-key-not-real-0123"
-    r = generate.request("example-voice", "example-model", "node", key)
-    assert key not in r.full_url
-    assert key not in r.data.decode()
-    assert r.get_header("Xi-api-key") == key
-    assert "output_format=ulaw_8000" in r.full_url
+def test_voice_and_engine_are_pinned(generate):
+    import re
+
+    assert re.fullmatch(r"[0-9a-f]{40}", generate.VOICE_REVISION)
+    assert set(generate.VOICE_FILES) == {"en_US-ljspeech-high.onnx", "en_US-ljspeech-high.onnx.json"}
+    assert all(re.fullmatch(r"[0-9a-f]{64}", h) for h in generate.VOICE_FILES.values())
+    assert generate.VOICE_REVISION in generate.voice_url("x")
+    # Every requirement is an exact version with hashes (pip --require-hashes).
+    reqs = generate.REQUIREMENTS.read_text()
+    pins = re.findall(r"^([A-Za-z0-9_.-]+)==(\S+) \\$", reqs, re.M)
+    assert ("piper-tts", "1.9.1") in pins
+    for name, _ in pins:
+        block = reqs.split(f"{name}==", 1)[1].split("\n\n", 1)[0]
+        assert "--hash=sha256:" in block, name
+    # The venv and voice cache live under the gitignored target/.
+    assert generate.VENV.parts[-2] == "target" and generate.CACHE.parts[-2] == "target"
+    # Same peak as the tones and CW, same trimming as `phrasebank build`.
+    assert generate.PEAK_LIMIT == 8_231
+    assert (generate.TRIM_THRESHOLD, generate.TRIM_KEEP) == (330, 160)
 
 
-def test_dry_run_needs_no_key_and_makes_no_request(tmp_path):
-    env = {"PATH": "/usr/bin:/bin"}  # no ELEVENLABS_API_KEY
+def test_dry_run_installs_and_downloads_nothing(tmp_path):
     out = subprocess.run(
-        [sys.executable, str(GENERATE), "--voice", "example-voice", "--out", str(tmp_path / "clips"), "--dry-run"],
-        capture_output=True, text=True, env=env, timeout=30,
+        [sys.executable, str(GENERATE), "--out", str(tmp_path / "clips"), "--bank", str(tmp_path / "b.bin"),
+         "--dry-run"],
+        capture_output=True, text=True, timeout=30,
     )
     assert out.returncode == 0, out.stderr
-    assert "18 clip(s) to generate" in out.stdout
+    assert "18 phrases, voice en_US-ljspeech-high" in out.stdout
     assert not (tmp_path / "clips").exists()
 
 
-def test_refuses_without_a_key(tmp_path):
-    out = subprocess.run(
-        [sys.executable, str(GENERATE), "--voice", "example-voice", "--out", str(tmp_path / "clips")],
-        capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"}, timeout=30,
-    )
-    assert out.returncode == 2
-    assert "ELEVENLABS_API_KEY" in out.stderr
+def test_committed_voice_has_a_notice():
+    voice = REPO / "crates" / "asterism-plugin-announce" / "voice"
+    notice = (voice / "NOTICE").read_text()
+    for want in ("en_US-ljspeech-high", "MIT", "LJ Speech", "public domain", "Piper",
+                 "GPL-3.0-or-later", "espeak-ng", "BSD-3-Clause"):
+        assert want in notice, want
+    names = {p.stem for p in (voice / "clips").glob("*.ulaw")}
+    assert len(names) == 18
+    # No engine or venv files in the repository.
+    assert not list(voice.rglob("*.onnx*"))
 
 
 # -- flash_phrases.py: the `phrases` partition ---------------------------------

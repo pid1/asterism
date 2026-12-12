@@ -169,6 +169,47 @@ ESP-IDF build in `firmware/target` serves every crate. Board differences
 (pins, LED, display) live in the board crate.
 | `firmware/espflash.toml` | Flash mode, size and frequency for espflash |
 
+### The announcement voice
+
+The spoken announcements come from `crates/asterism-plugin-announce/voice/phrases.bin`, built from the 18 clips in
+`crates/asterism-plugin-announce/voice/clips/` (one per phrase in
+`phrases.txt`, 8 kHz G.711 μ-law). Both are committed; `voice/NOTICE` gives
+their provenance:
+
+| | |
+|---|---|
+| Voice | `en_US-ljspeech-high` from rhasspy/piper-voices, MIT licence, revision `5e5cbfd83ff2692b1220d72e3effc4a4a62c6dd7` (files pinned by SHA-256) |
+| Training data | The LJ Speech dataset, public domain |
+| Engine | Piper (`piper-tts` 1.9.1), GPL-3.0-or-later, with espeak-ng (GPL-3.0) for phonemes |
+| Licence of the clips | The project's (BSD-3-Clause) |
+
+To render them again:
+
+```sh
+devenv shell -- python crates/asterism-plugin-announce/tools/generate_clips.py --listen /some/dir
+```
+
+**This installs GPL tools into a local venv**, as a build-time tool only:
+the generator creates `target/piper-venv` (gitignored) and installs Piper and
+its dependencies there by exact version and SHA-256
+(`crates/asterism-plugin-announce/tools/requirements-piper.txt`), downloads
+the pinned voice into `target/piper-voice/` and checks its SHA-256. Nothing
+of Piper or espeak-ng is committed, linked into the firmware or the host
+build, or part of the Cargo or devenv inputs; the clips contain only the
+audio it renders. It needs network access the first time.
+
+For each phrase it renders the text as a sentence at 22 050 Hz (seeded, so
+a run reproduces the committed clips byte for byte with the same versions on
+the same platform), resamples to 8 kHz (windowed sinc, low-pass at 3.6 kHz),
+gives every clip the same speech level (the RMS of its voiced frames,
+-29.6 dBFS now) at the highest level that keeps every peak at or below
+-12 dBFS, the peak level of the tones and CW, so speech is never louder than
+them, then encodes μ-law, trims silence to 20 ms at each end and builds the
+bank with `phrasebank build`. `--listen DIR` also writes WAV files to listen
+to: every phrase at 8 kHz as the node plays it, the same at 22 050 Hz, and an
+example status announcement. A test checks that the committed bank holds
+exactly the committed clips.
+
 ### Flash layout
 
 | Partition | Size | Use |
@@ -315,6 +356,8 @@ reserve once.
 | embuild | 0.33.7 | `firmware/Cargo.toml` |
 | ed25519-dalek (update signatures) | 3.0.0 | `crates/asterism-plugin-ota/Cargo.toml` |
 | esp-idf-nvs-partition-gen (used by `provision`) | 0.1.9 | ESP-IDF v5.5.5's Python environment in `firmware/.embuild`; `firmware/tools/requirements-provision.txt` for use without devenv |
+| piper-tts (renders the announcement clips; GPL-3.0-or-later, build time only) | 1.9.1, with onnxruntime 1.32.0 | `crates/asterism-plugin-announce/tools/requirements-piper.txt` (exact versions and SHA-256), installed by `generate_clips.py` into `target/piper-venv` |
+| Announcement voice `en_US-ljspeech-high` | rhasspy/piper-voices `5e5cbfd83ff2692b1220d72e3effc4a4a62c6dd7` | Pinned by revision and SHA-256 in `generate_clips.py`, downloaded to `target/piper-voice/` |
 | esptool (flashing and provisioning without devenv) | 5.6.0 | `firmware/tools/requirements-provision.txt` |
 | bleak (the Bluetooth onboarding reference client, `firmware/tools/ble_onboard.py`) | 0.22.3 | `firmware/tools/requirements-ble.txt` |
 | GitHub Actions | by full commit SHA, version in a comment | `.github/workflows/*.yml` |

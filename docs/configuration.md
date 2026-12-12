@@ -594,7 +594,7 @@ the second table).
 
 The node tells you what it did, as audio:
 
-| When | What you hear (no phrase bank: today) | With a phrase bank (not shipped yet) |
+| When | No phrase bank (a new board) | With the phrase bank |
 |---|---|---|
 | `*70` | The node links in CW, as in the link list: `T1998 R1999`, or `NIL` | "node 1 2 3 4 5 6, linked to, node 1 9 9 8 transceive, node 1 9 9 9 monitor" or "… no links" |
 | A node link comes up (either side placed it) | Two rising tones, then the node number in CW | "node 1 9 9 8 connected" |
@@ -618,13 +618,16 @@ Who hears them (`announce_mode`, or `audience` on the host):
 
 `announce = false` turns them off. Speech needs a *phrase bank*: a file of
 recorded words (format in `crates/asterism-plugin-announce/src/bank.rs`, word
-list in `crates/asterism-plugin-announce/phrases.txt`). None ships yet; on
-the host point `phrase_bank` at one built with `cargo run -p
-asterism-plugin-announce --example phrasebank -- build <clip-dir> <out>`.
+list in `crates/asterism-plugin-announce/phrases.txt`). Asterism ships one,
+`crates/asterism-plugin-announce/voice/phrases.bin` (61 KiB, 18 phrases, a synthetic US English
+voice; see [Development](development.md#the-announcement-voice) for how it
+is made and licensed). Speech is at the same peak level as the tones and CW
+(-12 dBFS), so it is never louder than them. On the host set `phrase_bank`
+to that file (it is not used unless you do).
 The boards read it from a raw 256 KiB flash partition labelled `phrases`
 (offset 0x620000), memory-mapped so the clips stay out of RAM; write it with
-`flash-phrases <bank>` (see [Installation](installation.md) for the route
-without devenv) and remove it with `flash-phrases --erase`. Firmware images
+`flash-phrases crates/asterism-plugin-announce/voice/phrases.bin` (see
+[Installation](installation.md) for the route without devenv) and remove it with `flash-phrases --erase`. Firmware images
 never touch that partition, so it is erased on a new board and a bank
 survives updates. The boot log says which: `announcements: on, audience
 local, phrase bank in flash partition `phrases`: version 1, 18 clips, …
@@ -705,5 +708,3 @@ checked against ESP-IDF's CA bundle.
   Bluetooth profile above.
 - **Encrypted NVS, flash encryption and Secure Boot** for release builds.
 - **HTTPS** for the web UI on boards with the resources for it.
-- **Spoken announcements**: the voice clips for the phrase bank (the
-  partition and `flash-phrases` exist; tones and CW work today).
