@@ -2,7 +2,7 @@
 //!
 //! Runs the Asterism node core on an ESP32 with ESP-IDF (std):
 //!
-//! - **node thread** (core 1, priority 20, task watchdog): owns the
+//! - **node thread** (core 1, or core 0 on a single-core chip; priority 20, task watchdog): owns the
 //!   [`asterism_core::Node`], receives on the UDP socket, ticks the node
 //!   every 20 ms from `esp_timer`, never blocks on HTTPS or on sending;
 //! - **udp-send** (core 0, priority 12): sends what the node thread queued

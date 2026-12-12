@@ -110,6 +110,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "asterism-magtag"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "asterism-core",
+ "asterism-platform-esp32",
+ "asterism-plugin-display-e290",
+ "asterism-plugin-display-status",
+ "asterism-plugin-ota-esp32",
+ "asterism-plugin-reg-asl-http",
+ "asterism-plugin-webui-esp32",
+ "embuild",
+ "esp-idf-svc",
+ "log",
+]
+
+[[package]]
 name = "asterism-maintenance"
 version = "0.1.0"
 

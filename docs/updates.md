@@ -97,8 +97,8 @@ Before it writes a single byte of the image, from the package's first 184
 bytes (the manifest):
 
 1. it is an Asterism update manifest and is well formed;
-2. it names this board (`esp32s3-generic`, `e290`, or either with
-   `-hardened`; a hardened board and a normal one never take each other's
+2. it names this board (`esp32s3-generic`, `e290`, `nanit`, `magtag`, or
+   one of them with `-hardened`; a hardened board and a normal one never take each other's
    images);
 3. the image fits the slot;
 4. the manifest is signed with the key the **running** firmware was built
@@ -107,7 +107,8 @@ bytes (the manifest):
    as a reinstall from the web UI or USB; an older one needs the downgrade
    confirmation; unattended updates take only newer ones.
 
-Then, as the image streams in: its header must be an ESP32-S3 app; the
+Then, as the image streams in: its header must be an app for the board's
+own chip (ESP32-S3, or ESP32-S2 on the MagTag); the
 version in its app descriptor (Asterism builds put the crate version there)
 must be the manifest's, so the version checked against the running one is
 the version that will run ("the package is signed as version 0.1.1, but the
@@ -285,6 +286,9 @@ board runs:
 cargo run -p asterism-ota-tool -- verify --public ~/asterism-ota.pub.pem \
     --board esp32s3-generic --running 0.1.0 --package asterism-esp32s3-generic-ota.bin
 ```
+
+`sign` and `body` take the chip from the image's header. `verify` checks
+for an ESP32-S3 image unless given `--chip esp32s2` (a MagTag package).
 
 ## The web UI's Firmware page
 

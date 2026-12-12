@@ -364,7 +364,7 @@ def confirm_discard(missing: list[str], changed: list[str], yes: bool) -> None:
 def read_nvs(offset: int, size: int, port: str | None, flasher: str, out: Path) -> bytes:
     """Reads the board's current NVS partition."""
     if flasher == "esptool":
-        cmd = [sys.executable, "-m", "esptool", "--chip", "esp32s3"]
+        cmd = esptool_cmd() + ["--chip", "auto"]
         if port:
             cmd += ["--port", port]
         cmd += ["read-flash", hex(offset), hex(size), str(out)]
@@ -996,10 +996,21 @@ def build_image(
     return bin_path
 
 
+def esptool_cmd() -> list[str]:
+    """esptool from this Python if it has it, else the `esptool` command on
+    PATH (devenv's, which the MagTag's flashing uses)."""
+    if importlib.util.find_spec("esptool") is not None:
+        return [sys.executable, "-m", "esptool"]
+    found = shutil.which("esptool")
+    if found:
+        return [found]
+    raise ProvisionError("esptool is not installed (see requirements-provision.txt)")
+
+
 def pick_flasher(choice: str) -> str:
-    """espflash if it is on PATH, else esptool if this Python has it."""
+    """espflash if it is on PATH, else esptool (this Python's, or on PATH)."""
     has_espflash = shutil.which("espflash") is not None
-    has_esptool = importlib.util.find_spec("esptool") is not None
+    has_esptool = importlib.util.find_spec("esptool") is not None or shutil.which("esptool") is not None
     if choice == "espflash" and not has_espflash:
         raise ProvisionError("espflash is not on PATH")
     if choice == "esptool" and not has_esptool:
@@ -1018,7 +1029,7 @@ def pick_flasher(choice: str) -> str:
 
 def flash_image(image: Path, offset: int, port: str | None, flasher: str) -> None:
     if flasher == "esptool":
-        cmd = [sys.executable, "-m", "esptool", "--chip", "esp32s3"]
+        cmd = esptool_cmd() + ["--chip", "auto"]
         if port:
             cmd += ["--port", port]
         cmd += ["write-flash", hex(offset), str(image)]

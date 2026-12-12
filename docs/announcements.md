@@ -53,7 +53,8 @@ include them: you copy them from your own node.
 
 3. Write it to the board: `flash-phrases target/phrases-asl.bin`. After the
    board restarts, its boot log says `phrase bank in flash partition
-   `phrases`: version 1, 17 clips, … CRC ok`.
+   `phrases`: version 1, 17 clips, … CRC ok`. (Not on the Adafruit MagTag:
+   its 4 MB layout has no `phrases` partition, so it stays on tones and CW.)
 
 `build-phrases` decodes raw μ-law (`.ulaw`, and `.pcm`, which holds μ-law
 too) and GSM 06.10 (`.gsm`, through ffmpeg, which devenv provides; without

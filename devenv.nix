@@ -3,15 +3,26 @@
 let
   root = config.env.DEVENV_ROOT;
   # Boards that have a firmware crate: e290 (firmware/asterism-e290),
-  # generic (firmware/asterism-esp32s3-generic, the release build) and nanit
-  # (firmware/asterism-nanit).
+  # generic (firmware/asterism-esp32s3-generic, the release build), nanit
+  # (firmware/asterism-nanit) and magtag (firmware/asterism-magtag, the one
+  # ESP32-S2 board).
   defaultBoard = "e290";
-  # Sets $crate from $board.
+  # Sets $crate from $board, and the chip settings: $chip, $target (the
+  # Rust target), $flash_size and $partitions. The MagTag is an ESP32-S2
+  # with 4 MB of flash; MCU and ESP_IDF_SYS_ROOT_CRATE are exported for it
+  # so esp-idf-sys builds ESP-IDF for the S2 (firmware/.cargo/config.toml
+  # sets the S3 ones, which an exported variable overrides).
   boardCrate = ''
     case "$board" in
       generic) crate=asterism-esp32s3-generic ;;
       *) crate="asterism-$board" ;;
     esac
+    chip=esp32s3; flash_size=16mb; partitions=partitions.csv
+    if [ "$board" = magtag ]; then
+      chip=esp32s2; flash_size=4mb; partitions=partitions-4mb.csv
+      export MCU=esp32s2 ESP_IDF_SYS_ROOT_CRATE=asterism-magtag
+    fi
+    target="xtensa-$chip-espidf"
   '';
 in
 {
@@ -26,6 +37,11 @@ in
     rustup
     espup
     espflash
+    # esptool flashes the MagTag (ESP32-S2): espflash cannot reset the S2's
+    # USB console into download mode. esptool 5.x, as
+    # firmware/tools/requirements-provision.txt pins. Only its command: the
+    # package's own Python must not shadow the one below.
+    (writeShellScriptBin "esptool" ''exec ${esptool}/bin/esptool "$@"'')
     ldproxy
     cargo-fuzz
     cargo-deny
@@ -49,7 +65,7 @@ in
     # One-time: the Xtensa Rust toolchain for the ESP32-S3. `--std` skips the
     # bare-metal GCC; std builds use the GCC that ESP-IDF installs.
     esp-setup.exec = ''
-      espup install --targets esp32s3 --std --toolchain-version 1.97.0.0 \
+      espup install --targets esp32s3,esp32s2 --std --toolchain-version 1.97.0.0 \
         --export-file "${root}/.devenv/export-esp.sh" "$@"
       echo "✓ Xtensa toolchain installed in ''${RUSTUP_HOME:-$HOME/.rustup}/toolchains/esp"
     '';
@@ -73,8 +89,11 @@ in
     check-firmware.exec = ''
       set -e
       cd "${root}/firmware"
-      cargo clippy --workspace -- -D warnings
+      cargo clippy --workspace --exclude asterism-magtag -- -D warnings
       cargo clippy -p asterism-e290 --features display -- -D warnings
+      # The MagTag only builds for the ESP32-S2.
+      MCU=esp32s2 ESP_IDF_SYS_ROOT_CRATE=asterism-magtag \
+        cargo clippy -p asterism-magtag --target xtensa-esp32s2-espidf -- -D warnings
       echo "✓ firmware clippy passed"
     '';
 
@@ -149,19 +168,22 @@ in
       [ $# -gt 0 ] && shift
       ${boardCrate}
       cd "${root}/firmware"
-      cargo build --release -p "$crate" "$@"
-      out=target/xtensa-esp32s3-espidf/release
-      espflash save-image -S --chip esp32s3 "$out/$crate" "$out/$crate.bin" >/dev/null
-      espflash partition-table -S --to-binary -o "$out/partitions.bin" partitions.csv
-      espflash save-image -S --chip esp32s3 --merge --skip-padding \
-        --bootloader "$out/bootloader.bin" --partition-table partitions.csv \
+      cargo build --release -p "$crate" --target "$target" "$@"
+      out=target/$target/release
+      espflash save-image -S --chip "$chip" --flash-size "$flash_size" "$out/$crate" "$out/$crate.bin" >/dev/null
+      espflash partition-table -S --to-binary -o "$out/partitions.bin" "$partitions"
+      espflash save-image -S --chip "$chip" --flash-size "$flash_size" --merge --skip-padding \
+        --bootloader "$out/bootloader.bin" --partition-table "$partitions" \
         "$out/$crate" "$out/$crate-merged.bin" >/dev/null
       python tools/check_image_secrets.py "$out/$crate" "$out/$crate.bin" "$out/$crate-merged.bin" "$out/bootloader.bin"
       python tools/check_image_secrets_selftest.py "$out/$crate.bin" "$out/$crate-merged.bin"
       python tools/ram_report.py "$out/$crate"
       # The merged image must end below the phrase-bank partition, so
       # flashing it never touches a bank (or leaves an erased one erased).
-      python tools/flash_phrases.py --check-image "$out/$crate-merged.bin"
+      # The MagTag's 4 MB layout has no phrase bank.
+      if [ "$board" != magtag ]; then
+        python tools/flash_phrases.py --check-image "$out/$crate-merged.bin"
+      fi
       echo "✓ firmware/$out/$crate"
     '';
 
@@ -185,19 +207,36 @@ in
       ${boardCrate}
       cd "${root}/firmware"
       if [ "$provision" = 1 ]; then python tools/provision.py --check; fi
-      cargo build --release -p "$crate" "''${cargo_args[@]}"
-      out=target/xtensa-esp32s3-espidf/release
+      cargo build --release -p "$crate" --target "$target" "''${cargo_args[@]}"
+      out=target/$target/release
       # Under the port lock: refuses while `monitor` (or anything else) has
       # the port open, instead of stalling (portlock.py, #62). The app goes
       # to ota_0; otadata is erased so the bootloader boots exactly what was
       # flashed (left over from updates, it could name ota_1 or an aborted
       # image instead).
-      python tools/portlock.py run --purpose flash -- espflash flash --non-interactive \
-        --bootloader "$out/bootloader.bin" \
-        --partition-table partitions.csv \
-        --target-app-partition ota_0 --erase-parts otadata \
-        "$out/$crate"
-      if [ "$provision" = 1 ]; then python tools/provision.py; fi
+      if [ "$board" = magtag ]; then
+        # esptool: bootloader (0x1000 on the S2), partition table, otadata
+        # blanked (0x19000) and the app in ota_0 (0x20000). Its watchdog
+        # reset is the one that restarts the S2 out of download mode.
+        # The headers are written as built ("keep"), as in the merged image.
+        espflash partition-table -S --to-binary -o "$out/partitions.bin" "$partitions"
+        espflash save-image -S --chip "$chip" --flash-size "$flash_size" "$out/$crate" "$out/$crate.bin" >/dev/null
+        python -c "import sys; sys.stdout.buffer.write(b'\xff' * 0x2000)" > "$out/otadata-blank.bin"
+        python tools/portlock.py run --purpose flash -- esptool --chip "$chip" \
+          ''${ESPFLASH_PORT:+--port "$ESPFLASH_PORT"} --after watchdog-reset write-flash \
+          --flash-mode keep --flash-freq keep --flash-size keep \
+          0x1000 "$out/bootloader.bin" 0x8000 "$out/partitions.bin" \
+          0x19000 "$out/otadata-blank.bin" 0x20000 "$out/$crate.bin"
+      else
+        python tools/portlock.py run --purpose flash -- espflash flash --non-interactive \
+          --bootloader "$out/bootloader.bin" \
+          --partition-table "$partitions" \
+          --target-app-partition ota_0 --erase-parts otadata \
+          "$out/$crate"
+      fi
+      if [ "$provision" = 1 ]; then
+        if [ "$board" = magtag ]; then python tools/provision.py --flasher esptool; else python tools/provision.py; fi
+      fi
     '';
 
     # build-phrases --from-asl <copy of sounds/en> [--out FILE] [--listen WAV]:
@@ -263,8 +302,8 @@ in
     echo "  fuzz             run a fuzz target: parse_frame (default), parse_ies, dns_wire or all"
     echo "  deny             cargo deny (advisories, licences, sources) on all three workspaces"
     echo "  esp-setup        install the Xtensa Rust toolchain (once)"
-    echo "  build-firmware   build a board's firmware: e290 (default), generic or nanit"
-    echo "  flash            build, flash and provision a board: e290 (default), generic or nanit"
+    echo "  build-firmware   build a board's firmware: e290 (default), generic, nanit or magtag"
+    echo "  flash            build, flash and provision a board: e290 (default), generic, nanit or magtag"
     echo "  provision        write Wi-Fi and node settings to the board's NVS"
     echo "  build-phrases    build a phrase bank from your ASL3 node's sound files"
     echo "  flash-phrases    write (or --erase) the announcement phrase bank on the board"

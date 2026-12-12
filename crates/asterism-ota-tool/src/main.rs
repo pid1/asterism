@@ -7,7 +7,7 @@
 //! asterism-ota-tool body    --public KEY.pub.pem --board B --version V --image APP.bin --out BODY
 //! asterism-ota-tool attach  --public KEY.pub.pem --body BODY --signature SIG --image APP.bin
 //!                           --manifest OUT.manifest --package OUT-ota.bin
-//! asterism-ota-tool verify  --public KEY.pub.pem --board B --running V --package P
+//! asterism-ota-tool verify  --public KEY.pub.pem --board B --running V --package P [--chip esp32s3|esp32s2]
 //!                           [--source upload|fetch|unattended|local] [--allow-older]
 //!                           [--allow-unsigned] [--default-password] [--not-logged-in]
 //!                           [--slot-size N] [--out-image FILE]
@@ -27,7 +27,7 @@ use std::fs;
 use std::io::Write;
 use std::process::ExitCode;
 
-use asterism_plugin_ota::image::CHIP_ID_ESP32S3;
+use asterism_plugin_ota::image::{CHIP_ID_ESP32S2, CHIP_ID_ESP32S3};
 use asterism_plugin_ota::manifest::{self, public_key_for, Manifest};
 use asterism_plugin_ota::{
     pem, Gate, Options, Policy, Session, Signed, Sink, SinkError, Source, Version,
@@ -134,9 +134,13 @@ fn image_and_version(a: &Args) -> Res<(Vec<u8>, Version, String)> {
     if !manifest::valid_board(&board) {
         return Err("--board must be 1 to 32 characters of a-z, 0-9 and -".into());
     }
-    // The same header check a board runs before writing.
-    asterism_plugin_ota::image::check_header(&image, CHIP_ID_ESP32S3)
-        .map_err(|e| format!("--image: {e}"))?;
+    // The same header check a board runs before writing, for the chip the
+    // image says it is for (the boards are ESP32-S3s and the S2 MagTag).
+    let chip = match asterism_plugin_ota::image::chip_id(&image) {
+        Some(c @ (CHIP_ID_ESP32S3 | CHIP_ID_ESP32S2)) => c,
+        _ => CHIP_ID_ESP32S3,
+    };
+    asterism_plugin_ota::image::check_header(&image, chip).map_err(|e| format!("--image: {e}"))?;
     // A board refuses a package whose image says it is another version.
     let own =
         asterism_plugin_ota::image::app_version(&image).map_err(|e| format!("--image: {e}"))?;
@@ -256,7 +260,11 @@ fn cmd_verify(a: &Args) -> Res<()> {
     };
     let policy = Policy {
         board: a.get("--board")?.into(),
-        chip_id: CHIP_ID_ESP32S3,
+        chip_id: match a.opt("--chip") {
+            None | Some("esp32s3") => CHIP_ID_ESP32S3,
+            Some("esp32s2") => CHIP_ID_ESP32S2,
+            Some(other) => return Err(format!("--chip must be esp32s3 or esp32s2, not {other}")),
+        },
         running: Version::parse(a.get("--running")?).map_err(|e| format!("--running: {e}"))?,
         public_key: public_key(a.get("--public")?)?,
         slot_size,

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Prints an ESP32-S3 firmware's static internal RAM: IRAM (code and
+"""Prints an ESP32-S3 (or ESP32-S2) firmware's static internal RAM: IRAM (code and
 vectors kept in SRAM) and DRAM (initialised data, zeroed data, no-init),
 from the ELF's section sizes. On the ESP32-S3 both come out of the same
 512 KiB of SRAM, so every byte here is a byte less internal heap.
 
 `build-firmware` runs it after each build so a change in static RAM shows
-up in review. Uses `xtensa-esp32s3-elf-size` from the toolchain ESP-IDF
-installed in firmware/.embuild (or from PATH).
+up in review. Uses `xtensa-esp32s3-elf-size` (or the S2 one, for an ELF
+built for xtensa-esp32s2-espidf) from the toolchain ESP-IDF installed in
+firmware/.embuild (or from PATH).
 
 Usage: ram_report.py <elf> [--top N]
   --top N   also list the N largest symbols in IRAM and in DRAM
@@ -25,8 +26,16 @@ FIRMWARE = Path(__file__).resolve().parent.parent
 # Address windows of the ESP32-S3's internal SRAM as the data bus (DRAM)
 # and the instruction bus (IRAM) see it (technical reference manual,
 # "System and Memory").
-DRAM = (0x3FC88000, 0x3FD00000)
-IRAM = (0x40370000, 0x403E0000)
+# The ESP32-S2's windows (for the MagTag) are its own.
+WINDOWS = {
+    "esp32s3": ((0x3FC88000, 0x3FD00000), (0x40370000, 0x403E0000)),
+    "esp32s2": ((0x3FFB0000, 0x40000000), (0x40020000, 0x40070000)),
+}
+
+
+def chip(elf: str) -> str:
+    """The chip an ELF was built for, from the target directory it is in."""
+    return "esp32s2" if "xtensa-esp32s2-espidf" in str(Path(elf).resolve()) else "esp32s3"
 
 
 def tool(name: str) -> str:
@@ -40,7 +49,7 @@ def tool(name: str) -> str:
 
 
 def sections(elf: str) -> dict[str, int]:
-    out = subprocess.run([tool("xtensa-esp32s3-elf-size"), "-A", elf], capture_output=True, text=True, check=True).stdout
+    out = subprocess.run([tool(f"xtensa-{chip(elf)}-elf-size"), "-A", elf], capture_output=True, text=True, check=True).stdout
     sec = {}
     for line in out.splitlines():
         p = line.split()
@@ -60,8 +69,9 @@ def figures(sec: dict[str, int]) -> dict[str, int]:
 
 
 def largest(elf: str, n: int) -> None:
-    out = subprocess.run([tool("xtensa-esp32s3-elf-nm"), "-S", "--size-sort", elf],
+    out = subprocess.run([tool(f"xtensa-{chip(elf)}-elf-nm"), "-S", "--size-sort", elf],
                          capture_output=True, text=True, check=True).stdout
+    DRAM, IRAM = WINDOWS[chip(elf)]
     found: dict[str, list[tuple[int, str]]] = {"IRAM": [], "DRAM": []}
     for line in out.splitlines():
         p = line.split(maxsplit=3)

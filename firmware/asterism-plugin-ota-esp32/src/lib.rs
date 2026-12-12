@@ -68,7 +68,6 @@ use asterism_platform_esp32::maintenance::{self, Activity, Busy, Guard};
 use asterism_platform_esp32::sys::{self as psys, spawn, StackIn, ThreadSpec};
 use asterism_platform_esp32::StatusFeed;
 use asterism_plugin_ota::fetch::{self, RedirectPolicy};
-use asterism_plugin_ota::image::CHIP_ID_ESP32S3;
 use asterism_plugin_ota::schedule::AutoSchedule;
 use asterism_plugin_ota::selftest::{Observation, SelfTest, Verdict};
 use asterism_plugin_ota::slots;
@@ -416,7 +415,8 @@ impl Inner {
     fn policy(&self, source: Source, options: Options, slot_size: u32) -> Policy {
         Policy {
             board: self.board.clone(),
-            chip_id: CHIP_ID_ESP32S3,
+            // The chip this firmware was built for (ESP32-S3, or the S2).
+            chip_id: esp_idf_svc::sys::CONFIG_IDF_FIRMWARE_CHIP_ID as u16,
             running: running_version(),
             public_key: key::PUBLIC_KEY,
             slot_size,
