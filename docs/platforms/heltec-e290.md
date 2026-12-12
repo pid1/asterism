@@ -25,10 +25,10 @@ The reference board for Asterism's first version. Firmware crate:
 | `allstar-public` (web-transceiver style) logins with AllStarLink's token check | Verified on hardware once (a phone app from the internet, through the port forward: validated, leg up, `!NEWKEY!`) |
 | Calls from the internet through a port forward | Verified once (the login above) |
 | AllStarLink DNS node lookup (TXT over UDP, 32-entry TTL cache) | Verified on hardware |
-| DTMF commands `*1`, `*2`, `*3`, `*70` from the test client (`test_may_command`) | Verified on hardware (`*76` in host tests only) |
+| DTMF commands `*1`, `*2`, `*3`, `*70` from a client with `may_command` | Verified on hardware (`*76` in host tests only) |
 | 8 legs at once (7 clients and a link) | Verified on hardware 2026-12-02 with UDP sends off the node thread: 0 ticks later than 5 ms, 0 datagrams dropped (see the memory section) |
 | Announcements (`*70` status, links up, down and failed; `announce`, `announce_mode`) | Verified on hardware 2026-12-01: audience `local` (the requesting client and the node's clients hear them, a linked node hears nothing); tones and CW with no phrase bank in flash; a synthetic test bank written with `flash-phrases` plays instead. Asterism ships no voice audio; a bank built with `build-phrases` from an ASL3 node's sounds has not been played on a board yet |
-| Client accounts (`[[client]]`, NVS `cl0_*` to `cl7_*`), per-client `may_command`, revocation | **Not yet run on hardware.** Firmware builds; decoding and checks unit-tested on the host (`asterism-device-config`), CLI-03 against `asterism-host` |
+| Client accounts (`[[client]]`, NVS `cl0_*` to `cl7_*`), per-client `may_command`, revocation | Verified on hardware 2026-12 through the web UI's client accounts page (below); decoding and checks also unit-tested on the host (`asterism-device-config`), CLI-03 against `asterism-host` |
 | Inbound node lists (`inbound_allow`, `inbound_deny`) | **Not yet run on hardware.** Unit-tested on the host; the same `asl-node` plugin as `asterism-host` |
 | Outbound node link to an ASL3 3.10.9 node, transceive and monitor | Verified on hardware |
 | `link_allowlist` | Verified on hardware (a command to another node is refused without a DNS query) |
@@ -253,13 +253,12 @@ The link above plus one LAN client, a 2 s 1 kHz tone from the client every
 | DNS queries | 3, all answered (the record's 300 s TTL expired twice) |
 | Internal heap low-water | 174 KiB free of 371 KiB (197 KiB used at peak) |
 | PSRAM low-water | 8054 KiB free of 8192 KiB |
-| Least free stack | node 3.3 KB of 10 KB (since raised to 12 KB), DNS 3.5 KB of 6 KB, registration 7.7 KB of 12 KB, main 4.6 KB of 8 KB |
+| Least free stack | node 3.3 KB of 10 KB, DNS 3.5 KB of 6 KB, registration 7.7 KB of 12 KB, main 4.6 KB of 8 KB |
 
 ### Memory
 
 The project's budget is 280 KiB of the ESP32-S3's 512 KiB internal SRAM
-with Bluetooth off, so BLE onboarding, the web server and I2S buffers still
-fit later. Internal RAM in use is **static** (IRAM code and DRAM data, from
+with Bluetooth on: Bluetooth onboarding and the web server both fit within it. Internal RAM in use is **static** (IRAM code and DRAM data, from
 the ELF; `build-firmware` prints it) plus the **internal heap used at peak**
 (the status line's `used at peak`).
 
@@ -306,7 +305,7 @@ before. What stays internal, and why:
   cache is off (an NVS or update write), when PSRAM cannot be read. The
   panel runs without DMA, so no DMA-capable buffer is needed.
 
-Measured on the E290 (2026-12-01) with this change, the announcements and
+Measured on the E290 (2026-12-01) with the display frames in PSRAM (#76), the announcements and
 the LAN web UI together, as node 123456, under a link and two clients with
 the web UI's status page polled every 2 s:
 
@@ -398,13 +397,13 @@ What changed (`firmware/sdkconfig.defaults`):
 | Change | Saves |
 |---|---|
 | Wi-Fi's hot paths run from flash: `CONFIG_ESP_WIFI_IRAM_OPT=n`, `CONFIG_ESP_WIFI_RX_IRAM_OPT=n` | 17.8 KiB of IRAM |
-| (Measured, then left out: FreeRTOS and heap functions in flash, `CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH`, `CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH`) | (16.6 KiB of IRAM) |
+| FreeRTOS and heap functions in flash, `CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH`, `CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH` (on since 2026-12-02, see above) | 16.6 KiB of IRAM |
 | Unused Wi-Fi features off: access point, WPA2-Enterprise | about 1 KiB of DRAM (and flash) |
 | Task stacks sized from measured high-water marks, at least 1.4x the most used: main 8 → 6 KB, idle tasks 4 → 1.5 KB each, system event task 4 → 3 KB, esp_timer task 3.5 → 2 KB, node thread 12 → 10 KB | about 11.5 KiB of heap |
 
 Not changed: the static Wi-Fi buffers stay at 10 RX and 10 TX (about 32 KiB;
 fewer could cost packets at eight legs, which BR-03 (#25) will show);
-Bluetooth is not enabled in this build, so it reserves nothing; TLS, Wi-Fi
+Bluetooth was not enabled at the time of these measurements (it is now, for onboarding: see the status table); TLS, Wi-Fi
 and lwIP dynamic buffers were already in PSRAM; log levels were left alone
 (their strings are in flash). The node thread's stack stays in internal RAM
 because it is the audio thread.
@@ -570,9 +569,10 @@ boot.
 
 Built with `--features display`; default builds and releases have no
 display code. The driver has run on the E290 (see [Bring-up
-results](#bring-up-results-2026-11-30)); the panel's picture itself has not
-been looked at yet, so orientation, column offset, ghosting and how clean a
-partial refresh looks are still open.
+results](#bring-up-results-2026-11-30)), and full refreshes were seen by eye
+on 2026-12-02. Partial refreshes run but change nothing on the glass, so
+every refresh is full until a working partial sequence is found (see the
+status table).
 
 ### The panel
 
@@ -614,7 +614,9 @@ protects the panel, and the panel is not on the packet or audio path.
 ### Bring-up checklist
 
 For whoever has the board. Record results on this page with the date, then
-move the status row above to *Verified on hardware*.
+move the status row above to *Verified on hardware*. Written before
+partial refreshes were turned off: where a step expects a partial refresh,
+expect a full one.
 
 1. **Build and flash.** NVS (the provisioned settings) is left as it is:
 
@@ -675,7 +677,7 @@ move the status row above to *Verified on hardware*.
 
 ### Bring-up results (2026-11-30)
 
-Firmware 0.1.0 at main with this change, `--features display`. For link
+Firmware 0.1.0 at main with the display driver merged, `--features display`. For link
 changes without touching another owner's node, the board ran as the ASL3
 reference VM's private node 1997 (unregistered, static table entry for
 1998, as in [Manual check](#manual-check-an-asl3-node-linking-in)); a LAN

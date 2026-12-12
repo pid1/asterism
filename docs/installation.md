@@ -3,8 +3,8 @@
 Asterism is in early development. This page covers two ways onto a board:
 flashing a release image with Python alone, or building from source. No
 release has been published yet; the release workflow builds the generic
-ESP32-S3 image, which has not yet been verified on hardware (see
-[ESP32-S3, generic](platforms/esp32-s3-generic.md)). Once the firmware is
+ESP32-S3 image, which has been verified on an E290 but not yet on a plain
+dev kit (see [ESP32-S3, generic](platforms/esp32-s3-generic.md)). Once the firmware is
 on the board, the settings can also go in over Bluetooth instead of USB
 ([Settings over Bluetooth](#settings-over-bluetooth)); flashing itself still
 needs USB. If you use an AI coding agent, it can do all of this for you: see
@@ -79,10 +79,16 @@ esp-idf-nvs-partition-gen 0.1.9, esptool 5.6.0).
    quits). See [What a good boot looks like](#what-a-good-boot-looks-like);
    the first line says `on generic ESP32-S3`.
 
-To update a board that is already provisioned, flash only the app image at
-`0x20000` (`asterism-esp32s3-generic-<version>-app.bin`); the settings stay.
+To update a board that is already provisioned, use the web UI's
+[Firmware page](updates.md#the-web-uis-firmware-page); the settings stay.
+Flashing only the app image at `0x20000`
+(`asterism-esp32s3-generic-<version>-app.bin`) also keeps them, but after an
+update from the web UI the board may boot from its other app slot and ignore
+what you wrote; blank otadata as well (`esptool --chip esp32s3 erase-region
+0x19000 0x2000`).
 
-**Spoken announcements (optional).** Without a phrase bank the node
+**Spoken announcements (optional; not on the MagTag, whose 4 MB layout
+has no `phrases` partition).** Without a phrase bank the node
 announces with tones and CW. Asterism ships no voice audio; to build a bank
 from your own ASL3 node's sound files, see
 [Announcements](announcements.md). With a bank (`phrases.bin`), write it into the `phrases` partition at offset
@@ -108,11 +114,18 @@ esp-setup                 # once per machine
 cp firmware/secrets.toml.example firmware/secrets.toml
 chmod 600 firmware/secrets.toml
 $EDITOR firmware/secrets.toml   # Wi-Fi, node number, node password, port
-flash e290                # or: flash generic. Build, flash, then write your settings
+flash e290                # or generic, nanit, magtag. Build, flash, then write your settings
 monitor --reset           # restart it (through espflash) and watch it boot; Ctrl+C quits
 ```
 
 The first build downloads and builds ESP-IDF, which takes 10 to 20 minutes.
+
+The Nanit and the MagTag need more the first time (a backup of the stock
+flash, and ROM download mode): follow the Installing section of
+[Nanit Light & Sound](platforms/nanit-light-and-sound.md#installing) or
+[Adafruit MagTag](platforms/adafruit-magtag.md#installing). The MagTag is
+flashed with esptool: `flash magtag --no-provision`, then
+`provision --flasher esptool`.
 
 You can skip the secrets file: `flash` then asks for what is missing on the
 terminal (the passphrase and node password are typed hidden) and offers to
@@ -124,29 +137,34 @@ password back. Encrypted storage is planned for release builds.
 
 | Command | What it does |
 |---|---|
-| `flash e290`, `flash generic` | Builds, flashes bootloader, partition table and app, then provisions |
-| `flash e290 --no-provision` | Flashes the app only; the settings already on the board stay |
-| `provision` | Writes the settings again without rebuilding or touching the app |
-| `flash-phrases <bank>` | Writes an announcement phrase bank into the `phrases` partition (0x620000); `--erase` removes it |
+| `flash e290`, `flash generic`, `flash nanit`, `flash magtag` | Builds, flashes bootloader, partition table and app (erasing otadata, so it boots what was flashed), then provisions |
+| `flash e290 --no-provision` | The same without provisioning: the settings already on the board stay |
+| `flash e290 --features display` | The E290 with its e-ink screen (off by default); combines with `--no-provision` |
+| `provision` | Writes the settings again without rebuilding or touching the app (MagTag: `provision --flasher esptool`) |
+| `flash-phrases <bank>` | Writes an announcement phrase bank into the `phrases` partition (0x620000; not on the MagTag); `--erase` removes it |
 
 ## Settings over Bluetooth
 
-Instead of `provision`, a board can take its settings over Bluetooth LE
-([how it works](ble-onboarding.md)). Verified on the E290 with its screen
+Instead of `provision`, the E290, generic and Nanit builds can take their
+settings over Bluetooth LE ([how it works](ble-onboarding.md)). The MagTag
+has no Bluetooth; use USB. Verified on the E290 built with its screen,
 using the reference client (`ble_onboard.py`); the setup page in Chrome and
-boards without a display have not been run yet. Have the board's screen in
-view before you connect: there are about 25 seconds to type the passkey.
+pairing by button press have not been run yet. The passkey shows on the
+E290's screen (built with `--features display`) and scrolls on the Nanit's
+clock (`PAIr 123456`); other builds pair by button press. Have it in view
+before you connect: there are about 25 seconds to type the passkey.
 
-1. Flash without provisioning (`flash e290 --no-provision`, or a release
-   image), or erase the settings. A board without settings advertises as
+1. Flash without provisioning (`flash e290 --features display
+   --no-provision`, `flash nanit --no-provision`, or a release image), or
+   erase the settings. A board without settings advertises as
    `Asterism-XXXX` until it is set up. On a configured board, hold the
-   button for 3 seconds (E290: the button that is not BOOT; generic: the
-   one set by `button_gpio`) to open a 5-minute window.
+   button for 3 seconds (E290: the button that is not BOOT; Nanit: the top
+   button; generic: the one set by `button_gpio`) to open a 5-minute window.
 2. Open the [setup page](setup/index.html) in Chrome or Edge (Android,
    Windows, macOS, Linux, ChromeOS; it must be served over https), or run
    `firmware/tools/ble_onboard.py setup` (see the profile page).
-3. Pair: type the passkey from the E290's screen, or, on a board without a
-   display, press its button once when asked.
+3. Pair: type the passkey from the E290's screen or the Nanit's clock, or,
+   on a build without one, press its button once when asked.
 4. Enter the Wi-Fi network, passphrase, node number and node password, and
    save. The board checks them, stores them, restarts, and the page shows
    whether Wi-Fi joined and registration worked.
@@ -154,8 +172,8 @@ view before you connect: there are about 25 seconds to type the passkey.
 iPhone and iPad: Safari has no Web Bluetooth, so use USB provisioning (or
 the planned native app).
 
-On a board without a display, anyone within Bluetooth range during the
-window could intercept what you send; see
+On a board that pairs by button press, anyone within Bluetooth range
+during the window could intercept what you send; see
 [Security](security.md#bluetooth-onboarding).
 
 ## What a good boot looks like
@@ -211,7 +229,10 @@ export ESPFLASH_PORT=/dev/cu.usbmodem1101   # macOS example; Linux: /dev/ttyACM0
 
 On ESP32-S3 boards whose USB-C goes to the chip's own USB Serial/JTAG port
 (the E290 does), espflash resets the board into its bootloader by itself; no
-buttons needed.
+buttons needed. The MagTag (ESP32-S2) is different: `flash magtag` restarts
+it with esptool, but `monitor --reset` cannot, so press Reset instead; if
+it does not answer at all, put it in download mode (hold Boot, press and
+release Reset, release Boot).
 
 ## Troubleshooting
 
@@ -235,6 +256,9 @@ buttons needed.
 ```sh
 espflash erase-flash                       # or: .venv/bin/esptool --chip esp32s3 erase-flash
 ```
+
+On the MagTag, use download mode (Boot+Reset) and
+`esptool --chip esp32s2 erase-flash`.
 
 This removes the firmware and every setting, including the Wi-Fi passphrase
 and node password. Do it before giving a board away.

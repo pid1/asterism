@@ -161,7 +161,7 @@ pub const FIELDS: &[Field] = &[
     field!("iax_port", "iax_port", Kind::Port, false, Node, "IAX2 port",
         "UDP port, 4569 when empty. Must match the port on the node's server record in the portal."),
     field!("callsign", "callsign", Kind::Text, false, Node, "Callsign",
-        "Stored; not used yet."),
+        "Shown on the status screen of boards that have one."),
     field!("link_allowlist", "link_allow", Kind::Text, false, Links, "Link allowlist",
         "Comma-separated node numbers. When set, only these nodes may link, in either direction. Empty: any node."),
     field!("inbound_allow", "in_allow", Kind::Text, false, Links, "Inbound allow list",

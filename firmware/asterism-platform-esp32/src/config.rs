@@ -38,7 +38,7 @@ pub struct DeviceConfig {
     pub node_password: Option<String>,
     /// IAX2 UDP port.
     pub iax_port: u16,
-    /// Owner's callsign (optional, not used yet).
+    /// Owner's callsign (optional; shown on boards with a status screen).
     pub callsign: Option<String>,
     /// `link_allowlist`, the inbound node lists and the MD5 client
     /// accounts. Its `Debug` shows usernames, never secrets.

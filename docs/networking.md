@@ -25,11 +25,12 @@ forwarded.
 
 ## Two of your own nodes behind one router
 
-Either rely on the [same-NAT rule](configuration.md#same-nat) (on by
-default), or list each node in the other's
+List each node in the other's
 [static node table](configuration.md#the-static-node-table) so they link
-directly on the LAN. Reaching your own node through your public address also
-needs a router that supports NAT loopback; many do, some don't.
+directly on the LAN. Without that, links go through your public address and
+need a router that supports NAT loopback (many do, some don't); the
+[same-NAT rule](configuration.md#same-nat) (on by default) then lets the
+inbound side accept them.
 
 ## Carrier-grade NAT
 

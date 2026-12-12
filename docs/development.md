@@ -33,7 +33,7 @@ The first `devenv shell` installs the pinned stable Rust through rustup.
 | Xtensa Rust (`esp` toolchain) and its clang | `~/.rustup/toolchains/esp`, symlink `~/.espup/esp-clang` | `esp-setup` (espup) |
 | espup's environment file (`LIBCLANG_PATH`) | `.devenv/export-esp.sh`, loaded by the shell | `esp-setup` |
 | ESP-IDF, its GCC, CMake, Ninja and Python env | `firmware/.embuild/` (gitignored, about 4.5 GB) | embuild, on the first firmware build |
-| Everything else (espflash, ldproxy, cargo-fuzz, cargo-deny, Python, QEMU, mkisofs, tcpdump, tshark) | Nix store | devenv |
+| Everything else (espflash, esptool, ldproxy, cargo-fuzz, cargo-deny, Python, QEMU, mkisofs, tcpdump, tshark, ffmpeg) | Nix store | devenv |
 
 The shell unsets `IDF_PATH`, so an ESP-IDF installed elsewhere (for example an
 old `~/esp/esp-idf` or `~/.espressif`) is never used. To start the firmware
@@ -52,7 +52,7 @@ toolchain from scratch, delete `firmware/.embuild` and `firmware/target`.
 | `deny [checks]` | `cargo deny check` on the host, `firmware/` and `fuzz/` workspaces with the one `deny.toml`: `advisories`, `licenses` and `sources` by default, or the checks you name. Uses the host toolchain for all three, so firmware needs no `esp-setup`. What CI's `deny` job runs |
 | `esp-setup` | Installs the Xtensa Rust toolchain with espup, for the ESP32-S3 and the ESP32-S2 |
 | `build-firmware [board] [cargo options]` | Release build of a board's crate: `e290` (default, `firmware/asterism-e290`) `generic` (`firmware/asterism-esp32s3-generic`) `nanit` (`firmware/asterism-nanit`) or `magtag` (`firmware/asterism-magtag`, built for `xtensa-esp32s2-espidf` with `partitions-4mb.csv`, and flashed with esptool); cargo options such as `--features display` are passed on. Writes the app image `<crate>.bin`, `partitions.bin` and `<crate>-merged.bin` (bootloader, partition table and app, flashed at 0x0). Then `firmware/tools/check_image_secrets.py` fails if the ELF, app image, merged image or bootloader contains a credential from `firmware/secrets.toml`, and `check_image_secrets_selftest.py` plants dummy credentials in copies of the images and fails unless the check catches every one. Last, `firmware/tools/ram_report.py` prints the image's static internal RAM (IRAM and DRAM), so a change shows up in review (`--top N` lists the largest symbols) |
-| `flash [board] [--no-provision] [cargo options]` | Builds, flashes bootloader, `partitions.csv` and the app (to `ota_0`) with espflash and erases `otadata`, so the board boots what was flashed whatever earlier updates left, then runs `provision`. `--no-provision` flashes the app only. `board` as for `build-firmware`; other options (such as `--features display`) go to cargo |
+| `flash [board] [--no-provision] [cargo options]` | Builds, flashes bootloader, `partitions.csv` and the app (to `ota_0`) with espflash and erases `otadata`, so the board boots what was flashed whatever earlier updates left, then runs `provision`. The MagTag is flashed with esptool instead, with `partitions-4mb.csv` (and `otadata` blanked the same way). `--no-provision` skips `provision`; everything else is still flashed. `board` as for `build-firmware`; other options (such as `--features display`) go to cargo |
 | `provision` | `firmware/tools/provision.py`: writes the settings from `firmware/secrets.toml` (asking for missing ones on a terminal) into the `nvs` partition with `espflash write-bin` (or esptool). `--secrets PATH`, `--port P`, `--check`, `--flasher`, `--reset-admin-password` (otherwise it reads the board's NVS first and keeps the web UI admin password unless `web_admin_password` sets one). It also compares the board's settings with the file's and names, without values, what writing would discard; it asks on a terminal, `--yes` skips the question, and without a terminal it refuses unless `--yes`. `--export FILE` saves the board's non-secret settings in `secrets.toml` form. Also runs without devenv from a virtual environment with `firmware/tools/requirements-provision.txt` |
 | `build-phrases --from-asl <dir>` | `firmware/tools/build_phrases.py`: builds an announcement phrase bank on this machine from a copy of your own ASL3 node's `sounds/en` (raw μ-law and GSM via ffmpeg, which devenv provides), levels it (peaks at or below -12 dBFS), trims it and writes `target/phrases-asl.bin`; lists the file used for each phrase and the phrases with none. `--out FILE`, `--listen WAV`. Never commit the sounds or the bank. See [Announcements](announcements.md) |
 | `flash-phrases <bank>` | `firmware/tools/flash_phrases.py`: checks an announcement phrase bank (magic, version, CRC-32, fits) and writes it at the `phrases` partition's offset with `espflash write-bin` (or esptool); nothing else on the board changes. `--erase` erases the partition, `--where` prints offset and size, `--dry-run` prints the command only, `--port P`, `--flasher`. A synthetic test bank (tones, not speech): `cargo run -p asterism-plugin-announce --example phrasebank -- synth-bank test-bank.bin`. Also runs without devenv (standard library plus espflash or esptool) |
@@ -147,7 +147,7 @@ Node links against the reference peer: run the host as node 1997 on UDP 4570
 ## Firmware
 
 ```sh
-build-firmware e290              # or generic
+build-firmware e290              # or generic, nanit, magtag
 flash e290                       # picks the port, or set ESPFLASH_PORT
 monitor
 ```
@@ -162,19 +162,22 @@ The firmware workspace's settings:
 | `firmware/rust-toolchain.toml` | The `esp` toolchain |
 | `firmware/.cargo/config.toml` | Target `xtensa-esp32s3-espidf`, `ldproxy` linker, build-std, the ESP-IDF version, where ESP-IDF is installed |
 | `firmware/sdkconfig.defaults` | ESP-IDF options: 16 MB flash (QIO), 8 MB octal PSRAM, USB Serial/JTAG console, CA bundle, task stacks, internal-RAM savings (see [Heltec E290](platforms/heltec-e290.md#memory)) |
+| `firmware/sdkconfig.defaults.esp32s2` | ESP-IDF options for the MagTag, read after `sdkconfig.defaults`: 4 MB flash, 2 MB quad PSRAM |
 | `firmware/partitions.csv` | Flash layout, passed to espflash by `flash` |
-
-Every board crate shares one `sdkconfig.defaults` and one `partitions.csv`:
-the boards so far are all 16 MB flash, 8 MB octal PSRAM ESP32-S3s, and one
-ESP-IDF build in `firmware/target` serves every crate. Board differences
-(pins, LED, display) live in the board crate.
+| `firmware/partitions-4mb.csv` | The MagTag's 4 MB flash layout, converted to `partitions.bin` and written with esptool by `flash` |
 | `firmware/espflash.toml` | Flash mode, size and frequency for espflash |
+
+The three ESP32-S3 boards (16 MB flash, 8 MB octal PSRAM) share
+`sdkconfig.defaults` and `partitions.csv`, and one ESP-IDF build in
+`firmware/target` serves them. The MagTag (ESP32-S2, 4 MB flash, 2 MB quad
+PSRAM) adds `sdkconfig.defaults.esp32s2` and uses `partitions-4mb.csv`.
+Board differences (pins, LED, display) live in the board crate.
 
 ### Flash layout
 
 | Partition | Size | Use |
 |---|---|---|
-| `nvs` | 64 KB | Config (planned) |
+| `nvs` | 64 KB | Config (written by `provision`) |
 | `otadata` | 8 KB | Which app slot boots |
 | `phy_init` | 4 KB | RF calibration |
 | `nvs_keys` | 4 KB | Keys for encrypted NVS (planned) |
@@ -184,6 +187,10 @@ ESP-IDF build in `firmware/target` serves every crate. Board differences
 
 The remaining flash (about 9.6 MB) is unallocated. A LittleFS partition for
 web assets is planned.
+
+The MagTag's 4 MB layout (`partitions-4mb.csv`) has the same `nvs`,
+`otadata`, `phy_init` and `nvs_keys` at the same offsets, then two 1984 KB
+app slots from 0x20000, and no `phrases` partition.
 
 `phrases` was added after the app slots, so every earlier offset is
 unchanged: `flash` writes the new table with the app (espflash is given
@@ -198,8 +205,8 @@ because espflash 4.7 cannot read a table with a numeric custom subtype such
 as 0x40; the firmware finds the partition by its label.
 
 The bootloader logs `E (29) boot: ota data partition invalid and no factory,
-will try all partitions` on every boot. That is expected: `flash` does not
-write `otadata`, so the bootloader falls back to the first app slot. It goes
+will try all partitions` on every boot. That is expected: `flash` erases
+`otadata`, so the bootloader falls back to the first app slot. It goes
 away after the first update, which writes `otadata`.
 
 ### Serial console
@@ -239,7 +246,9 @@ monitor, flash, then start it again.
 
 The cost is that backtraces are not decoded; decode one with
 `xtensa-esp32s3-elf-addr2line` from `firmware/.embuild` against
-`firmware/target/xtensa-esp32s3-espidf/release/asterism-<board>`.
+`firmware/target/xtensa-esp32s3-espidf/release/asterism-<board>`. For the
+MagTag use `xtensa-esp32s2-elf-addr2line` against
+`firmware/target/xtensa-esp32s2-espidf/release/asterism-magtag`.
 
 ### Power saving is off
 
@@ -271,7 +280,11 @@ report, LED), and `firmware/asterism-esp32s3-generic` the one for any
 ESP32-S3 with 16 MB flash and 8 MB octal PSRAM (no fixed pins; an optional
 status LED from `status_led_gpio` and onboarding button from `button_gpio`;
 it shares the E290's boot report). The generic one is what releases ship.
-Both link `firmware/asterism-plugin-ble-onboard`.
+`firmware/asterism-nanit` is the Nanit Light & Sound (speaker, lamp, clock,
+top button), and `firmware/asterism-magtag` the Adafruit MagTag (ESP32-S2,
+e-ink, speaker). All four link `firmware/asterism-plugin-ota-esp32` and
+`firmware/asterism-plugin-webui-esp32`; all but the MagTag (no Bluetooth)
+link `firmware/asterism-plugin-ble-onboard`.
 
 | Thread | Core, priority | What it does |
 |---|---|---|
@@ -284,6 +297,9 @@ Both link `firmware/asterism-plugin-ble-onboard`.
 | `onboard-btn` (boards with a button) | core 0, 3 | Samples the onboarding button every 20 ms; a long press on an idle node opens a window and starts `onboard` (3 KB stack in PSRAM) |
 | main task | core 0, 1 | Formats and logs node events and call-setup trace records (one line each, received over a bounded channel; the node and sender threads do not format them), a status and heap line every 60 s; keeps Wi-Fi up; LED; once a second, the update self-test and schedule (`Ota::each_second`) |
 | `ota` (only during an update) | core 0, 3 | Receives or fetches an update and writes it to the inactive slot (12 KB stack in internal RAM, which flash writes need; least free stack on the status line as `ota`; the manifest's signature check runs on a short-lived `ota-verify` thread with a PSRAM stack); exits when the update ends. Holds the maintenance lock: starts only with no call or link up, and the node refuses new ones until it ends (15 minutes at most) |
+
+On the single-core MagTag every thread runs on core 0, at the same
+priorities.
 
 ESP-IDF settings that matter for audio (`firmware/sdkconfig.defaults`):
 `CONFIG_FREERTOS_HZ=1000` (the node thread's socket timeout is the tick
@@ -316,9 +332,10 @@ reserve once.
 | embuild | 0.33.7 | `firmware/Cargo.toml` |
 | ed25519-dalek (update signatures) | 3.0.0 | `crates/asterism-plugin-ota/Cargo.toml` |
 | esp-idf-nvs-partition-gen (used by `provision`) | 0.1.9 | ESP-IDF v5.5.5's Python environment in `firmware/.embuild`; `firmware/tools/requirements-provision.txt` for use without devenv |
+| esptool (flashing the MagTag) | 5.7.0 | nixpkgs |
 | esptool (flashing and provisioning without devenv) | 5.6.0 | `firmware/tools/requirements-provision.txt` |
 | bleak (the Bluetooth onboarding reference client, `firmware/tools/ble_onboard.py`) | 0.22.3 | `firmware/tools/requirements-ble.txt` |
-| GitHub Actions | by full commit SHA, version in a comment | `.github/workflows/*.yml` |
+| GitHub Actions | checkout v7.0.1, install-nix-action v32.1.0, cache (and cache/restore, cache/save) v6.1.0, upload-artifact v7.0.2, download-artifact v8.0.2, attest-build-provenance v4.2.2, each by full commit SHA with the version in a comment; semgrep's container image 1.187.0 by digest | `.github/workflows/*.yml` |
 | nixpkgs | nixpkgs-unstable, locked in `devenv.lock` | `devenv.yaml` |
 | espflash | 4.7.0 | nixpkgs |
 | espup | 0.19.0 | nixpkgs |
@@ -329,9 +346,8 @@ reserve once.
 | cdrtools (mkisofs, for the reference VM's cloud-init seed) | 3.02a09 | nixpkgs |
 | ASL3 packages in the reference VM | Not pinned: the latest from the ASL3 apt repo; last verified versions in `reference/asl3/verified-versions.txt` | `reference/asl3/guest/provision.sh` |
 | Debian cloud image for the ASL3 reference VM | `debian-13-generic-{arm64,amd64}.qcow2` from `trixie/latest`, checked against Debian's `SHA512SUMS` (not pinned to a dated build) | `reference/asl3/lib.sh` |
-| GitHub Actions | checkout v7.0.1, install-nix-action v32.1.0, cache v6.1.0, upload-artifact v7.0.2, each by commit SHA | `.github/workflows/tests.yml`, `fuzz.yml` |
-| GitHub Actions | checkout v7.0.1, install-nix-action v32.1.0, cache v6.1.0, upload-artifact v7.0.2, each by commit SHA | `.github/workflows/*.yml` |
 | tcpdump / tshark | 4.99.7 / 4.6.10 | nixpkgs |
+| ffmpeg-headless (`build-phrases`) | 9.0.2 | nixpkgs |
 
 ESP-IDF v5.5.5 is esp-idf-sys 0.39's default. ESP-IDF v6 is supported by those
 crates too, but switches the C library to picolibc and needs

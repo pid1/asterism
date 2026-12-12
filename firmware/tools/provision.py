@@ -114,7 +114,7 @@ KEYS: dict[str, tuple[str, str, bool]] = {
     "ota_allow_older": ("ota_older", "u8", False),
     "button_gpio": ("button_gpio", "u8", False),
     "ble_boot_window": ("ble_boot_window", "u8", False),
-    # Speaker volume, 0 to 100, on boards with a speaker (asterism-nanit).
+    # Speaker volume, 0 to 100, on boards with a speaker (Nanit, MagTag).
     "volume": ("volume", "u8", False),
 }
 # The web UI's admin password. `web_admin_password` in secrets.toml is never
@@ -778,6 +778,10 @@ def validate(values: dict[str, str]) -> list[str]:
                 errs.append(f"{k} must be one of " + ",".join(map(str, sorted(allowed))))
     if len(gpios) == 2 and gpios["status_led_gpio"] == gpios["button_gpio"]:
         errs.append("button_gpio and status_led_gpio must be different GPIOs")
+    if "volume" in values:
+        v = values["volume"].strip()
+        if not (v.isascii() and v.isdigit() and int(v) <= 100):
+            errs.append("volume must be 0 to 100")
     if "announce_mode" in values and values["announce_mode"] not in ("local", "all"):
         errs.append("announce_mode must be local or all")
     for k in BOOL_KEYS:

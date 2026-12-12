@@ -31,7 +31,7 @@ v5.5.5's startup code (none of it tried on a board):
 | Board | What happens |
 |---|---|
 | Quad PSRAM (for example N8R2, N16R2) or no PSRAM | The firmware is built for octal PSRAM, and PSRAM is required: ESP-IDF logs `Failed to init external RAM!` and aborts, and the board restarts in a loop. A quad-PSRAM build would need `CONFIG_SPIRAM_MODE_QUAD` instead of `CONFIG_SPIRAM_MODE_OCT` |
-| Less than 16 MB of flash | The images say 16 MB: ESP-IDF logs `Detected size(…) smaller than the size in the binary image header(16384k)` and aborts, in a loop. The partition layout itself ends at 6.1 MB |
+| Less than 16 MB of flash | The images say 16 MB: ESP-IDF logs `Detected size(…) smaller than the size in the binary image header(16384k)` and aborts, in a loop. The partition layout itself ends at 6.4 MB |
 | More than 16 MB of flash | ESP-IDF warns and uses the first 16 MB |
 | Console on a USB-to-UART bridge only | The node runs, but its log goes to the USB Serial/JTAG port, so you see nothing on the bridge's port. Such a board would need `CONFIG_ESP_CONSOLE_UART_DEFAULT` |
 
@@ -52,7 +52,7 @@ needed for this board).
 | Optional status LED (`status_led_gpio`) | Not run on hardware (the E290's LED is on GPIO 45, which this build does not allow) |
 | Conformance (TOK-02, CLI-01, HAR-CALL-01) | Pass on E290 hardware; **not run on a plain dev kit** |
 | Bluetooth LE onboarding: pairing by button press; optional button (`button_gpio`), optional window after every power-on (`ble_boot_window`) | Built; **not yet run on hardware** ([profile](../ble-onboarding.md)) |
-| Web UI, OTA | Planned |
+| Web UI, signed updates | Built (the same plugins as the E290, verified there); **not run with this image** |
 
 ## What it runs
 
@@ -97,7 +97,7 @@ From source: `flash generic`, as in
 
 | File | Flash at | What it is |
 |---|---|---|
-| `asterism-esp32s3-generic-<version>-merged.bin` | `0x0` | Bootloader + partition table + app, about 1.5 MB. Also fills NVS (`0x9000`) and `otadata` with 0xFF, so a fresh install erases the settings |
+| `asterism-esp32s3-generic-<version>-merged.bin` | `0x0` | Bootloader + partition table + app, about 2.2 MB. Also fills NVS (`0x9000`) and `otadata` with 0xFF, so a fresh install erases the settings |
 | `asterism-esp32s3-generic-<version>-app.bin` | `0x20000` (`ota_0`) | The app alone; keeps the settings |
 | `asterism-esp32s3-generic-<version>-bootloader.bin` | `0x0` | ESP-IDF v5.5.5 bootloader |
 | `asterism-esp32s3-generic-<version>-partition-table.bin` | `0x8000` | `firmware/partitions.csv` |

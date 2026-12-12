@@ -16,7 +16,8 @@ purpose. To report a vulnerability, see [SECURITY.md](../SECURITY.md).
   services, and DNS. GitHub (HTTPS, `github.com` and
   `*.githubusercontent.com`) only when an update is asked for, or daily if
   you turn automatic updates on (off by default). See [Updates](updates.md).
-- **Bluetooth LE, during an onboarding window only** (below). A second radio
+- **Bluetooth LE, during an onboarding window only** (below; not on the
+  MagTag, which has no Bluetooth). A second radio
   interface that can change every setting while it is open.
 
 ## Bluetooth onboarding
@@ -36,10 +37,10 @@ network or the USB cable, so it is kept narrow:
   board without a button and without `ble_boot_window` never listens.
 - **Encrypted links only** (LE Secure Connections; legacy pairing is
   compiled out), one connection at a time, no bonds kept.
-- **Passkey on boards with a display** (the E290 with its screen): a fresh
-  6-digit passkey per pairing, shown on the board, typed into the client.
-  Someone in radio range cannot pair or listen in without seeing the
-  screen. Five failed pairings close the window.
+- **Passkey on boards with a display** (the E290 built with `display`, and
+  the Nanit's clock): a fresh 6-digit passkey per pairing, shown on the
+  board, typed into the client. Someone in radio range cannot pair or
+  listen in without seeing the display. Five failed pairings close the window.
 - **A button press on boards without one.** Their pairing (Just Works) does
   not authenticate the client, and **an attacker within Bluetooth range
   during the window can pair first, or sit in the middle of your
@@ -117,7 +118,7 @@ network or the USB cable, so it is kept narrow:
   16-byte salt; the login limit, not the hash, is the defence against
   guessing. Five wrong passwords from one device pause its logins for 10
   minutes; twenty from all devices together pause every login.
-- **The hash's cost.** 20 000 iterations. On the board the ESP32-S3's SHA
+- **The hash's cost.** 20 000 iterations. On the board the chip's SHA
   accelerator computes it (through ESP-IDF's mbedTLS, shared safely with
   TLS); in pure Rust it took about 2.1 s there, which is why it no longer
   does. The aim is about 250 ms per hash, so a login (one hash, none while
@@ -135,14 +136,16 @@ network or the USB cable, so it is kept narrow:
   the board in hand, as NVS is not encrypted yet). Either way the hash runs in
   slices of 256 iterations with a 1 ms sleep between them, so it never
   holds core 0 for more than a few milliseconds and cannot starve other
-  tasks or trip the watchdog; the node's audio runs on core 1. The default
+  tasks or trip the watchdog. On the ESP32-S3 boards the node's audio runs
+  on core 1; on the single-core MagTag it shares core 0 at a higher
+  priority than the web UI. The default
   password is recognised by a constant-time comparison, never by hashing.
 - **Sessions:** a random 128-bit token in an `HttpOnly`, `SameSite=Strict`
   cookie; at most four at once; each ends after 30 minutes idle or 12 hours.
   Every form carries a CSRF token, and a form posted from another site is
   refused. Changing the password ends every other session.
 - **Secrets are write-only.** No page, export or response contains the
-  Wi-Fi passphrase, node password, test client secret or admin password.
+  Wi-Fi passphrase, node password, client account secrets or admin password.
 - **Anyone on your LAN** can read the status page (registration, the
   address AllStarLink sees, links, counters). If you do not trust your LAN,
   turn the web UI off.
