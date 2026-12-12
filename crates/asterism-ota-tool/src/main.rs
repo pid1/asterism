@@ -3,8 +3,9 @@
 //! ```text
 //! asterism-ota-tool keygen  --private KEY.pem --public KEY.pub.pem
 //! asterism-ota-tool sign    --key KEY.pem --board B --version V --image APP.bin
-//!                           --manifest OUT.manifest --package OUT-ota.bin
+//!                           --manifest OUT.manifest --package OUT-ota.bin [--slot-size N]
 //! asterism-ota-tool body    --public KEY.pub.pem --board B --version V --image APP.bin --out BODY
+//!                           [--slot-size N]
 //! asterism-ota-tool attach  --public KEY.pub.pem --body BODY --signature SIG --image APP.bin
 //!                           --manifest OUT.manifest --package OUT-ota.bin
 //! asterism-ota-tool verify  --public KEY.pub.pem --board B --running V --package P [--chip esp32s3|esp32s2]
@@ -21,6 +22,11 @@
 //! `verify` runs exactly the session a board runs (same crate, same
 //! checks) against a file, so it is the test harness for packages before a
 //! board has a web UI. Private keys are never printed.
+//!
+//! The app slot an image must fit defaults to the chip's: 3 MB on the
+//! ESP32-S3 boards (firmware/partitions.csv), 1984 KiB on the ESP32-S2
+//! MagTag (firmware/partitions-4mb.csv). `sign` and `body` read the chip
+//! from the image; `verify` takes it from `--chip`. `--slot-size` overrides.
 
 use std::collections::HashMap;
 use std::fs;
@@ -34,8 +40,29 @@ use asterism_plugin_ota::{
 };
 use sha2::{Digest, Sha256};
 
-/// The default slot size: `ota_0`/`ota_1` in firmware/partitions.csv.
-const SLOT_SIZE: u32 = 3 * 1024 * 1024;
+/// `ota_0`/`ota_1` in firmware/partitions.csv (the ESP32-S3 boards).
+const SLOT_SIZE_ESP32S3: u32 = 3 * 1024 * 1024;
+/// `ota_0`/`ota_1` in firmware/partitions-4mb.csv (the ESP32-S2 MagTag).
+const SLOT_SIZE_ESP32S2: u32 = 0x1F_0000;
+
+/// The app slot size for a chip's boards.
+fn default_slot_size(chip_id: u16) -> u32 {
+    if chip_id == CHIP_ID_ESP32S2 {
+        SLOT_SIZE_ESP32S2
+    } else {
+        SLOT_SIZE_ESP32S3
+    }
+}
+
+/// `--slot-size` if given, otherwise the chip's slot.
+fn slot_size(a: &Args, chip_id: u16) -> Res<u32> {
+    match a.opt("--slot-size") {
+        Some(s) => s
+            .parse()
+            .map_err(|_| "--slot-size must be a number".to_string()),
+        None => Ok(default_slot_size(chip_id)),
+    }
+}
 
 type Res<T> = Result<T, String>;
 
@@ -149,9 +176,10 @@ fn image_and_version(a: &Args) -> Res<(Vec<u8>, Version, String)> {
             "--image says it is version {own}, not --version {version}: sign each build only as its own version"
         ));
     }
-    if image.len() as u64 > u64::from(SLOT_SIZE) {
+    let slot = slot_size(a, chip)?;
+    if image.len() as u64 > u64::from(slot) {
         return Err(format!(
-            "--image is {} bytes, the slot holds {SLOT_SIZE}",
+            "--image is {} bytes, the slot holds {slot}",
             image.len()
         ));
     }
@@ -252,19 +280,15 @@ fn cmd_verify(a: &Args) -> Res<()> {
             ))
         }
     };
-    let slot_size = match a.opt("--slot-size") {
-        Some(s) => s
-            .parse()
-            .map_err(|_| "--slot-size must be a number".to_string())?,
-        None => SLOT_SIZE,
+    let chip_id = match a.opt("--chip") {
+        None | Some("esp32s3") => CHIP_ID_ESP32S3,
+        Some("esp32s2") => CHIP_ID_ESP32S2,
+        Some(other) => return Err(format!("--chip must be esp32s3 or esp32s2, not {other}")),
     };
+    let slot_size = slot_size(a, chip_id)?;
     let policy = Policy {
         board: a.get("--board")?.into(),
-        chip_id: match a.opt("--chip") {
-            None | Some("esp32s3") => CHIP_ID_ESP32S3,
-            Some("esp32s2") => CHIP_ID_ESP32S2,
-            Some(other) => return Err(format!("--chip must be esp32s3 or esp32s2, not {other}")),
-        },
+        chip_id,
         running: Version::parse(a.get("--running")?).map_err(|e| format!("--running: {e}"))?,
         public_key: public_key(a.get("--public")?)?,
         slot_size,
@@ -403,7 +427,39 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::contains;
+    use super::*;
+
+    /// The slot sizes match the partition tables the boards are flashed with.
+    #[test]
+    fn slot_sizes_match_the_partition_tables() {
+        let fw = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../firmware");
+        let ota0 = |file: &str| -> u32 {
+            let csv = std::fs::read_to_string(fw.join(file)).unwrap();
+            let line = csv.lines().find(|l| l.starts_with("ota_0,")).unwrap();
+            let size = line.split(',').nth(4).unwrap().trim();
+            match size.strip_suffix('M') {
+                Some(m) => m.parse::<u32>().unwrap() * 1024 * 1024,
+                None => u32::from_str_radix(size.trim_start_matches("0x"), 16).unwrap(),
+            }
+        };
+        assert_eq!(ota0("partitions.csv"), default_slot_size(CHIP_ID_ESP32S3));
+        assert_eq!(
+            ota0("partitions-4mb.csv"),
+            default_slot_size(CHIP_ID_ESP32S2)
+        );
+    }
+
+    #[test]
+    fn slot_size_flag_overrides_the_chip() {
+        let argv = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let none = Args::parse(&argv(&[])).unwrap();
+        assert_eq!(slot_size(&none, CHIP_ID_ESP32S2).unwrap(), 0x1F_0000);
+        assert_eq!(slot_size(&none, CHIP_ID_ESP32S3).unwrap(), 3 * 1024 * 1024);
+        let set = Args::parse(&argv(&["--slot-size", "4096"])).unwrap();
+        assert_eq!(slot_size(&set, CHIP_ID_ESP32S2).unwrap(), 4096);
+        let bad = Args::parse(&argv(&["--slot-size", "big"])).unwrap();
+        assert!(slot_size(&bad, CHIP_ID_ESP32S3).is_err());
+    }
 
     #[test]
     fn contains_finds_subslices() {

@@ -291,17 +291,18 @@ cargo run -p asterism-ota-tool -- verify --public ~/asterism-ota.pub.pem \
     --board esp32s3-generic --running 0.1.0 --package asterism-esp32s3-generic-ota.bin
 ```
 
-`sign` and `body` take the chip from the image's header. `verify` checks
-for an ESP32-S3 image unless given `--chip esp32s2` (a MagTag package).
-`sign`, `body` and `verify` assume a 3 MB slot. A MagTag slot is 1984 KiB
-(2031616 bytes), and `sign` does not know that, so check a MagTag package
-with both flags:
+`sign` and `body` take the chip from the image's header, and with it the
+slot the image must fit: 3 MB on the ESP32-S3 boards, 1984 KiB (2031616
+bytes) on the MagTag. `verify` checks for an ESP32-S3 image unless given
+`--chip esp32s2`, so check a MagTag package with:
 
 ```sh
 cargo run -p asterism-ota-tool -- verify --public ~/asterism-ota.pub.pem \
-    --board magtag --chip esp32s2 --slot-size 2031616 \
-    --running 0.1.0 --package asterism-magtag-ota.bin
+    --board magtag --chip esp32s2 --running 0.1.0 --package asterism-magtag-ota.bin
 ```
+
+`--slot-size N` overrides the slot size on all three, for a board with
+another partition table.
 
 ## The web UI's Firmware page
 
