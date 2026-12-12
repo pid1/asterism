@@ -36,6 +36,7 @@ in
     cdrtools # mkisofs, for the reference VM's cloud-init seed
     tcpdump
     wireshark-cli
+    ffmpeg-headless # decodes the AllStar .gsm sound files for `build-phrases`
   ];
 
   env = {
@@ -199,6 +200,14 @@ in
       if [ "$provision" = 1 ]; then python tools/provision.py; fi
     '';
 
+    # build-phrases --from-asl <copy of sounds/en> [--out FILE] [--listen WAV]:
+    # builds an announcement phrase bank on this machine from the AllStarLink
+    # sound files of your own ASL3 node (docs/announcements.md). The bank
+    # goes to target/phrases-asl.bin by default; never commit it.
+    build-phrases.exec = ''
+      python "${root}/firmware/tools/build_phrases.py" "$@"
+    '';
+
     # flash-phrases <bank file> | --erase | --where [--port P] [--dry-run]:
     # writes an announcement phrase bank into the board's `phrases` partition
     # (checked first: magic, version, CRC, size), or erases it so the node
@@ -257,6 +266,7 @@ in
     echo "  build-firmware   build a board's firmware: e290 (default), generic or nanit"
     echo "  flash            build, flash and provision a board: e290 (default), generic or nanit"
     echo "  provision        write Wi-Fi and node settings to the board's NVS"
+    echo "  build-phrases    build a phrase bank from your ASL3 node's sound files"
     echo "  flash-phrases    write (or --erase) the announcement phrase bank on the board"
     echo "  monitor          show the board's serial output, no restart (--reset: restart first)"
     echo ""

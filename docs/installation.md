@@ -83,8 +83,9 @@ To update a board that is already provisioned, flash only the app image at
 `0x20000` (`asterism-esp32s3-generic-<version>-app.bin`); the settings stay.
 
 **Spoken announcements (optional).** Without a phrase bank the node
-announces with tones and CW. No bank ships with Asterism yet; if you have
-one (`phrases.bin`), write it into the `phrases` partition at offset
+announces with tones and CW. Asterism ships no voice audio; to build a bank
+from your own ASL3 node's sound files or your own ElevenLabs clips, see
+[Announcements](announcements.md). With a bank (`phrases.bin`), write it into the `phrases` partition at offset
 **0x620000** (256 KiB). From the source directory with the same virtual
 environment, which checks the bank first:
 

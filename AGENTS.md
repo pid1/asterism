@@ -71,6 +71,7 @@ All commands run inside `devenv shell` (or as `devenv shell -- <command>`).
 | `build-firmware [board] [cargo options]` | Build a board's firmware, `e290` (default), `generic` or `nanit` (cargo options such as `--features display` are passed on), plus a merged image; fails if an image contains a value from `firmware/secrets.toml`, or if the check's self-test (planted dummy values) is not caught; prints the static internal RAM (`firmware/tools/ram_report.py`) |
 | `flash [board] [--no-provision] [cargo options]` | Build, flash and provision NVS from `firmware/secrets.toml` (default `e290`; e.g. `flash e290 --features display`); set `ESPFLASH_PORT` to pick the port |
 | `provision` | Write Wi-Fi and node settings to the board's NVS partition, no rebuild |
+| `build-phrases --from-asl <dir> [--out FILE] [--listen WAV]` | Builds a phrase bank on this machine from a copy of an ASL3 node's `sounds/en` (default output `target/phrases-asl.bin`); never commit the sounds or the bank |
 | `flash-phrases <bank> [--port P] [--dry-run]` | Checks an announcement phrase bank (magic, version, CRC-32, size) and writes it into the board's `phrases` partition (0x620000, 256 KiB) with espflash (or esptool), touching nothing else; `--erase` erases the partition (tones and CW again); `--where` prints offset and size |
 | `monitor` | Shows the board's serial output WITHOUT restarting it; `--reset` restarts it through `espflash reset` first (boot log); blocks until Ctrl+C (`--seconds N`, `--log FILE`, `--port P`). Holds the port lock: `flash`, `provision` and `flash-phrases` refuse while it runs |
 
@@ -86,9 +87,13 @@ by AllStarLink DNS (TXT over UDP on an `asl-dns` thread, codec in
 `inbound_allow`, `inbound_deny`, `link_allowlist`, `nodes`, `dns_domain`,
 `allow_same_nat`, `announce`, `announce_mode`; see docs/configuration.md).
 Announcements (`asterism-plugin-announce`, cargo feature `announce`, on in
-`asterism-host` and both boards) are tones and CW until a phrase bank
-exists; never generate, download or commit voice audio without the
-maintainer's say-so (the licence check is theirs). To link the ASL3 VM with the
+`asterism-host` and both boards) are tones and CW unless the user builds a
+phrase bank and flashes it (docs/announcements.md: from their own ASL3
+node's sound files with `build-phrases`, or their own ElevenLabs clips).
+The project ships no voice audio: never commit an AllStar sound file, an
+ElevenLabs clip, a phrase bank built from either, an API key or a voice id
+(a conformance selftest fails on audio files in the tree). For testing,
+copy the reference VM's sounds into `target/`. To link the ASL3 VM with the
 board, follow "Manual check" in docs/platforms/heltec-e290.md: for that test
 the board runs as the VM's private node 1997, unregistered. The
 `monitor` command attaches without restarting the board (status lines come

@@ -163,3 +163,97 @@ def test_images_must_end_below_the_partition(tmp_path, phrases):
         f.truncate(0x620001)
     with pytest.raises(phrases.PhrasesError, match="overwrite"):
         phrases.check_images([str(big)])
+
+
+def test_generator_refuses_to_write_into_the_repository(generate):
+    assert not generate.out_allowed(REPO / "crates" / "clips")
+    assert not generate.out_allowed(REPO)
+    assert generate.out_allowed(REPO / "target" / "elevenlabs-clips")
+    out = subprocess.run(
+        [sys.executable, str(GENERATE), "--voice", "example-voice", "--out", str(REPO / "clips"), "--dry-run"],
+        capture_output=True, text=True, timeout=30,
+    )
+    assert out.returncode == 2 and "inside the repository" in out.stderr
+    assert not (REPO / "clips").exists()
+
+
+# -- build_phrases.py: a bank from the AllStar sounds on your own node ---------
+
+BUILD_PHRASES = REPO / "firmware" / "tools" / "build_phrases.py"
+
+
+@pytest.fixture(scope="module")
+def builder():
+    return load(BUILD_PHRASES, "asterism_build_phrases")
+
+
+def fake_sounds(root: Path, builder) -> None:
+    """A made-up sounds/en tree: tones, not speech, in the formats a node has
+    (raw mu-law .ulaw and .pcm; no .gsm so no decoder is needed)."""
+    import math
+
+    def tone(hz: float, loud: int) -> bytes:
+        samples = [round(loud * math.sin(2 * math.pi * hz * i / 8000)) for i in range(2400)]
+        silence = [0] * 800
+        return bytes(builder.ulaw_encode(s) for s in silence + samples + silence)
+
+    (root / "digits").mkdir(parents=True)
+    (root / "rpt").mkdir()
+    for i in range(10):
+        (root / "digits" / f"{i}.ulaw").write_bytes(tone(300 + 50 * i, 30_000))
+    for name in ("node", "connected", "remote_disc", "connected-to", "monitor"):
+        (root / "rpt" / f"{name}.ulaw").write_bytes(tone(900, 20_000))
+    (root / "rpt" / "transceive.pcm").write_bytes(tone(1000, 2_000))
+    # connection_failed deliberately missing.
+
+
+def test_build_from_fake_asl_sounds(tmp_path, builder, phrases):
+    fake_sounds(tmp_path / "en", builder)
+    clips, rows = builder.build(tmp_path / "en")
+    by_name = {r[1]: r for r in rows}
+    assert by_name["linked_to"][3] == Path("rpt/connected-to.ulaw")
+    assert by_name["disconnected"][3] == Path("rpt/remote_disc.ulaw")
+    assert by_name["transceive"][3] == Path("rpt/transceive.pcm")
+    # No file: left out (tones and CW for announcements that need it).
+    assert by_name["no_links"][3] is None and 15 not in clips
+    assert by_name["connection_failed"][3] is None and 13 not in clips
+    assert len(clips) == 16
+    bank = builder.build_bank(clips)
+    assert phrases.check_bank(bank, 0x40000) == (16, len(bank))
+    for ident, clip in clips.items():
+        pcm = [builder.ULAW_TABLE[b] for b in clip]
+        # Never louder than the tones' and CW's -12 dBFS peak (one mu-law
+        # step of slack); quiet files are raised, but not past it.
+        assert max(abs(v) for v in pcm) <= builder.PEAK_LIMIT + 256, ident
+        # Trimmed to 20 ms of silence at each end.
+        assert all(abs(v) <= builder.TRIM_THRESHOLD for v in pcm[:150]), ident
+    quiet = [builder.ULAW_TABLE[b] for b in clips[17]]  # transceive, recorded quietly
+    assert max(abs(v) for v in quiet) > 4_000
+
+
+def test_build_command_and_listening_file(tmp_path, builder):
+    fake_sounds(tmp_path / "en", builder)
+    out = subprocess.run(
+        [sys.executable, str(BUILD_PHRASES), "--from-asl", str(tmp_path / "en"), "--out", str(tmp_path / "b.bin"),
+         "--listen", str(tmp_path / "l.wav")],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert out.returncode == 0, out.stderr
+    assert "16 of 18 phrases" in out.stdout
+    assert "connection_failed, no_links" in out.stdout
+    assert (tmp_path / "b.bin").read_bytes()[:4] == b"ASPB"
+    assert (tmp_path / "l.wav").stat().st_size > 10_000
+    bad = subprocess.run([sys.executable, str(BUILD_PHRASES), "--from-asl", str(tmp_path)],
+                         capture_output=True, text=True, timeout=60)
+    assert bad.returncode == 1 and "digits/" in bad.stderr
+
+
+def test_no_voice_audio_is_committed():
+    """Asterism ships no voice audio: no clips or phrase banks in the tree."""
+    out = subprocess.run(["git", "ls-files"], cwd=REPO, capture_output=True, text=True, timeout=30)
+    if out.returncode != 0:
+        pytest.skip("not a git checkout")
+    audio = [f for f in out.stdout.splitlines()
+             if f.lower().endswith((".ulaw", ".ul", ".gsm", ".pcm", ".wav", ".mp3", ".bin"))
+             and not f.startswith(("fuzz/", "conformance/captures/"))]
+    assert audio == [], audio
