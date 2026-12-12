@@ -10,7 +10,6 @@ use std::time::Duration;
 
 use asterism_core::AuthTicket;
 use asterism_plugin_auth_asl_public as asl_public;
-use esp_idf_svc::hal::cpu::Core;
 
 use crate::https;
 use crate::sys::{self, spawn, StackIn, ThreadSpec};
@@ -56,12 +55,13 @@ impl Validator {
         spawn(
             ThreadSpec {
                 name: c"asl-validate",
-                core: Core::Core0,
+                core: crate::sys::tls_core(),
                 priority: 5,
                 stack: 12 * 1024,
                 stack_in: StackIn::Psram,
             },
             move || {
+                crate::sys::share_cpu_with_idle();
                 for r in req_rx {
                     let url = asl_public::validate_url(&r.token, &r.callsign);
                     let reply = match https::get(&url, DEADLINE, MAX_BODY) {

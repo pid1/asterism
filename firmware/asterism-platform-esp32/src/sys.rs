@@ -36,6 +36,35 @@ pub fn random_u64() -> u64 {
     u64::from_le_bytes(b)
 }
 
+/// The core for threads that do TLS (registration, token validation):
+/// core 1 on the dual-core ESP32-S3, where the node thread (priority 20)
+/// still preempts them, and core 0 on the single-core ESP32-S2. See
+/// [`share_cpu_with_idle`] for why their priority matters more.
+pub fn tls_core() -> Core {
+    if esp_idf_svc::hal::cpu::CORES > 1 {
+        Core::from(1) // Core::Core1 exists on dual-core chips only
+    } else {
+        Core::Core0
+    }
+}
+
+/// For threads that can compute for long stretches without blocking (a TLS
+/// handshake is about 4 s of elliptic-curve maths in software). On the
+/// dual-core ESP32-S3 they run on core 1 ([`tls_core`]), whose idle task
+/// is not watched, so nothing changes. On the single-core ESP32-S2 they
+/// share core 0 with its idle task: the thread drops to the idle task's
+/// priority (0) so the two time-slice, and core 0's idle task keeps the
+/// task watchdog fed. Without that, a handshake under heavy UDP load ran
+/// for more than 5 s above the idle task and the watchdog reset the board
+/// (#101). ESP-IDF's thread settings refuse priority 0, so the thread sets
+/// it itself.
+pub fn share_cpu_with_idle() {
+    if esp_idf_svc::hal::cpu::CORES == 1 {
+        // SAFETY: changes only the calling task's own priority.
+        unsafe { esp_idf_svc::sys::vTaskPrioritySet(core::ptr::null_mut(), 0) };
+    }
+}
+
 /// Where and how to run a thread.
 #[derive(Debug, Clone, Copy)]
 pub struct ThreadSpec {
