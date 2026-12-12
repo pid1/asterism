@@ -114,6 +114,8 @@ KEYS: dict[str, tuple[str, str, bool]] = {
     "ota_allow_older": ("ota_older", "u8", False),
     "button_gpio": ("button_gpio", "u8", False),
     "ble_boot_window": ("ble_boot_window", "u8", False),
+    # Speaker volume, 0 to 100, on boards with a speaker (asterism-nanit).
+    "volume": ("volume", "u8", False),
 }
 # The web UI's admin password. `web_admin_password` in secrets.toml is never
 # written as text: provision stores the same salted record the firmware's web

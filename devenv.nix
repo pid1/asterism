@@ -2,8 +2,9 @@
 
 let
   root = config.env.DEVENV_ROOT;
-  # Boards that have a firmware crate: e290 (firmware/asterism-e290) and
-  # generic (firmware/asterism-esp32s3-generic, the release build).
+  # Boards that have a firmware crate: e290 (firmware/asterism-e290),
+  # generic (firmware/asterism-esp32s3-generic, the release build) and nanit
+  # (firmware/asterism-nanit).
   defaultBoard = "e290";
   # Sets $crate from $board.
   boardCrate = ''
@@ -253,8 +254,8 @@ in
     echo "  fuzz             run a fuzz target: parse_frame (default), parse_ies, dns_wire or all"
     echo "  deny             cargo deny (advisories, licences, sources) on all three workspaces"
     echo "  esp-setup        install the Xtensa Rust toolchain (once)"
-    echo "  build-firmware   build a board's firmware: e290 (default) or generic"
-    echo "  flash            build, flash and provision a board: e290 (default) or generic"
+    echo "  build-firmware   build a board's firmware: e290 (default), generic or nanit"
+    echo "  flash            build, flash and provision a board: e290 (default), generic or nanit"
     echo "  provision        write Wi-Fi and node settings to the board's NVS"
     echo "  flash-phrases    write (or --erase) the announcement phrase bank on the board"
     echo "  monitor          show the board's serial output, no restart (--reset: restart first)"
