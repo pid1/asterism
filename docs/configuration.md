@@ -22,10 +22,12 @@ erase-flash` in download mode).
 
 Hardening (flash encryption and encrypted NVS) is opt-in, irreversible,
 and not yet verified on hardware: see [Security](security.md#hardening) for
-exactly what each mode protects. On a hardened board, `provision` finds
-`firmware/hardening.local/nvs-keys.bin` and writes the settings encrypted
-with it (`--plain-nvs` would write a plain image, which a hardened board
-cannot read). Development builds and published images have none of it.
+exactly what each mode protects. When `firmware/hardening.local/nvs-keys.bin`
+exists, `provision` asks the board whether flash encryption is on
+(`esptool get-security-info`, read-only) and encrypts the settings with
+those keys only if it is: a board that is not hardened cannot read
+encrypted settings. `--nvs-key FILE` or `--plain-nvs` decide it without
+asking. Development builds and published images have none of it.
 
 The node password, the Wi-Fi passphrase and client secrets are never
 printed by the firmware, by `provision` or by `build-firmware`.

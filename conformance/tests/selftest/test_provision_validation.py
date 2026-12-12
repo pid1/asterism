@@ -85,3 +85,34 @@ def test_allow_same_nat_is_a_bool(provision):
     assert provision.KEYS["allow_same_nat"][:2] == ("same_nat", "u8")
     # NVS keys are at most 15 characters.
     assert all(len(nvs) <= 15 for nvs, _t, _s in provision.KEYS.values())
+
+
+# -- hardened or not: provision asks the board before encrypting -------------
+
+class _Done:
+    def __init__(self, out: str, code: int = 0):
+        self.stdout, self.returncode = out, code
+
+
+@pytest.mark.parametrize("out,code,want", [
+    ("Secure Boot: Disabled\nFlash Encryption: Disabled\n", 0, False),
+    ("Secure Boot: Disabled\nFlash Encryption: Enabled\n", 0, True),
+    ("A fatal error occurred: could not connect\n", 2, None),
+    ("no such line\n", 0, None),
+])
+def test_board_flash_encrypted_reads_get_security_info(provision, monkeypatch, out, code, want):
+    seen = []
+    monkeypatch.setattr(provision, "esptool_cmd", lambda: ["esptool"])
+    monkeypatch.setattr(provision.subprocess, "run", lambda cmd, **kw: (seen.append(cmd), _Done(out, code))[1])
+
+    class NoLock:
+        def __init__(self, *a, **k): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+    monkeypatch.setattr(provision, "PortLock", NoLock)
+    if want is None:
+        with pytest.raises(provision.ProvisionError, match="--nvs-key|--plain-nvs"):
+            provision.board_flash_encrypted("/dev/example")
+    else:
+        assert provision.board_flash_encrypted("/dev/example") is want
+    assert seen and seen[0][-1] == "get-security-info" and "--port" in seen[0]

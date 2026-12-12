@@ -33,7 +33,9 @@ values are never printed.
 On a board that is not hardened, NVS is NOT encrypted: anyone with the
 board can read these values back. On a hardened board (`harden`, see
 docs/security.md) the image is encrypted with the board's NVS keys from
-firmware/hardening.local/nvs-keys.bin, found automatically.
+firmware/hardening.local/nvs-keys.bin: when that file exists, provision
+asks the board (esptool get-security-info, read-only) whether flash
+encryption is on, and encrypts only if it is.
 
 Usage:
   provision.py [--secrets PATH] [--port PORT] [--flasher auto|espflash|esptool]
@@ -57,6 +59,7 @@ Usage:
               in secrets.toml form, to merge into your file; no secrets
   --nvs-key   encrypt the image with these NVS keys (a hardened board's);
               default: firmware/hardening.local/nvs-keys.bin if it exists
+              and the board reports flash encryption on
   --plain-nvs write a plain image even if that key file exists
 """
 
@@ -86,8 +89,8 @@ DEFAULT_SECRETS = FIRMWARE / "secrets.toml"
 PARTITIONS = FIRMWARE / "partitions.csv"
 NAMESPACE = "asterism"
 DEFAULT_IAX_PORT = 4569
-# Written by `harden keys`; its presence means "this computer provisions a
-# hardened board", so settings are encrypted unless --plain-nvs says not.
+# Written by `harden keys`. When it exists, provision asks the board whether
+# flash encryption is on and encrypts the settings only if it is.
 DEFAULT_NVS_KEY = FIRMWARE / "hardening.local" / "nvs-keys.bin"
 
 # secrets.toml key -> (NVS key, NVS type, secret?). NVS keys are at most 15
@@ -1033,6 +1036,28 @@ def esptool_cmd() -> list[str]:
     raise ProvisionError("esptool is not installed (see requirements-provision.txt)")
 
 
+def board_flash_encrypted(port: str | None) -> bool:
+    """Whether the board on the port has flash encryption on, from
+    `esptool get-security-info` (read-only: it reads eFuses and changes
+    nothing). Works in Secure Download Mode too."""
+    cmd = esptool_cmd()
+    if port:
+        cmd += ["--port", port]
+    cmd += ["get-security-info"]
+    try:
+        with PortLock(ports_for(port), "provision", check_open=True):
+            r = subprocess.run(cmd, capture_output=True, text=True)
+    except PortBusy as e:
+        raise ProvisionError(str(e)) from None
+    m = re.search(r"Flash Encryption:\s*(Enabled|Disabled)", r.stdout)
+    if r.returncode != 0 or not m:
+        raise ProvisionError(
+            "could not ask the board whether it is hardened (esptool get-security-info); "
+            "pass --nvs-key for a hardened board or --plain-nvs for one that is not"
+        )
+    return m.group(1) == "Enabled"
+
+
 def pick_flasher(choice: str) -> str:
     """espflash if it is on PATH, else esptool (this Python's, or on PATH)."""
     has_espflash = shutil.which("espflash") is not None
@@ -1136,7 +1161,7 @@ def main() -> int:
             return 0
 
         if args.export:
-            if not args.plain_nvs and (args.nvs_key or DEFAULT_NVS_KEY.exists()):
+            if not args.plain_nvs and (args.nvs_key or (DEFAULT_NVS_KEY.exists() and board_flash_encrypted(args.port))):
                 raise ProvisionError(
                     "--export cannot read a hardened board's settings: they are encrypted "
                     "(--plain-nvs if this board is not hardened)"
@@ -1154,7 +1179,16 @@ def main() -> int:
 
         values, clients = collect(secrets, allow_prompt=True)
         offset, size = nvs_offset_and_size()
-        nvs_key = None if args.plain_nvs else (args.nvs_key or (DEFAULT_NVS_KEY if DEFAULT_NVS_KEY.exists() else None))
+        nvs_key = None if args.plain_nvs else args.nvs_key
+        if nvs_key is None and not args.plain_nvs and not args.no_flash and DEFAULT_NVS_KEY.exists():
+            # Hardening keys on this computer do not make every board
+            # hardened: ask this one. An unhardened board cannot read
+            # encrypted settings.
+            if board_flash_encrypted(args.port):
+                nvs_key = DEFAULT_NVS_KEY
+            else:
+                print("provision: this board does not have flash encryption on: writing plain "
+                      f"settings (the NVS keys in firmware/hardening.local are for hardened boards)")
         if nvs_key is not None:
             if not nvs_key.exists():
                 raise ProvisionError(f"--nvs-key {nvs_key} does not exist")
