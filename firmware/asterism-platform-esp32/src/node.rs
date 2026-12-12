@@ -1,4 +1,4 @@
-//! The node thread: pinned to core 1 at high priority, owns the UDP socket
+//! The node thread: pinned to core 1 (core 0 on the single-core ESP32-S2) at high priority, owns the UDP socket
 //! and the [`Node`], ticks it every 20 ms from the monotonic clock, and
 //! never blocks on anything but the socket's short receive timeout.
 //!
@@ -45,6 +45,16 @@ pub const LATE_US: u64 = 5_000;
 /// FreeRTOS priority of the node thread (Wi-Fi runs at 23 on core 0, lwIP's
 /// tcpip task at 18).
 pub const PRIORITY: u8 = 20;
+/// The node thread's core: core 1 on the dual-core ESP32-S3, away from
+/// Wi-Fi and the network threads on core 0; the single-core ESP32-S2 has
+/// only core 0, where the thread's priority keeps it ahead of the rest.
+fn node_core() -> Core {
+    if esp_idf_svc::hal::cpu::CORES > 1 {
+        Core::from(1) // Core::Core1 exists on dual-core chips only
+    } else {
+        Core::Core0
+    }
+}
 
 /// Counters published by the node thread.
 #[derive(Debug, Clone, Default)]
@@ -139,7 +149,7 @@ struct PendingNodeAuth {
     until_ms: u64,
 }
 
-/// Starts the node thread on core 1. Binds the socket first so a bind error
+/// Starts the node thread on [`node_core`]. Binds the socket first so a bind error
 /// is returned here.
 pub fn spawn_thread(setup: NodeSetup) -> anyhow::Result<()> {
     let socket = Arc::new(UdpSocket::bind(("0.0.0.0", setup.port))?);
@@ -157,7 +167,7 @@ pub fn spawn_thread(setup: NodeSetup) -> anyhow::Result<()> {
     spawn(
         ThreadSpec {
             name: c"node",
-            core: Core::Core1,
+            core: node_core(),
             priority: PRIORITY,
             // Measured on the E290: 7.3 KB used at most (a node link, two
             // clients and DTMF commands over three 10-minute soaks); 10 KB
@@ -644,7 +654,8 @@ fn run(setup: NodeSetup, socket: Arc<UdpSocket>, sender: Sender) -> io::Result<(
     };
     let wdt = sys::watchdog_subscribe();
     r.say(format!(
-        "node {node_number}: node thread running on core 1, priority {PRIORITY}, 20 ms tick, task watchdog {}",
+        "node {node_number}: node thread running on core {}, priority {PRIORITY}, 20 ms tick, task watchdog {}",
+        esp_idf_svc::hal::cpu::core() as i32,
         if wdt { "on" } else { "NOT subscribed" }
     ));
 

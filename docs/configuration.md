@@ -48,7 +48,7 @@ printed by the firmware, by `provision` or by `build-firmware`.
 | `ota_url` | `ota_url` | no | One-shot update: after it starts, the board fetches this `http://` or `https://` URL once, installs the package only if it is signed with the board's key, for this board and not older, clears the setting and restarts into the update when no call is up. See [Updates](updates.md#today-ota_url-over-usb) |
 | `ota_allow_older` | `ota_older` (u8) | no | With `ota_url`: `true` also installs an older version. Default `false` |
 | `button_gpio` | `button_gpio` (u8) | no | Generic ESP32-S3 build only: the GPIO of a button to ground (read with the internal pull-up) that opens a [Bluetooth onboarding](#bluetooth-onboarding) window. 0 (BOOT on most boards) or any GPIO allowed for `status_led_gpio`, not the LED's. Unset: no button. The E290 uses its own (GPIO21) |
-| `volume` | `volume` (u8) | no | Nanit Light & Sound build only: speaker volume, 0 (mute) to 100, default 70 |
+| `volume` | `volume` (u8) | no | Nanit Light & Sound and Adafruit MagTag builds only: speaker volume, 0 (mute) to 100, default 70 (the MagTag's B and C buttons change and save it) |
 | `ble_boot_window` | `ble_boot_window` (u8) | no | Default `false`. `true` opens a 5-minute Bluetooth onboarding window after every power-on, for boards without a usable button |
 
 NVS keys are limited to 15 characters, hence the shorter names for the

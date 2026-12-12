@@ -18,6 +18,14 @@ const DESC_OFFSET: usize = HEADER_LEN + 8;
 pub const MAGIC: u8 = 0xE9;
 /// `esp_chip_id_t` for the ESP32-S3.
 pub const CHIP_ID_ESP32S3: u16 = 9;
+/// `esp_chip_id_t` for the ESP32-S2 (the MagTag).
+pub const CHIP_ID_ESP32S2: u16 = 2;
+
+/// The chip id in an image header, if `header` is long enough to hold one.
+pub fn chip_id(header: &[u8]) -> Option<u16> {
+    let h = header.get(..HEADER_LEN)?;
+    Some(u16::from_le_bytes([h[12], h[13]]))
+}
 
 /// What is wrong with an image header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

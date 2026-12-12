@@ -41,6 +41,39 @@ use esp_idf_svc::hal::units::Hertz;
 use log::{info, warn};
 
 use crate::ssd1680::Panel;
+pub use crate::ssd1680::Timing;
+
+/// A 296 x 128 black-and-white e-ink panel the display thread can drive.
+/// Panel images are [`ssd1680::RAM_BYTES`] long: 296 gate lines of 16
+/// bytes, a set bit white.
+pub trait EPaper: Send + 'static {
+    /// Controller and bus, for the log.
+    const NAME: &'static str;
+    /// Renders `frame` into a panel image (`out` is [`ssd1680::RAM_BYTES`]
+    /// long). The default is the E290's orientation.
+    fn render(&self, frame: &asterism_plugin_display_status::Framebuffer, out: &mut [u8]) {
+        ssd1680::to_panel_into(frame, out);
+    }
+    /// Shows `new`; `previous` is what the panel shows now, if known.
+    fn update(
+        &mut self,
+        kind: RefreshKind,
+        new: &[u8],
+        previous: Option<&[u8]>,
+    ) -> anyhow::Result<Timing>;
+}
+
+impl EPaper for Panel {
+    const NAME: &'static str = "SSD1680, SPI 4 MHz";
+    fn update(
+        &mut self,
+        kind: RefreshKind,
+        new: &[u8],
+        previous: Option<&[u8]>,
+    ) -> anyhow::Result<Timing> {
+        Panel::update(self, kind, new, previous)
+    }
+}
 
 /// The display thread's heap allocations go to PSRAM; every other
 /// thread's are served as before. Linked only with the `display` feature.
@@ -106,6 +139,12 @@ impl Display {
             PinDriver::input(pins.busy, Pull::Floating)?,
             vext,
         );
+        Display::start_with(panel)
+    }
+
+    /// Starts the display thread on any [`EPaper`] panel: the E290's
+    /// SSD1680 ([`Display::start`]) or another board's 296 x 128 panel.
+    pub fn start_with<P: EPaper>(panel: P) -> anyhow::Result<Display> {
         let (tx, rx) = sync_channel(QUEUE);
         spawn(
             ThreadSpec {
@@ -121,8 +160,8 @@ impl Display {
             move || run(panel, rx),
         )?;
         info!(
-            "display: e-ink status screen on (SSD1680, SPI {} MHz, thread on core 0 priority {PRIORITY})",
-            SPI_HZ / 1_000_000
+            "display: e-ink status screen on ({}, thread on core 0 priority {PRIORITY})",
+            P::NAME
         );
         Ok(Display { tx })
     }
@@ -138,7 +177,7 @@ impl Display {
     }
 }
 
-fn run(mut panel: Panel, rx: Receiver<Status>) {
+fn run<P: EPaper>(mut panel: P, rx: Receiver<Status>) {
     if !sys::prefer_psram_for_this_thread() {
         warn!("display: frames stay in internal RAM (no PSRAM thread slot left)");
     }
@@ -165,7 +204,7 @@ fn run(mut panel: Panel, rx: Receiver<Status>) {
         let Some((kind, frame)) = display.update(sys::now_ms(), status) else {
             continue;
         };
-        ssd1680::to_panel_into(frame, &mut new);
+        panel.render(frame, &mut new);
         let frame_checksum = frame.checksum();
         // What was drawn, so the frame can be checked against a host render
         // of the same scene (`--example frame-checksum` in

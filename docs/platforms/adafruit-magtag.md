@@ -1,0 +1,137 @@
+# Adafruit MagTag
+
+Adafruit's MagTag (product 4800): an ESP32-S2 board with a 2.9" e-ink
+screen, four NeoPixels, four buttons and a small speaker. Asterism runs on
+it as a node with a speaker. Whatever the node hears (linked audio and its
+own announcements) plays out loud. The e-ink shows the node's status
+screen, the NeoPixels show what is happening, and the buttons set mute,
+volume and dark mode.
+
+Firmware crate: `firmware/asterism-magtag`. Board id for updates: `magtag`.
+
+It is the one ESP32-S2 board, and the smallest so far: one core, 4 MB of
+flash, 2 MB of PSRAM and no Bluetooth. Nothing here is affiliated with
+Adafruit.
+
+## Hardware
+
+From Adafruit's MagTag pinout and schematic, checked on one unit:
+
+| Part | Detail |
+|---|---|
+| Module | ESP32-S2-WROVER: one Xtensa LX7 core, 4 MB flash, 2 MB quad PSRAM, Wi-Fi only (no Bluetooth), native USB |
+| E-ink | 2.9", 296 × 128, black and white. SPI: SCK 36, MOSI 35, CS 8, DC 7, RST 6, BUSY 5 (low while busy). This unit's controller is an **IL0373** (its user-ID read returns 0xFF); some MagTags have an SSD1680 |
+| NeoPixels | Four on GPIO1; their power is switched by GPIO21 (low = on) |
+| Buttons | A 15, B 14, C 12, D 11, left to right; pulled up, low while pressed |
+| Speaker | The S2's DAC channel 1 (GPIO17) into a small amplifier enabled by GPIO16 (high = on) |
+| Also on the board, unused | Light sensor (GPIO3), LIS3DH accelerometer (I2C 0x19, SDA 33, SCL 34), battery input |
+
+## What it does
+
+| | |
+|---|---|
+| Speaker | A receive-only local leg on the bridge, as on the Nanit. Each 20 ms, 8 kHz frame is upsampled to 32 kHz with an integer four-phase low-pass (the S2 has no floating-point unit), scaled by the volume, and played on the 8-bit DAC. The amplifier is on only while sound is arriving, plus 1.5 s. It never keys the node: there is no microphone path |
+| Announcements | With the default `announce_mode = local`, connect, disconnect and failed-link tones and CW play on the speaker. The 4 MB layout has no `phrases` partition, so it never speaks phrases |
+| E-ink | The E290's status screen (`asterism-plugin-display-status`): registration, links, clients, address. The panel is mounted the other way up from the E290's, so frames are turned 180° |
+| NeoPixels | Audio playing: a level meter, green, green, yellow, red, about 10 dB a pixel. A link coming up: a rainbow sweep for 1.2 s; going down: red for 1 s. Joining Wi-Fi: a blue sweep. Not set up or no Wi-Fi: pulsing amber. Online: the rightmost pixel dim green when registered, dim amber when not. Muted: the leftmost pixel magenta |
+| Button A | Mute or unmute the speaker |
+| Buttons B and C | Volume down or up by 10; the pixels show the level as a blue bar for 1.5 s. Saved as `volume` 3 s after the last press |
+| Button D | Dark mode: all NeoPixels off, again to turn them back on |
+
+Every state shown on the pixels also has words on the e-ink screen, so
+colour is never the only signal.
+
+Power saving is off as on every board: the shared `sdkconfig.defaults`
+pins it off and the log shows `Wi-Fi: power save off (WIFI_PS_NONE)`.
+
+Settings read only by this board and the Nanit: `volume` (0 to 100,
+default 70; 0 mutes).
+
+### The USB console and Wi-Fi start
+
+The S2's USB console (the ROM's USB CDC) drops off the host for good if
+Wi-Fi starts within about the first second after a reset. The firmware
+waits until 4 s after boot before joining Wi-Fi. With that wait the
+console has stayed up after a chip reset, a software restart and a
+watchdog reset. Transmit power made no difference.
+
+## Installing
+
+The MagTag ships with CircuitPython. **Back up first**: copy the
+`CIRCUITPY` drive's files somewhere private (`settings.toml` holds your
+Wi-Fi password), then put the board in ROM download mode. To do that,
+hold **Boot**, press and release **Reset**, then release **Boot**. macOS may
+ask whether to allow the new accessory. Then read out the whole flash:
+
+```sh
+esptool --chip esp32s2 --port /dev/cu.usbmodem01 --before no-reset --after no-reset read-flash 0 0x400000 magtag-backup.bin
+```
+
+Then flash and provision:
+
+```sh
+flash magtag --no-provision                        # build and flash with esptool
+provision --flasher esptool                        # once it has restarted: settings from firmware/secrets.toml
+provision --secrets other.toml --flasher esptool   # or from another file
+```
+
+The port changes when the board leaves download mode, so leave
+`ESPFLASH_PORT` unset, or point it at the new port before `provision`.
+
+`flash magtag` uses esptool, not espflash, because espflash cannot reset
+the S2 into download mode. It writes the bootloader at 0x1000 (the S2's
+offset), the partition table, a blank otadata and the app in `ota_0`, then
+restarts the board with a watchdog reset (the RTS reset does not restart
+the S2). After that, Asterism's own USB console takes over, and a later
+flash or `provision` needs no buttons unless the firmware on the board
+crashes before USB comes up. In that case use Boot+Reset again.
+
+Firmware updates over the network work as on the other boards. Packages
+are for board id `magtag` and chip ESP32-S2 (`asterism-ota-tool` reads the
+chip from the image).
+
+To go back to CircuitPython, enter download mode and write the backup at
+0x0 (`esptool --chip esp32s2 write-flash 0 magtag-backup.bin`), then copy
+the saved files back onto `CIRCUITPY`.
+
+### Flash layout
+
+`firmware/partitions-4mb.csv`: `nvs`, `otadata`, `phy_init` and
+`nvs_keys` at the same offsets as `partitions.csv` (so `provision` writes
+the same place), then two 1984 KiB app slots. The app is about 1.85 MB,
+91 % of a slot. There is no `phrases` partition.
+
+## Verified
+
+On one unit, 2026-12-11, firmware 0.1.0 built from this branch, flashed
+with esptool (bootloader, partition table and app; later builds as app
+only, and once over the web UI's signed update) and provisioned with
+`provision --flasher esptool`:
+
+- **Boot:** `Asterism 0.1.0 on Adafruit MagTag`, one core, Bluetooth none,
+  PSRAM 2 MB. Internal heap 203 KiB free at boot, 85 KiB after Wi-Fi, node
+  and web UI (low-water 53 KiB). Static internal RAM 89.9 KiB.
+- **Wi-Fi, node, web UI:** connected, power save off, UDP bound on the
+  configured port, web UI answering on port 80. The node thread runs on
+  core 0 (the only core) at priority 20 with the task watchdog on.
+- **Registration:** HTTPS registration accepted (`registered node …; server
+  sees …:<port>`), on a server record of its own with its own IAX port.
+- **USB console:** stays up through Wi-Fi start, a chip reset, a software
+  restart and a watchdog reset (with the 4 s wait above).
+- **E-ink:** full refresh about 2.8 s. By eye through a laptop camera, the
+  status screen reads the right way up: registered, the link with its
+  direction and node number, the audience.
+- **Speaker:** a harness client called the node and sent 440, 554, 659 and
+  880 Hz tones. The call completed with no watchdog resets (300 frames). A
+  laptop microphone heard 554, 659 and 880 Hz in order, quietly. Listening
+  in person is still to do.
+- **NeoPixels:** by eye, during that call, green, green, yellow, red: the
+  level meter at full scale.
+- **Node link:** the test client sent `*2` for a public node (monitor only,
+  by agreement: nothing was sent to it). The link came up as monitor-only,
+  nothing was transmitted, and `*1` dropped it.
+- **Buttons:** A, B, C and D, pressed in person: mute, volume down, volume
+  up and dark mode all worked.
+- **Not yet checked:** the connect and disconnect CW heard in person (the
+  laptop microphone could not pick it out of the room), a transceive link
+  to a node of our own, a soak run.

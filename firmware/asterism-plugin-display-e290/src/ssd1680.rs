@@ -262,13 +262,19 @@ pub fn to_panel(frame: &Framebuffer) -> Vec<u8> {
 
 /// [`to_panel`] into `out` ([`RAM_BYTES`] long), allocating nothing.
 pub fn to_panel_into(frame: &Framebuffer, out: &mut [u8]) {
+    to_panel_turned(frame, out, ROTATE_180);
+}
+
+/// [`to_panel_into`] with the half turn chosen by the caller, for other
+/// boards' panels in the same RAM layout.
+pub fn to_panel_turned(frame: &Framebuffer, out: &mut [u8], rotate_180: bool) {
     assert_eq!(out.len(), RAM_BYTES);
     for gate in 0..GATES {
         for byte in 0..LINE_BYTES {
             let mut b = 0u8;
             for bit in 0..8 {
                 let source = byte * 8 + bit;
-                let (x, y) = if ROTATE_180 {
+                let (x, y) = if rotate_180 {
                     (GATES - 1 - gate, source)
                 } else {
                     (gate, SOURCES - 1 - source)

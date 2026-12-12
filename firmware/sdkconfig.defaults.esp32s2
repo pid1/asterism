@@ -1,0 +1,20 @@
+# ESP-IDF settings for the ESP32-S2 boards (the Adafruit MagTag: ESP32-S2
+# WROVER, 4 MB quad flash, 2 MB quad PSRAM, single core, no Bluetooth).
+# esp-idf-sys reads this file after sdkconfig.defaults when MCU=esp32s2, so
+# the settings here override the S3 ones; S3-only options there (octal
+# PSRAM, the USB Serial/JTAG console, Bluetooth) do not exist on the S2 and
+# are ignored.
+
+# Flash: 4 MB, quad I/O (partitions-4mb.csv).
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+
+# PSRAM: 2 MB quad, added to the heap for malloc.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_QUAD=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_USE_MALLOC=y
+
+# Console on the native USB (the board's USB-C): the S2 has USB OTG and no
+# USB Serial/JTAG. esptool and espflash reset the chip into download mode
+# through this console, so flashing needs no button presses.
+CONFIG_ESP_CONSOLE_USB_CDC=y
