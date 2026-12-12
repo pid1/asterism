@@ -106,11 +106,17 @@ On one unit, 2026-12-11, firmware 0.1.0 built at commit 255badb, flashed with
   - **Short runs:** 60 s with 7 talkers stayed up. Per leg, 87–99.8 % of
     frames arrived; the later legs lost the most, because the 8 KiB send
     ring overflowed (`tx queue dropped` about 600 a minute).
-  - **10-minute runs** did not finish: with 5 talkers the board reset after
-    about 2.5 min (task watchdog, the Wi-Fi task holding core 0; #101),
-    though the audio up to then was 99.8 % complete.
+  - **10-minute runs** first reset the board after about 2.5 min (task
+    watchdog). The cause was the registration refresh's TLS handshake,
+    seconds of maths with no break, which kept a core's idle task from
+    running (#101). With that fixed, 5 talkers ran the full 10 minutes:
+    no reset, 99.89 % or more of every leg's frames, every PING answered,
+    and registration refreshing throughout. BR-03 still marks it failed
+    for one 160 ms gap (its limit is 100 ms).
+  - **7 talkers** saturate the Wi-Fi link: about 600 send errors a
+    minute, and after about 4 min the Wi-Fi task held core 0 past the
+    watchdog (#103). Five talkers at once is this board's tested limit;
+    one or two at a time, the normal case, is far inside it.
   - **Node ticks** stayed on time throughout.
-  - **The leg cap** stays at 8 until #101 is fixed; one or two talkers at a
-    time, the normal case, is not affected.
 - **Not yet checked:** the passkey on the clock, the top button, a
   transceive link to a node of our own.

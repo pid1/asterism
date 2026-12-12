@@ -41,6 +41,13 @@ CONFIG_ESP_TASK_WDT_EN=y
 CONFIG_ESP_TASK_WDT_INIT=y
 CONFIG_ESP_TASK_WDT_PANIC=y
 CONFIG_ESP_TASK_WDT_TIMEOUT_S=5
+# Core 1 runs the node thread, which is on the watchdog itself, and the
+# TLS helpers (registration, token validation) below it. A TLS handshake is
+# several seconds of maths, so core 1's idle task can rightly go unrun for
+# longer than the timeout: its check would reset a healthy board (#101).
+# Core 0's idle check stays on. (On the single-core ESP32-S2 there is no
+# core 1; the TLS helpers there share core 0 with its idle task instead.)
+# CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1 is not set
 
 # TLS buffers (registration and token validation) in PSRAM, keeping internal
 # RAM for Wi-Fi, lwIP and the node.

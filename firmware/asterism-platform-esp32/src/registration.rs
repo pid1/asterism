@@ -14,14 +14,15 @@ use asterism_plugin_auth_asl_node::OwnPublicIp;
 use asterism_plugin_reg_asl_http::{
     parse_response, response_shape, FailReason, RegState, Registration, Scheduler, REGISTER_URL,
 };
-use esp_idf_svc::hal::cpu::Core;
 use log::{info, warn};
 
 use crate::https;
 use crate::sys::{self, now_ms, spawn, StackIn, ThreadSpec};
 
 /// Whole-exchange deadline for one registration.
-const DEADLINE: Duration = Duration::from_secs(15);
+// 30 s: under heavy call audio the Wi-Fi link is busy and the reply can take
+// a while (#101); a refresh is due only every few minutes.
+const DEADLINE: Duration = Duration::from_secs(30);
 /// Largest reply read.
 const MAX_BODY: usize = 4096;
 
@@ -37,7 +38,7 @@ pub fn spawn_thread(reg: Registration, own_public: Arc<OwnPublicIp>) -> anyhow::
     spawn(
         ThreadSpec {
             name: c"asl-register",
-            core: Core::Core0,
+            core: crate::sys::tls_core(),
             priority: 4,
             // In PSRAM; about 4.3 KB used of 12 KB (TLS handshake included).
             stack: 12 * 1024,
@@ -49,6 +50,7 @@ pub fn spawn_thread(reg: Registration, own_public: Arc<OwnPublicIp>) -> anyhow::
 }
 
 fn run(reg: Registration, shared: Shared, own_public: Arc<OwnPublicIp>) {
+    crate::sys::share_cpu_with_idle();
     let mut sched = Scheduler::new();
     let mut last_shape: Option<String> = None;
     info!(
