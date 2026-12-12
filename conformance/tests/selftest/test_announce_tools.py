@@ -37,6 +37,11 @@ def provision():
     ({"announce": "maybe"}, False),
     ({"announce_mode": "everyone"}, False),
     ({"announce_mode": "ALL"}, False),
+    ({"volume": "0"}, True),
+    ({"volume": "100"}, True),
+    ({"volume": "101"}, False),
+    ({"volume": "-1"}, False),
+    ({"volume": "loud"}, False),
 ])
 def test_announce_keys(provision, values, ok):
     errs = provision.validate({**BASE, **values})

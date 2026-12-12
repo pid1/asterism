@@ -21,10 +21,11 @@ exist today:
 work there. Use a native app (Pocket Shack's onboarding is planned) or
 provision over USB ([installation](installation.md)).
 
-Status: implemented in both firmware builds (`asterism-plugin-ble-onboard`
-on NimBLE); the profile, validation and state machine are unit-tested on
-the host, and the reference client and setup page were run against the fake
-peripheral.
+Status: implemented in the E290, generic ESP32-S3 and Nanit builds
+(`asterism-plugin-ble-onboard` on NimBLE). The MagTag has no Bluetooth:
+set it up over USB ([installation](installation.md)). The profile,
+validation and state machine are unit-tested on the host, and the reference
+client and setup page were run against the fake peripheral.
 
 Verified on hardware (E290 with the display, 2026-12-03, with
 `ble_onboard.py` on macOS as the client):
@@ -54,12 +55,13 @@ Not verified yet:
 - the [setup page](setup/index.html) in Chrome (Web Bluetooth);
 - boards without a display (the generic build, the E290 without
   `display`): Just Works pairing and admission by a button press;
-- `ble_boot_window` on the generic board.
+- `ble_boot_window` on the generic board;
+- the passkey on the Nanit's clock, and its top button.
 
 Limits:
 
 - **About 25 seconds to type the passkey.** Pairing gives 30 s from the
-  passkey request, and drawing the passkey on the e-ink screen (a full
+  passkey request. On the E290, drawing the passkey on the e-ink screen (a full
   refresh) takes about 3.3 s of them. Have the board's screen in view
   before you connect.
 - **The reference client on macOS** needs a Bluetooth usage description
@@ -110,7 +112,9 @@ generic board with no `button_gpio`).
 Buttons: the Heltec E290 uses its second built-in button, **GPIO21** (not
 BOOT). The generic build has no button unless `button_gpio` is provisioned
 (any GPIO allowed for the status LED, or GPIO0, the BOOT button on most
-boards; wired to ground, read with the internal pull-up).
+boards; wired to ground, read with the internal pull-up). The Nanit uses
+its top button, **GPIO0**; held while power comes on, it enters ROM
+download mode instead.
 
 ## Pairing
 
@@ -118,10 +122,11 @@ LE Secure Connections only, no legacy pairing, **no bonds kept**: every
 connection pairs again, and nothing about a client is stored on the board.
 One connection at a time.
 
-- **Boards with a display** (the E290 built with `--features display`): the
-  board shows a **6-digit passkey** on its screen and the user types it into
-  the client (passkey entry, MITM-protected). A new random passkey is drawn
-  for every pairing attempt. Only an authenticated link may write settings
+- **Boards with a display** (the E290 built with `--features display`, and
+  the Nanit): the board shows a **6-digit passkey** and the user types it
+  into the client. The E290 draws it on its screen; the Nanit's clock
+  scrolls it as `PAIr 123456` (passkey entry, MITM-protected). A new random
+  passkey is drawn for every pairing attempt. Only an authenticated link may write settings
   or read the full status.
 
   ![The passkey screen](images/display/passkey@3x.png)
@@ -224,9 +229,11 @@ for a port, `true` or `false` for a switch, `1999,2000` for a list.
 | 0x21 | `button_gpio` | `button_gpio` (u8) | generic build only |
 | 0x22 | `ble_boot_window` | `ble_boot_window` (u8) | `true`/`false` |
 
-Not exposed over Bluetooth (USB `provision` only): the test client
-(`test_client_user`, `test_client_secret`, `test_may_command`) and
-`echo_test`.
+Not exposed over Bluetooth: everything else `provision` writes is USB
+only, including client accounts (`[[client]]`, and the older
+`test_client_*` keys), `inbound_allow`, `inbound_deny`, `echo_test`,
+`announce`, `announce_mode`, `webui`, `ota_url`, `ota_allow_older` and
+`volume`.
 
 Secrets are write-only: no characteristic ever returns them, they are never
 notified and never logged; Status says only whether each field is set. The

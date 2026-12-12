@@ -35,12 +35,12 @@ project and confirmed there on hardware.
 | Clock | Node number at power-on (scrolled, as are all texts longer than four characters); `SEtUP` when not set up; `JOIn` while joining Wi-Fi; `no nEt` without Wi-Fi; `On` online (`LAn` without a node password, `rEG` registering, `rEG-` registration failed); `L` and the count while legs are up. A new leg's node number or name scrolls once, a lost one scrolls with a `-` in front. The colon is lit while audio plays. The node number scrolls once a minute while idle |
 | Bluetooth pairing | The six-digit passkey scrolls as `PAIr 123456` until pairing ends |
 | Lamp | Blue while pairing; white for 1 s when a leg comes up, red for 1 s when one goes down; green while audio plays; amber when not set up or without Wi-Fi; otherwise off. Every lamp colour has a clock text with it |
-| Top button | Long press: a Bluetooth onboarding window. Short press: admits a waiting client. Held while power comes on, it enters ROM download mode instead |
+| Top button | Long press (3 s): a Bluetooth onboarding window. Short press: admits a waiting client. Held while power comes on, it enters ROM download mode instead |
 
 Power saving is off as on every board: the shared `sdkconfig.defaults` pins
 it off and the log shows `Wi-Fi: power save off (WIFI_PS_NONE)`.
 
-Settings read only by this board: `volume` (0 to 100, default 70; 0 mutes).
+Settings read only by this board and the MagTag: `volume` (0 to 100, default 70; 0 mutes).
 The other three buttons, the microphone, the temperature sensor and the fuel
 gauge are not used.
 
@@ -69,7 +69,7 @@ stock, enter download mode and write the backup at 0x0.
 
 ## Verified
 
-On one unit, 2026-12-11, firmware 0.1.0 built from this branch, flashed with
+On one unit, 2026-12-11, firmware 0.1.0 built at commit 255badb, flashed with
 `flash nanit --no-provision` and `provision --secrets …`:
 
 - **Boot:** octal PSRAM found (8 MB, test OK), 16 MB flash, internal heap 336

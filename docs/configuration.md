@@ -5,8 +5,9 @@ image works for everyone. Each board keeps its settings in its own flash, in
 the NVS partition (namespace `asterism`), and reads them at boot. You put them
 there at flash time with `flash` (which ends by provisioning), later with
 `provision` alone, over Bluetooth LE from a phone or laptop
-([Bluetooth onboarding](#bluetooth-onboarding); verified on the E290 with
-its screen, not yet on boards without a display),
+([Bluetooth onboarding](#bluetooth-onboarding); E290, generic and Nanit
+builds, verified on the E290 built with its screen, not yet with pairing by
+button press; the MagTag has no Bluetooth),
 or from the [web UI](#the-web-ui) on your local network.
 
 ## Security today: read this
@@ -16,7 +17,8 @@ read the Wi-Fi passphrase and the node password back out of its flash with
 standard ESP32 tools. Flash encryption, NVS encryption and Secure Boot are
 planned for release builds; development builds have none of them. Do not
 give away, sell or leave unattended a board that holds credentials you care
-about without erasing it first (`espflash erase-flash`).
+about without erasing it first (`espflash erase-flash`; on the MagTag,
+`esptool --chip esp32s2 erase-flash` in download mode).
 
 The node password, the Wi-Fi passphrase and client secrets are never
 printed by the firmware, by `provision` or by `build-firmware`.
@@ -30,14 +32,14 @@ printed by the firmware, by `provision` or by `build-firmware`.
 | `node_number` | `node_number` | yes | Your AllStarLink node number |
 | `node_password` | `node_password` | no | The node's password from the AllStarLink portal. Without it the node runs unregistered |
 | `iax_port` | `iax_port` (u16) | no | IAX2 UDP port, default 4569. Must match the port on the node's server record in the portal |
-| `callsign` | `callsign` | no | Your callsign (stored; not used yet) |
+| `callsign` | `callsign` | no | Your callsign, shown on the E290's status screen (display build) and the MagTag's |
 | `[[client]]` tables | `cl0_user`, `cl0_secret`, `cl0_cmd` (u8) to `cl7_*` | no | MD5 IAX client accounts, at most 8, each with its own username, secret and `may_command`. See [Client accounts](#client-accounts) |
 | `inbound_allow` | `in_allow` | no | Comma-separated node numbers. When set, only these nodes may link in. See [Inbound node lists](#inbound-node-lists) |
 | `inbound_deny` | `in_deny` | no | Comma-separated node numbers that may never link in; checked before `inbound_allow` |
 | `link_allowlist` | `link_allow` | no | Testing rail. Comma-separated node numbers. When set, the node links out only to these nodes and accepts inbound node links only from them, whatever the inbound lists say. Unset: no restriction |
 | `test_client_user`, `test_client_secret`, `test_may_command` | written as client account `cl0` | no | The single test client of earlier versions, still accepted: see [Earlier test-client keys](#earlier-test-client-keys) |
 | `echo_test` | `echo_test` (u8) | no | `true` adds an echo leg: a single caller hears itself 1 s after it stops talking. Testing only |
-| `status_led_gpio` | `status_led_gpio` (u8) | no | Generic ESP32-S3 build only: the GPIO of a plain status LED (lit when high), which then blinks once a second. One of 1, 2, 4 to 18, 21, 38 to 42, 47, 48. Unset: no LED, no GPIO touched. The E290 build ignores it (its LED is fixed) |
+| `status_led_gpio` | `status_led_gpio` (u8) | no | Generic ESP32-S3 build only: the GPIO of a plain status LED (lit when high), which then blinks once a second. One of 1, 2, 4 to 18, 21, 38 to 42, 47, 48. Unset: no LED, no GPIO touched. The E290, Nanit and MagTag builds ignore it |
 | `nodes` | `nodes` | no | Static node table, consulted before DNS: comma-separated `node=ip:port` entries (port defaults to 4569; IP addresses only, no host names; at most 16 entries). For your own nodes on your LAN. See [The static node table](#the-static-node-table) |
 | `dns_domain` | `dns_domain` | no | Zone for node records, default `nodes.allstarlink.org` |
 | `allow_same_nat` | `same_nat` (u8) | no | Default `true`. Accept an inbound node link from a LAN address when the calling node's address is this node's own public address. See [Same NAT](#same-nat) |
@@ -45,11 +47,11 @@ printed by the firmware, by `provision` or by `build-firmware`.
 | `announce_mode` | `announce_mode` | no | Who hears them: `local` (default) or `all`. See [Announcements](#announcements) |
 | `webui` | `webui` (u8) | no | Default `true`. The [web UI](#the-web-ui) on port 80 of the board's LAN address. `false` turns it off (the web UI can do that too); only `provision` turns it back on |
 | `web_admin_password` | `webui_admin` | no | The web UI's admin password, 8 to 128 characters, not the default. Stored only as a salted hash (see [The admin password record](#the-admin-password-record)), never as text. Unset: the board keeps the admin password it has |
-| `ota_url` | `ota_url` | no | One-shot update: after it starts, the board fetches this `http://` or `https://` URL once, installs the package only if it is signed with the board's key, for this board and not older, clears the setting and restarts into the update when no call is up. See [Updates](updates.md#today-ota_url-over-usb) |
+| `ota_url` | `ota_url` | no | One-shot update: after it starts, the board fetches this `http://` or `https://` URL once, installs the package only if it is signed with the board's key, for this board and not older, clears the setting and restarts into the update when no call is up. See [Updates](updates.md#ota_url-over-usb) |
 | `ota_allow_older` | `ota_older` (u8) | no | With `ota_url`: `true` also installs an older version. Default `false` |
-| `button_gpio` | `button_gpio` (u8) | no | Generic ESP32-S3 build only: the GPIO of a button to ground (read with the internal pull-up) that opens a [Bluetooth onboarding](#bluetooth-onboarding) window. 0 (BOOT on most boards) or any GPIO allowed for `status_led_gpio`, not the LED's. Unset: no button. The E290 uses its own (GPIO21) |
+| `button_gpio` | `button_gpio` (u8) | no | Generic ESP32-S3 build only: the GPIO of a button to ground (read with the internal pull-up) that opens a [Bluetooth onboarding](#bluetooth-onboarding) window. 0 (BOOT on most boards) or any GPIO allowed for `status_led_gpio`, not the LED's. Unset: no button. The E290 uses its own (GPIO21), the Nanit its top button (GPIO0); the MagTag has no Bluetooth |
 | `volume` | `volume` (u8) | no | Nanit Light & Sound and Adafruit MagTag builds only: speaker volume, 0 (mute) to 100, default 70 (the MagTag's B and C buttons change and save it) |
-| `ble_boot_window` | `ble_boot_window` (u8) | no | Default `false`. `true` opens a 5-minute Bluetooth onboarding window after every power-on, for boards without a usable button |
+| `ble_boot_window` | `ble_boot_window` (u8) | no | Default `false`. `true` opens a 5-minute Bluetooth onboarding window after every power-on, for boards without a usable button. Not on the MagTag (no Bluetooth) |
 
 NVS keys are limited to 15 characters, hence the shorter names for the
 client accounts and the link settings. `provision` refuses a node list
@@ -74,7 +76,7 @@ What the node does with them:
   `config: not provisioned (no Wi-Fi settings in NVS); run `flash` or
   `provision`; or set up over Bluetooth (setup window open)`, idles
   blinking its LED, and keeps a [Bluetooth setup window](#bluetooth-onboarding)
-  open; the E290's screen says `Set up by Bluetooth or USB.`
+  open; the E290's screen (display build) says `Set up by Bluetooth or USB.`
 - **No node number**: it logs that, idles and keeps a Bluetooth setup
   window open.
 - **No node password**: it joins Wi-Fi and runs, but logs `registration: no
@@ -352,8 +354,9 @@ provision --port /dev/cu.usbmodem1101
 generator (`esp_idf_nvs_partition_gen` 0.1.9) and writes it to the `nvs`
 partition (offset 0x9000, 64 KiB, from `firmware/partitions.csv`) with
 `espflash write-bin`, or `esptool write-flash` when espflash is not on the
-PATH (`--flasher esptool|espflash` picks one). The app is not touched. The
-board restarts and reads the new settings.
+PATH (`--flasher esptool|espflash` picks one; the MagTag needs
+`provision --flasher esptool`). The app is not touched. The board restarts
+and reads the new settings.
 
 The generator comes from the Python that runs `provision.py` if it has it,
 otherwise from the Python environment embuild installs with ESP-IDF in
@@ -378,7 +381,7 @@ driver's cached state; the board rebuilds that on its next connection.
 
 ## Update settings
 
-Automatic updates are off by default; the web UI will turn them on (it
+Automatic updates are off by default; the web UI's Firmware page turns them on (it
 writes `auto` in the NVS namespace `ota`, which also holds the last update
 result). `provision` replaces the whole NVS partition, so re-provisioning
 turns automatic updates off again. See [Updates](updates.md).
@@ -392,20 +395,21 @@ needed in any case.
 ## The web UI
 
 The board serves a small web UI on port 80 of its address on your local
-network (the address is in the boot log and on the E290's screen): open
+network (the address is in the boot log and on the E290's screen, display
+build): open
 `http://<address>/` in a browser on the same network. It is on by default;
 `webui = "false"` turns it off.
 
 **Change the admin password first.** The admin password starts as
 `asterism`, the same on every board. Until you change it, every page shows a
-warning, anyone on your network can change the node's settings, and firmware
-update (when it arrives) stays unavailable. Log in, open **Password**, and
+warning, anyone on your network can change the node's settings, and
+firmware updates stay unavailable. Log in, open **Password**, and
 choose one of at least 8 characters.
 
 | Page | Login | What it does |
 |---|---|---|
 | Status (`/`) | no | Registration and the address AllStarLink saw, the node's LAN address and IAX2 port, links with their direction and mode and each link's jitter buffer (target delay; frames late, lost, concealed and dropped), and the node's counters. When the node started without some of its settings (disabled accounts, refused node lists) a notice says how many, with links to Settings and Accounts. While a firmware update or a Bluetooth onboarding window runs, a notice says the node is not taking new calls or links, and why. No secrets. It updates itself every few seconds while open |
-| Settings | yes | Every setting in the table above except client accounts. Secrets (Wi-Fi passphrase, node password) are write-only: the page shows only whether each is set; leave a field empty to keep it. Also config export and import, and Restart |
+| Settings | yes | The settings in the table above except client accounts (the Accounts page), `web_admin_password` (the Password page), `ota_url`, `ota_allow_older`, `button_gpio`, `volume`, `ble_boot_window` and the earlier test-client keys; plus automatic updates. Secrets (Wi-Fi passphrase, node password) are write-only: the page shows only whether each is set; leave a field empty to keep it. Also config export and import, and Restart |
 | Password | yes | Change the admin password |
 | Firmware | yes | The running version and app slot, the update in progress, install from a file (with progress), fetch the latest release, automatic updates on or off, and the unsigned-image override. While the admin password is the default only the version and state are shown. See [Updates](updates.md#the-web-uis-firmware-page) |
 
@@ -545,20 +549,24 @@ node to reload its accounts, which it does not do today.
 
 ## Bluetooth onboarding
 
-Both firmware builds can take their settings over Bluetooth LE. The full
+The E290, generic and Nanit builds can take their settings over Bluetooth
+LE; the MagTag has none and is set up over USB. The full
 profile, the pairing rules and their limits are in
 [Bluetooth LE onboarding](ble-onboarding.md); in short:
 
 - **A new or erased board** advertises from boot until it is set up.
 - **A configured board** listens only after a 3-second press on its button
-  (E290: GPIO21; generic: `button_gpio`), for 5 minutes, or for 5 minutes
+  (E290: GPIO21; Nanit: the top button, GPIO0; generic: `button_gpio`),
+  for 5 minutes, or for 5 minutes
   after every power-on with `ble_boot_window = "true"`. A press while a
   call or link is up is refused (logged): windows open only on an idle
   node, and **while a window is open the node refuses new calls and
   links**. Outside a window Bluetooth is off and holds no memory.
-- **Pairing**: an E290 with its display shows a 6-digit passkey to type into
-  the client. Boards without a display accept a client only after a button
-  press, which is weaker (see [Security](security.md#bluetooth-onboarding)).
+- **Pairing**: the E290 built with `--features display` shows a 6-digit
+  passkey on its screen, and the Nanit scrolls it on its clock
+  (`PAIr 123456`), to type into the client. Other builds accept a client
+  only after a button press, which is weaker (see
+  [Security](security.md#bluetooth-onboarding)).
 - **Clients**: the [setup page](setup/index.html) (Chrome or Edge with Web
   Bluetooth; not Safari, so not iPhone or iPad) and
   `firmware/tools/ble_onboard.py`.
@@ -567,7 +575,7 @@ profile, the pairing rules and their limits are in
   `link_allowlist`, `nodes`, `dns_domain`, `allow_same_nat`,
   `ble_boot_window`, and on the generic build `status_led_gpio` and
   `button_gpio`. The test client, client accounts, inbound lists,
-  announcement, web UI and update settings and `echo_test` stay USB-only
+  announcement, web UI and update settings, `volume` and `echo_test` stay USB-only
   (or the web UI, for the settings it shows). `web_admin_password` follows
   the web UI's policy and is stored as [its salted
   record](#the-admin-password-record), never as text; it cannot be cleared
@@ -585,7 +593,7 @@ included.
 
 `build-firmware` ends by searching the built ELF, the flashable app image and
 the bootloader for the values of `wifi_ssid`, `wifi_pass`, `node_password`,
-`test_client_secret` and every `[[client]]` secret from
+`test_client_secret`, `web_admin_password` and every `[[client]]` secret from
 `firmware/secrets.toml` (`firmware/tools/check_image_secrets.py`). It fails
 the build if any is found, and prints key names only (`client 2 secret` for
 the second table).
@@ -622,8 +630,8 @@ list in `crates/asterism-plugin-announce/phrases.txt`). Asterism ships none;
 you build one from the AllStarLink sounds on your own ASL3 node
 (`build-phrases`): see
 [Announcements](announcements.md). On the host point `phrase_bank` at it.
-The boards read it from a raw 256 KiB flash partition labelled `phrases`
-(offset 0x620000), memory-mapped so the clips stay out of RAM; write it with
+The boards (not the MagTag) read it from a raw 256 KiB flash partition
+labelled `phrases` (offset 0x620000), memory-mapped so the clips stay out of RAM; write it with
 `flash-phrases <bank>` (see [Installation](installation.md) for the route
 without devenv) and remove it with `flash-phrases --erase`. Firmware images
 never touch that partition, so it is erased on a new board and a bank
@@ -659,7 +667,6 @@ keys:
 | `[announce] enabled` | `true` | [Announcements](#announcements) (in builds with the `announce` feature, the default) |
 | `[announce] audience` | `"local"` | `"local"` or `"all"`, as `announce_mode` above |
 | `[announce] phrase_bank` | unset | A phrase bank file; unset, unreadable or invalid: tones and CW |
-
 | `[webui] enable` | `false` | Serve the [web UI](#the-web-ui) (the board's pages) on a TCP port of its own |
 | `[webui] bind`, `port` | `127.0.0.1`, `8080` | Where it listens |
 | `[webui] allow_loopback` | `true` | Also answer `127.0.0.1` (a board never does) |

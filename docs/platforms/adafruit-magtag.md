@@ -20,7 +20,7 @@ From Adafruit's MagTag pinout and schematic, checked on one unit:
 | Part | Detail |
 |---|---|
 | Module | ESP32-S2-WROVER: one Xtensa LX7 core, 4 MB flash, 2 MB quad PSRAM, Wi-Fi only (no Bluetooth), native USB |
-| E-ink | 2.9", 296 × 128, black and white. SPI: SCK 36, MOSI 35, CS 8, DC 7, RST 6, BUSY 5 (low while busy). This unit's controller is an **IL0373** (its user-ID read returns 0xFF); some MagTags have an SSD1680 |
+| E-ink | 2.9", 296 × 128, black and white. SPI: SCK 36, MOSI 35, CS 8, DC 7, RST 6, BUSY 5 (low while busy). This unit's controller is an **IL0373** (its user-ID read returns 0xFF); some MagTags have an SSD1680, which the firmware does not drive (its screen stays blank) |
 | NeoPixels | Four on GPIO1; their power is switched by GPIO21 (low = on) |
 | Buttons | A 15, B 14, C 12, D 11, left to right; pulled up, low while pressed |
 | Speaker | The S2's DAC channel 1 (GPIO17) into a small amplifier enabled by GPIO16 (high = on) |
@@ -41,7 +41,8 @@ From Adafruit's MagTag pinout and schematic, checked on one unit:
 Every state shown on the pixels also has words on the e-ink screen, so
 colour is never the only signal.
 
-Power saving is off as on every board: the shared `sdkconfig.defaults`
+Power saving is off as on every board, apart from the e-ink controller's
+own sleep between updates (as on the E290): the shared `sdkconfig.defaults`
 pins it off and the log shows `Wi-Fi: power save off (WIFI_PS_NONE)`.
 
 Settings read only by this board and the Nanit: `volume` (0 to 100,
@@ -103,7 +104,7 @@ the same place), then two 1984 KiB app slots. The app is about 1.85 MB,
 
 ## Verified
 
-On one unit, 2026-12-11, firmware 0.1.0 built from this branch, flashed
+On one unit, 2026-12-11, firmware 0.1.0 built from the MagTag pull request (#92), flashed
 with esptool (bootloader, partition table and app; later builds as app
 only, and once over the web UI's signed update) and provisioned with
 `provision --flasher esptool`:

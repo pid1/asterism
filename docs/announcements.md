@@ -48,8 +48,8 @@ include them: you copy them from your own node.
    a status announcement and every clip to listen to.
 
 3. Write it to the board: `flash-phrases target/phrases-asl.bin`. After the
-   board restarts, its boot log says `phrase bank in flash partition
-   `phrases`: version 1, 17 clips, … CRC ok`. (Not on the Adafruit MagTag:
+   board restarts, its boot log says ``phrase bank in flash partition
+   `phrases`: version 1, 17 clips, … CRC ok``. (Not on the Adafruit MagTag:
    its 4 MB layout has no `phrases` partition, so it stays on tones and CW.)
 
 `build-phrases` decodes raw μ-law (`.ulaw`, and `.pcm`, which holds μ-law

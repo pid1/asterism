@@ -1,8 +1,8 @@
 # Plugins
 
 A plugin is a crate that implements a trait from `asterism-core` and is
-linked in at build time. Every plugin listed here is `no_std` + `alloc` and
-builds for `wasm32v1-none` as well as the host and the ESP32.
+linked in at build time. Every plugin listed here is `no_std` + `alloc`, builds for the host and the ESP32, and is meant to
+build for `wasm32v1-none` too (no CI check covers that).
 
 | Crate | Trait | What it does |
 |---|---|---|
@@ -10,7 +10,7 @@ builds for `wasm32v1-none` as well as the host and the ESP32.
 | `asterism-plugin-auth-asl-public` | `Auth` | AllStarLink web-transceiver logins (`allstar-public`), checked by an external token service |
 | `asterism-plugin-auth-asl-node` | `Auth` | Inbound node links (user `radio`), source IP checked against a `NodeLookup` |
 | `asterism-plugin-lookup-asl-dns` | (`NodeLookup` building blocks) | Parser and TTL cache for AllStarLink DNS node records |
-| `asterism-plugin-reg-asl-http` | (see its crate docs) | HTTPS node registration; maintained separately |
+| `asterism-plugin-reg-asl-http` | (none; the platform does the HTTPS POST) | HTTPS node registration without the I/O: the request body, the reply parser and the retry schedule |
 | `asterism-plugin-display-status` | (none; a status snapshot in, a framebuffer out) | The status screen for a 296 × 128 1-bit panel and the e-ink refresh policy |
 | `asterism-plugin-announce` | `announce::Voice` | Announcement audio: speech from a phrase bank, tones and CW without one |
 | `asterism-plugin-webui` | (none; an HTTP request in, a response out, through its own `Backend` trait) | The LAN web UI without the HTTP server: LAN-only and Host checks, sessions, CSRF, admin password hashing, settings schema, export and import, HTML pages |
@@ -22,10 +22,10 @@ Board-specific plugins live in the firmware workspace and use ESP-IDF:
 
 | Crate | Board | What it does |
 |---|---|---|
-| `firmware/asterism-plugin-display-e290` | Heltec Vision Master E290 | Drives the e-ink panel (SSD1680) with `asterism-plugin-display-status`; behind the `display` feature of `asterism-e290`, off by default, not yet verified on hardware |
-| `firmware/asterism-plugin-webui-esp32` | every board | Serves `asterism-plugin-webui` with ESP-IDF's `esp_http_server` on port 80; stores settings in NVS as `provision` does; on unless `webui = "false"`; not yet verified on hardware |
-| `firmware/asterism-plugin-ota-esp32` | Any ESP32-S3 board (both builds link it) | Writes updates into the inactive app slot, runs the self-test and rollback, fetches releases, and the opt-in daily update; the API the web UI calls. Not yet verified on hardware |
-| `firmware/asterism-plugin-ble-onboard` | Any ESP32-S3 (both builds) | Bluetooth LE onboarding on NimBLE: the GATT server, the button, NVS commits; the profile, validation and state machine are in the host-tested `crates/asterism-ble-onboard` (`no_std` + `alloc`). See [Bluetooth LE onboarding](ble-onboarding.md); verified on the E290 with the display, not yet on boards without one |
+| `firmware/asterism-plugin-display-e290` | Heltec Vision Master E290; its driver layer also on the MagTag | Drives the e-ink panel (SSD1680) with `asterism-plugin-display-status`; behind the `display` feature of `asterism-e290`, off by default. The MagTag's IL0373 driver (`firmware/asterism-magtag/src/il0373.rs`) reuses its `EPaper` layer. Verified on the E290 (full refreshes only) |
+| `firmware/asterism-plugin-webui-esp32` | every board | Serves `asterism-plugin-webui` with ESP-IDF's `esp_http_server` on port 80; stores settings in NVS as `provision` does; on unless `webui = "false"`; verified on the E290 |
+| `firmware/asterism-plugin-ota-esp32` | every board | Writes updates into the inactive app slot, runs the self-test and rollback, fetches releases, and the opt-in daily update; the API the web UI calls. Verified on the E290, except automatic updates and fetching a release |
+| `firmware/asterism-plugin-ble-onboard` | E290, generic ESP32-S3 and Nanit (not the MagTag: no Bluetooth) | Bluetooth LE onboarding on NimBLE: the GATT server, the button, NVS commits; the profile, validation and state machine are in the host-tested `crates/asterism-ble-onboard` (`no_std` + `alloc`). See [Bluetooth LE onboarding](ble-onboarding.md); verified on the E290 with the display, not yet on boards without one |
 
 The host tool `crates/asterism-ota-tool` makes keys, signs packages and runs
 a board's exact checks on a package (`verify`).
@@ -76,7 +76,8 @@ restart.
   `secret_problem`; secrets are write-only.
 
 On a board, `asterism-plugin-webui-esp32` runs the server task at priority
-5 on core 0 (the node thread runs at 20 on core 1), with its stack and page
+5 on core 0 (the node thread runs at 20 on core 1; on the single-core
+MagTag both are on core 0), with its stack and page
 buffers in PSRAM; NVS writes run on a short-lived thread with an
 internal-RAM stack, as flash writes require. `asterism-host` serves the same
 pages with `[webui] enable = true`.
@@ -155,7 +156,7 @@ E290 passes one a second), so a keyup shorter than that can be missed.
 The core's `announce` module decides when an announcement plays and who
 hears it; this plugin decides what it sounds like. Both are sans-IO and
 `no_std`. The platform installs it with `Node::set_announcer` (in
-`asterism-host` and both firmware builds behind the `announce` cargo
+`asterism-host` and every firmware build behind the `announce` cargo
 feature, on by default). Behaviour and settings are in
 [Configuration: Announcements](configuration.md#announcements).
 
@@ -189,12 +190,13 @@ Plugin (`asterism-plugin-announce`):
   limit: callsigns cannot be spoken from the word list).
 
 On the boards the bank lives in the raw `phrases` partition (256 KiB at
-0x620000), written with `flash-phrases`.
+0x620000), written with `flash-phrases` (not on the MagTag: its 4 MB layout
+has no phrases partition).
 
 Word list: `crates/asterism-plugin-announce/phrases.txt` (18 phrases: the
 digits, "node", "connected", "disconnected", "connection failed", "linked
 to", "no links", "monitor", "transceive"). At about 0.5 s a phrase, a bank is
-roughly 9 s of audio, about 75 KB at 8 000 bytes a second; 128 KiB leaves
+roughly 9 s of audio, about 75 KB at 8 000 bytes a second; 256 KiB leaves
 room for slower speech.
 
 Tools:

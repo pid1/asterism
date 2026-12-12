@@ -45,13 +45,14 @@ pcaps go to `conformance/reports/suite/<links|registration|md5|none|clients|webu
 
 ### In CI
 
-The `links (ASL3 reference peer)` job in `.github/workflows/tests.yml` runs
+The `links (ASL3 reference peer)` job, defined in `.github/workflows/links.yml`
+and called by the `links` job in `.github/workflows/tests.yml`, runs
 `conformance-suite` on every pull request and push to `main`: it enables KVM
 on the `ubuntu-latest` runner, boots and provisions the VM (Debian amd64
 under KVM, see [reference/asl3/README.md](../reference/asl3/README.md#hosts-and-accelerators)),
 builds `asterism-host` and fails on any failing or unexpectedly skipped
-scenario. Each run uploads `conformance/reports/suite/` (the three JSON
-reports, every trace and pcap, and the DUTs' own pcaps) as the artifact
+scenario. Each run uploads `conformance/reports/suite/` (one JSON report per
+mode, `<mode>/conformance-report.json`, every trace and pcap, and the DUTs' own pcaps) as the artifact
 `conformance-links-<attempt>`; they hold only private test identities (and
 example node 123456 for the registration scenarios, whose fake password
 never reaches the reports: see below). When
@@ -120,8 +121,8 @@ procedure and results are in
 TOK-02, CLI-01, AUTH-00 and HAR-CALL-01 run against any DUT you started
 (`ASTERISM_DUT`). The other implemented scenarios are in
 `scenarios/test_links.py`, `scenarios/test_announce.py`,
-`scenarios/test_registration.py` and `scenarios/test_clients.py` and start
-their own `asterism-host`. Managed DUTs run with announcements off (the
+`scenarios/test_registration.py`, `scenarios/test_clients.py` and
+`scenarios/test_webui.py` and start their own `asterism-host`. Managed DUTs run with announcements off (the
 harness writes `[announce] enabled = false`) because link and bridge
 scenarios count the audio each leg receives; the ANN scenarios and TXT-01
 turn them on, so TXT-01 also shows the link TEXT is unchanged with an

@@ -1,7 +1,7 @@
 # Installing Asterism: instructions for an AI agent
 
 You are an AI coding agent helping a person put Asterism on their ESP32-S3
-board and bring it up as their AllStarLink node. Follow these steps in order.
+board (or an Adafruit MagTag, an ESP32-S2) and bring it up as their AllStarLink node. Follow these steps in order.
 Each step has a command and the result that proves it worked; do not go on
 until you see that result. If a step fails, use the troubleshooting table at
 the end, then tell the person plainly what failed.
@@ -44,23 +44,26 @@ storage is planned for release builds, not available today.
 **What exists today.** The steps below build from source. A release workflow
 builds a generic ESP32-S3 image that can be flashed without the Rust
 toolchain ([Release image instead of a build](#release-image-instead-of-a-build)),
-but no release has been published yet, and that build has not been run on
-real hardware. Both builds also take settings over Bluetooth LE
-([profile](ble-onboarding.md)). That is verified on the E290 with its
-screen and the reference client, not yet with the setup page in Chrome or
-on boards without a display: use USB provisioning (the steps below) unless
-the person asks for Bluetooth, and then say which of those is untested.
-The person needs the board's screen in view before connecting: there are
-about 25 seconds to type the passkey. A native onboarding app is planned,
-not available.
+but no release has been published yet; that image has run on an E290, not
+yet on a plain ESP32-S3 dev kit. The E290, generic and Nanit builds also
+take settings over Bluetooth LE ([profile](ble-onboarding.md)); the MagTag
+has no Bluetooth. That is verified on the E290 built with its screen
+(`--features display`) and the reference client, not yet with the setup
+page in Chrome or on boards that pair by button press: use USB
+provisioning (the steps below) unless the person asks for Bluetooth, and
+then say which of those is untested. The passkey shows on the E290's screen
+(display build) or scrolls on the Nanit's clock; the person needs it in
+view before connecting: there are about 25 seconds to type it. Other builds
+pair by button press. A native onboarding app is planned, not available.
 
 **Bluetooth onboarding, if used.** Never type, paste or relay the person's
 Wi-Fi passphrase or node password into a Bluetooth client yourself: the
 person enters them in the setup page or at the prompts of
 `firmware/tools/ble_onboard.py` (which reads a secrets file or prompts; it
-takes no secrets on the command line). The passkey on the E290's screen is
-read and typed by the person, not by you. On a board without a display, tell
-the person that pairing there is weaker against someone in radio range
+takes no secrets on the command line). The passkey on the E290's screen or
+the Nanit's clock is read and typed by the person, not by you. On a board
+that pairs by button press, tell the person that pairing there is weaker
+against someone in radio range
 ([Security](security.md#bluetooth-onboarding)).
 
 ## 1. Check the computer
@@ -107,20 +110,30 @@ Run every later command from this directory.
 
 Ask the person which board they have, and check it against
 [docs/platforms/](platforms/). **Use only a board that has a firmware crate
-there.** Today there are two, and `<board>` below is one of:
+there.** Today there are four, and `<board>` below is one of:
 
 - `e290`: the Heltec Vision Master E290 (crate `asterism-e290`), verified on
   hardware;
 - `generic`: any other ESP32-S3 board with **16 MB of flash and 8 MB of
   octal PSRAM**, such as an ESP32-S3-WROOM-1-N16R8 module or an N16R8
   DevKitC-class board (crate `asterism-esp32s3-generic`). This build has
-  **not been run on real hardware yet**: tell the person so before flashing,
-  and that they are the first to try it.
+  run on E290 hardware, **not yet on a plain dev kit**: tell the person so
+  before flashing;
+- `nanit`: the Nanit Light & Sound night light (crate `asterism-nanit`);
+- `magtag`: the Adafruit MagTag, an ESP32-S2 with 4 MB of flash and no
+  Bluetooth (crate `asterism-magtag`).
 
-Never flash the E290 build onto another board, or the generic build onto a
+For `nanit` and `magtag`, first follow the Installing section of the
+board's page ([Nanit](platforms/nanit-light-and-sound.md#installing),
+[MagTag](platforms/adafruit-magtag.md#installing)): the person backs up the
+stock flash and puts the board in ROM download mode. The MagTag is flashed
+with esptool: at step 9 use `flash magtag --no-provision`, then
+`provision --flasher esptool` once it has restarted.
+
+Never flash a board's build onto another board, or the generic build onto a
 board with quad PSRAM (N8R2, N16R2), no PSRAM, or less than 16 MB of flash:
-the generic image restarts in a loop on those. If the board is neither, stop
-and tell the person. With the board connected, `devenv shell -- espflash
+the generic image restarts in a loop on those. If the board is none of
+these, stop and tell the person. With the board connected, `devenv shell -- espflash
 board-info` shows its flash size and features; for `generic` you need 16 MB
 of flash and 8 MB of embedded PSRAM. On a DevKitC, use the port labelled
 USB (the ESP32-S3's own USB), not UART: the log only appears there.
@@ -221,6 +234,8 @@ devenv shell -- monitor --reset --seconds 40 --log /tmp/asterism-boot.log
 ```
 
 `--reset` restarts the board through espflash so the log starts at boot.
+On the MagTag it cannot restart the S2: leave out `--reset` and ask the
+person to press Reset once the monitor is running.
 Use `monitor`, not `espflash monitor` (on macOS the latter leaves the chip
 in download mode). Then look for these lines (they never contain secrets):
 
@@ -293,9 +308,11 @@ link_allowlist = "<their other node>"
 plus a client account (step 13) with `may_command = "true"` in its
 `[[client]]` table, then run `devenv shell -- provision`. From that
 client, the DTMF digits `*3<their other node>` link the board to it,
-`*1<their other node>` disconnects. Check:
+`*1<their other node>` disconnects. Record the log while the person sends
+the digits, then check:
 
 ```sh
+devenv shell -- monitor --seconds 60 --log /tmp/asterism-link.log
 grep -E "command|link leg|leg up|leg down|text leg" /tmp/asterism-link.log
 ```
 
@@ -310,7 +327,7 @@ person wants it gone.
 
 Only for a `generic` board, and only once a release has been published at
 https://github.com/pid1/asterism/releases (check; today there is none). This
-replaces steps 5, 8 and 9 and needs only Python 3.10 or newer, no Nix. From
+replaces steps 2, 5, 8 and 9 and needs only Python 3.10 or newer, no Nix. From
 the clone at the release's tag (`git checkout v<version>`):
 
 ```sh
@@ -347,10 +364,13 @@ firmware/tools/provision.py` for `devenv shell -- provision` and
 | A generic board restarts in a loop (`Failed to init external RAM!`, or `Detected size(…) smaller than …`) | The board lacks 8 MB of octal PSRAM or 16 MB of flash; the generic build does not support it. Stop and tell the person |
 | `provision: error: missing ... and no terminal to ask on` | Expected from an agent's shell. The person runs `provision` in their own terminal, or completes `secrets.toml` |
 | `secrets check: FAILED` | A credential is in the image. Stop and report it; do not flash or share the image |
+| `provision: error: the board has settings that writing your file would discard` | The board holds settings (made in the web UI or over Bluetooth) that the file lacks or changes; the lines above name them. Without a terminal `provision` refuses. Show the person the names: they run `provision` in their own terminal and answer, or, once they agree to discard them, run it again with `--yes` |
 | `command *3… refused: node … not found` | No AllStarLink DNS record for that node, a failed DNS query, or (with `(not in link_allowlist)`) the allowlist blocked it |
 
 ## Erasing
 
 `devenv shell -- espflash erase-flash` removes the firmware and every
 setting, including the passphrase and node password. Afterwards `flash
-<board>` brings the board back.
+<board>` brings the board back. On the MagTag espflash cannot do this: the
+person puts it in download mode (hold Boot, press and release Reset,
+release Boot), then `devenv shell -- esptool --chip esp32s2 erase-flash`.

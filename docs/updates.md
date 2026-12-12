@@ -42,12 +42,15 @@ setting below.
 - the Firmware page in a real browser: its requests were driven by a
   script, which is how the check before an upload and the upload were
   tested;
-- the release signing key and the CI release job, which have never run.
+- the release signing key and the CI release job, which have never run;
+- fetching a release from GitHub ("Fetch and install" and automatic
+  updates): no release has been published yet.
 
 ## The two app slots
 
 The flash has two 3 MB app slots, `ota_0` and `ota_1`
-([flash layout](development.md#flash-layout)). The board runs from one and
+([flash layout](development.md#flash-layout)); on the MagTag's 4 MB flash
+each is 1984 KiB (`firmware/partitions-4mb.csv`). The board runs from one and
 an update is written into the other. Nothing about the running slot changes
 until the new image has been completely received and checked.
 
@@ -64,7 +67,7 @@ While the web UI's admin password is still the default, every update from
 the web UI, signed or not, and the override are refused. Change the
 password first.
 
-### Today: `ota_url` over USB
+### `ota_url` over USB
 
 Put the update package (`asterism-<board>-ota.bin`) where the board can
 fetch it, for example on a computer on the same network:
@@ -97,9 +100,9 @@ Before it writes a single byte of the image, from the package's first 184
 bytes (the manifest):
 
 1. it is an Asterism update manifest and is well formed;
-2. it names this board (`esp32s3-generic`, `e290`, `nanit`, `magtag`, or
-   one of them with `-hardened`; a hardened board and a normal one never take each other's
-   images);
+2. it names this board (`esp32s3-generic`, `e290`, `nanit` or `magtag`;
+   hardened builds, planned in draft PR #75, add `-hardened` ids, and a
+   hardened board and a normal one never take each other's images);
 3. the image fits the slot;
 4. the manifest is signed with the key the **running** firmware was built
    with (unless an admin used the override);
@@ -124,8 +127,9 @@ pieces.
 
 ## Calls are never disturbed
 
-Erasing a flash sector stalls the chip's other core, where the node's 20 ms
-audio tick runs, for tens of milliseconds: on an E290 a 1.8 MB upload made
+Erasing a flash sector stalls the node's 20 ms audio tick for tens of
+milliseconds (on the ESP32-S3 boards it stalls the other core, where the
+tick runs; the MagTag has a single core): on an E290 a 1.8 MB upload made
 about 450 ticks run more than 5 ms late, the worst by 49 ms. So:
 
 - an update does not start while any call, link or call setup is up: an
@@ -143,7 +147,7 @@ about 450 ticks run more than 5 ms late, the worst by 49 ms. So:
 The update takes the board's maintenance lock, which the node thread
 confirms before the update checks that nothing is up, so no call can slip
 in between. The same lock makes an update, a Bluetooth onboarding window
-and a web UI settings save mutually exclusive: one of them while another
+(boards with Bluetooth) and a web UI settings save mutually exclusive: one of them while another
 runs is refused with a message naming the other. The 60 s status line says
 `maintenance: a firmware update in progress; new calls and links refused`
 while it holds.
@@ -289,6 +293,15 @@ cargo run -p asterism-ota-tool -- verify --public ~/asterism-ota.pub.pem \
 
 `sign` and `body` take the chip from the image's header. `verify` checks
 for an ESP32-S3 image unless given `--chip esp32s2` (a MagTag package).
+`sign`, `body` and `verify` assume a 3 MB slot. A MagTag slot is 1984 KiB
+(2031616 bytes), and `sign` does not know that, so check a MagTag package
+with both flags:
+
+```sh
+cargo run -p asterism-ota-tool -- verify --public ~/asterism-ota.pub.pem \
+    --board magtag --chip esp32s2 --slot-size 2031616 \
+    --running 0.1.0 --package asterism-magtag-ota.bin
+```
 
 ## The web UI's Firmware page
 
@@ -297,7 +310,8 @@ version and app slot, the update in progress (it refreshes itself), and
 says plainly that an update starts only when no call or link is up and
 that the node takes no new calls or links until it ends (an update not
 finished within 15 minutes is abandoned, and the page shows that as a
-failure). While an update or a Bluetooth onboarding window holds the
+failure). While an update or a Bluetooth onboarding window (boards with
+Bluetooth) holds the
 maintenance lock, the status page says the node is not taking new calls
 and why. The page offers:
 
@@ -331,7 +345,8 @@ and why. The page offers:
   If the answer to the upload itself is lost, the page shows the board's
   last result instead. Without JavaScript the upload form is not shown.
 - **Fetch and install**: the latest release from GitHub, with an "install
-  it even if it is older" box.
+  it even if it is older" box. See the note on releases under
+  [Automatic updates](#automatic-updates-off-by-default).
 - **Automatic updates**: on or off, with what it contacts. Takes effect at
   once.
 - **Unsigned image (override)**: folded away, with a warning, its own
@@ -372,6 +387,11 @@ which redirects to GitHub's file host (`*.githubusercontent.com`). Only
 bundle. It downloads the manifest first and stops after 184 bytes if the
 release is not newer.
 
+Releases contain only the generic ESP32-S3 package
+(`asterism-esp32s3-generic-ota.bin`), and none has been published yet. On
+the E290, Nanit and MagTag, "Fetch and install" and automatic updates find
+nothing: install packages you signed yourself.
+
 With automatic updates off (the default), the board never contacts GitHub
 on its own: only when an admin presses "fetch the latest release". The
 setting lives in the board's NVS (`ota` namespace) and is reset to off when
@@ -389,7 +409,7 @@ a few hundred bytes of request state; its server task's stack is in PSRAM.
 
 Static internal RAM grows by 280 bytes (131 312 to 131 592 bytes for the
 generic build: IRAM, DRAM data and BSS); the app image by about 140 KB
-(1.35 to 1.50 MB of the 3 MB slot).
+(1.35 to 1.50 MB of the 3 MB slot; the MagTag's slots are 1984 KiB).
 Nothing runs between updates. During an update a transient `ota` thread
 holds a 12 KB stack in internal RAM (flash writes need it there; its least
 free stack is logged after each update and on the status line). The
