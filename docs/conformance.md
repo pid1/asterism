@@ -98,7 +98,7 @@ here. "VM" marks scenarios that need the ASL3 reference peer. Status is
 | ANN-02 | A node links in to a DUT with a client, then hangs up | The client hears the link come up and go down; the linked node receives no announcement audio but still gets its link-list TEXT (audience `local`); with audience `all` the node hears it too | | Implemented |
 | BR-01 | Three legs: a client and ASL3 nodes 1998 and 1999 | Each leg hears the other two and not itself | yes | Implemented |
 | BR-02 | Ninth leg when the cap is 8 | REJECTed cleanly after authentication (cause 34) | | Implemented |
-| BR-03 | Load: 8 legs talking for 10 minutes | No underruns; jitter and CPU within budget (on hardware) | | Planned |
+| BR-03 | Load: every leg talking at once for 10 minutes (`scenarios/test_load.py`, run with `ASTERISM_BR03=1`; `ASTERISM_BR03_LEGS`, `ASTERISM_BR03_SECONDS`) | Every leg stays up, receives at least 99 % of its frames with no gap over 100 ms, PINGs are answered and HANGUPs acknowledged; the DUT's tick timing is read from its log. On a Nanit over Wi-Fi it fails today: the board resets after a few minutes at 5 or more talkers (#101) | | Implemented |
 | REL-01 | 5 % random loss and up to 50 ms jitter on full frames | Retransmits succeed with no desync: 60 PING/LAGRQ exchanges all answered, nothing left unacknowledged | | Implemented |
 | REL-02 | Timestamp wrap on mini frames | Wrap at 65 536 ms in both directions with no audio gap over 40 ms (about 70 s) | | Implemented |
 | REG-01 | HTTP registration succeeds and refreshes | Request body matches the registration contract; the next registration comes `refresh` seconds later (16 s, then a `refresh` of 2 raised to the 15 s minimum), against the local registration mock, never the public service | | Implemented |

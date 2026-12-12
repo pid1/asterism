@@ -402,7 +402,8 @@ What changed (`firmware/sdkconfig.defaults`):
 | Task stacks sized from measured high-water marks, at least 1.4x the most used: main 8 → 6 KB, idle tasks 4 → 1.5 KB each, system event task 4 → 3 KB, esp_timer task 3.5 → 2 KB, node thread 12 → 10 KB | about 11.5 KiB of heap |
 
 Not changed: the static Wi-Fi buffers stay at 10 RX and 10 TX (about 32 KiB;
-fewer could cost packets at eight legs, which BR-03 (#25) will show);
+fewer could cost packets at eight legs; BR-03 (#25) on a Nanit found the
+send path and a Wi-Fi watchdog reset under load to be the limit instead, #101);
 Bluetooth was not enabled at the time of these measurements (it is now, for onboarding: see the status table); TLS, Wi-Fi
 and lwIP dynamic buffers were already in PSRAM; log levels were left alone
 (their strings are in flash). The node thread's stack stays in internal RAM

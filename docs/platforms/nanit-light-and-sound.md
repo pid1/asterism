@@ -101,5 +101,16 @@ On one unit, 2026-12-11, firmware 0.1.0 built at commit 255badb, flashed with
   check. As a control, the test client with its valid account was also
   rejected, with no MD5 challenge, while the same node had accepted it on
   a normal build.
+- **BR-03** (2026-12-12, scripted clients on a Mac on the LAN, every
+  client sending a tone at once; `scenarios/test_load.py`):
+  - **Short runs:** 60 s with 7 talkers stayed up. Per leg, 87–99.8 % of
+    frames arrived; the later legs lost the most, because the 8 KiB send
+    ring overflowed (`tx queue dropped` about 600 a minute).
+  - **10-minute runs** did not finish: with 5 talkers the board reset after
+    about 2.5 min (task watchdog, the Wi-Fi task holding core 0; #101),
+    though the audio up to then was 99.8 % complete.
+  - **Node ticks** stayed on time throughout.
+  - **The leg cap** stays at 8 until #101 is fixed; one or two talkers at a
+    time, the normal case, is not affected.
 - **Not yet checked:** the passkey on the clock, the top button, a
   transceive link to a node of our own.
