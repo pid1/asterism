@@ -1189,6 +1189,19 @@ def main() -> int:
             else:
                 print("provision: this board does not have flash encryption on: writing plain "
                       f"settings (the NVS keys in firmware/hardening.local are for hardened boards)")
+        elif nvs_key is None and not args.plain_nvs and not args.no_flash:
+            # No keys here: a hardened board would get settings it cannot
+            # read. Ask it if esptool can; without esptool, carry on.
+            try:
+                hardened = board_flash_encrypted(args.port)
+            except ProvisionError:
+                hardened = False
+            if hardened:
+                raise ProvisionError(
+                    "this board is hardened (flash encryption on), and its NVS keys are not in this "
+                    "checkout (firmware/hardening.local/nvs-keys.bin): plain settings would leave it "
+                    "with none. Provision from the checkout that hardened it, or pass --nvs-key FILE"
+                )
         if nvs_key is not None:
             if not nvs_key.exists():
                 raise ProvisionError(f"--nvs-key {nvs_key} does not exist")

@@ -9,6 +9,11 @@ set the same port on the node's server record in the AllStarLink portal.
 Forward nothing else. If you run two nodes behind one router, give each its
 own port.
 
+Give the board a **DHCP reservation** in your router too, so it always gets
+the same local address: a forward points at an address, and if the router
+hands the board a new one the forward stops reaching it (the board logs
+`Wi-Fi: address changed`).
+
 **Never forward the web UI** (TCP port 80 on the board). It is for your
 local network only: it refuses requests from public addresses, but it is
 plain HTTP behind a password, and there is no reason to put it on the

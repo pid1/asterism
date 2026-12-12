@@ -405,6 +405,14 @@ impl Scheduler {
         self.consecutive_failures
     }
 
+    /// The network is back (Wi-Fi reconnected, or a new address): the next
+    /// attempt is due now and the retry delay starts over, so an outage
+    /// does not leave the node waiting out a long backoff afterwards.
+    pub fn network_back(&mut self, now_ms: u64) {
+        self.next_ms = now_ms;
+        self.backoff_ms = self.backoff_initial_ms;
+    }
+
     /// Records an attempt's outcome and schedules the next one. Returns true
     /// if the state differs from before (worth a log line).
     pub fn record(&mut self, now_ms: u64, outcome: Result<Perceived, FailReason>) -> bool {
@@ -617,5 +625,18 @@ mod tests {
         let s = Scheduler::with_backoff(0, 0);
         assert_eq!(s.backoff_ms(), 1);
         assert_eq!(Scheduler::new().backoff_ms(), BACKOFF_INITIAL_MS);
+    }
+
+    #[test]
+    fn network_back_registers_now_and_resets_the_backoff() {
+        let mut s = Scheduler::with_backoff(5_000, 300_000);
+        for i in 0..7 {
+            s.record(i * 1_000, Err(FailReason::Transport("down".into())));
+        }
+        assert_eq!(s.backoff_ms(), 300_000);
+        assert!(!s.is_due(10_000));
+        s.network_back(10_000);
+        assert!(s.is_due(10_000));
+        assert_eq!(s.backoff_ms(), 5_000);
     }
 }

@@ -44,7 +44,7 @@ use asterism_plugin_auth_asl_node::{AslNodeAuth, OwnPublicIp};
 use asterism_plugin_auth_iaxclient::CommandPolicy;
 use asterism_plugin_lookup_asl_dns as asl_dns;
 use asterism_plugin_reg_asl_http::{NodePassword, RegState, Registration};
-use log::{info, warn};
+use log::{error, info, warn};
 
 use crate::config::DeviceConfig;
 use crate::lookup::DeviceLookup;
@@ -54,6 +54,47 @@ use crate::node::{LogMsg, NodeSetup, NodeStats};
 const LOG_QUEUE: usize = 64;
 /// Status and heap line interval.
 const STATUS_EVERY: Duration = Duration::from_secs(60);
+
+/// No network for this long: restart once, as a last resort (the radio
+/// and the driver start from scratch). `Station::keep_up` has been
+/// reconnecting all along; this is for a driver that stopped making
+/// progress.
+const NO_NETWORK_RESTART: Duration = Duration::from_secs(60 * 60);
+/// After such a restart, how long without a network before the next one:
+/// at most one every six hours, never a loop.
+const NO_NETWORK_RESTART_AGAIN: Duration = Duration::from_secs(6 * 60 * 60);
+/// Survives a software restart (RTC memory is not cleared): set just
+/// before a no-network restart, so the next boot knows it came from one.
+#[link_section = ".rtc_noinit"]
+static mut NET_RESTART_MARK: u32 = 0;
+const NET_RESTART_MAGIC: u32 = 0x4e45_5452; // "NETR"
+
+/// Whether the running image is a new update still waiting for its
+/// self-test: restarting it would roll it back, so the last-resort restart
+/// waits (the self-test does not count time with the network absent).
+fn running_image_unconfirmed() -> bool {
+    use esp_idf_svc::sys;
+    // SAFETY: plain ESP-IDF queries on the running partition.
+    unsafe {
+        let p = sys::esp_ota_get_running_partition();
+        let mut st: sys::esp_ota_img_states_t = 0;
+        !p.is_null()
+            && sys::esp_ota_get_state_partition(p, &mut st) == sys::ESP_OK
+            && st == sys::esp_ota_img_states_t_ESP_OTA_IMG_PENDING_VERIFY
+    }
+}
+
+/// Whether this boot followed a no-network restart (and clears the mark).
+fn after_network_restart() -> bool {
+    // SAFETY: read and written only from the main task, once at start and
+    // once just before a restart.
+    unsafe {
+        let p = core::ptr::addr_of_mut!(NET_RESTART_MARK);
+        let was = p.read_volatile() == NET_RESTART_MAGIC;
+        p.write_volatile(0);
+        was
+    }
+}
 
 /// Optional board hardware for [`Running::start_with`].
 #[derive(Default)]
@@ -73,6 +114,7 @@ pub struct Running {
     station: wifi::Station,
     lookup: Arc<DeviceLookup>,
     ip: Arc<Mutex<Option<Ipv4Addr>>>,
+    net: Arc<registration::NetSignal>,
 }
 
 /// Read-only handles on the running node's state, for a status display.
@@ -240,11 +282,14 @@ impl Running {
             speaker: extras.speaker,
         })?;
 
+        let net = Arc::new(registration::NetSignal::new(
+            station.connected_ip().is_some(),
+        ));
         let registration = match cfg.node_password.as_deref() {
             Some(p) => {
                 let reg = Registration::new(&node_number, NodePassword::new(p), cfg.iax_port)
                     .map_err(|e| anyhow::anyhow!("registration: {e}"))?;
-                Some(registration::spawn_thread(reg, own_public)?)
+                Some(registration::spawn_thread(reg, own_public, net.clone())?)
             }
             None => {
                 warn!(
@@ -261,6 +306,7 @@ impl Running {
             station,
             lookup,
             ip,
+            net,
         })
     }
 
@@ -278,6 +324,15 @@ impl Running {
     /// second (for an LED).
     pub fn service(mut self, mut each_second: impl FnMut()) -> ! {
         let mut last_status = std::time::Instant::now();
+        // The last-resort restart: how long without a network allows it.
+        let restart_after = if after_network_restart() {
+            info!("Wi-Fi: this start followed a no-network restart; the next one waits 6 h");
+            NO_NETWORK_RESTART_AGAIN
+        } else {
+            NO_NETWORK_RESTART
+        };
+        let mut no_network_since =
+            (self.station.connected_ip().is_none()).then(std::time::Instant::now);
         let mut last_second = std::time::Instant::now();
         let mut seconds: u64 = 0;
         loop {
@@ -295,8 +350,43 @@ impl Running {
                 each_second();
                 if seconds.is_multiple_of(10) {
                     self.station.keep_up();
+                    let new = self.station.connected_ip();
                     if let Ok(mut ip) = self.ip.lock() {
-                        *ip = self.station.connected_ip();
+                        let old = *ip;
+                        match (old, new) {
+                            (Some(a), Some(b)) if a != b => {
+                                warn!("Wi-Fi: address changed {a} -> {b} (a port forward to the old address no longer reaches this node)")
+                            }
+                            (Some(_), None) => warn!(
+                                "Wi-Fi: network lost (reason {})",
+                                self.station.last_reason()
+                            ),
+                            (None, Some(b)) => info!("Wi-Fi: network back, IP {b}"),
+                            _ => {}
+                        }
+                        self.net.update(old, new);
+                        *ip = new;
+                    }
+                    match (new, no_network_since) {
+                        (Some(_), _) => no_network_since = None,
+                        (None, None) => no_network_since = Some(std::time::Instant::now()),
+                        (None, Some(t))
+                            if t.elapsed() >= restart_after && !running_image_unconfirmed() =>
+                        {
+                            error!(
+                                "Wi-Fi: no network for {} min (reason {}); restarting as a last resort",
+                                t.elapsed().as_secs() / 60,
+                                self.station.last_reason()
+                            );
+                            // SAFETY: see after_network_restart.
+                            unsafe {
+                                core::ptr::addr_of_mut!(NET_RESTART_MARK)
+                                    .write_volatile(NET_RESTART_MAGIC)
+                            };
+                            std::thread::sleep(Duration::from_millis(200));
+                            esp_idf_svc::hal::reset::restart();
+                        }
+                        _ => {}
                     }
                 }
             }
