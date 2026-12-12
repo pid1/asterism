@@ -3,6 +3,7 @@
 
 use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicU16, Ordering};
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Context};
 use esp_idf_svc::eventloop::{EspSubscription, EspSystemEventLoop, System};
@@ -18,7 +19,21 @@ use log::{info, warn};
 pub struct Station {
     wifi: BlockingWifi<EspWifi<'static>>,
     _sub: EspSubscription<'static, System>,
+    /// Reconnect attempts since the network was last up, the next one's
+    /// earliest time, when the network went, and the last summary line.
+    failures: u32,
+    next_try: Option<Instant>,
+    down_since: Option<Instant>,
+    last_summary: Option<Instant>,
 }
+
+/// Reconnect backoff: the first retries 10 s apart, doubling to 5 min.
+const RETRY_FIRST: Duration = Duration::from_secs(10);
+const RETRY_MAX: Duration = Duration::from_secs(5 * 60);
+/// Each failure is logged for the first few; after that one summary line
+/// every 10 minutes, so an outage does not fill the log.
+const LOG_EACH_FIRST: u32 = 3;
+const SUMMARY_EVERY: Duration = Duration::from_secs(10 * 60);
 
 /// The reason code of the last disconnect, 0 while associated (or before
 /// any attempt), from the driver's events; the driver's own log is kept to
@@ -96,7 +111,14 @@ impl Station {
         if force_power_save_off() {
             info!("Wi-Fi: power save off (WIFI_PS_NONE)");
         }
-        let mut st = Station { wifi, _sub: sub };
+        let mut st = Station {
+            wifi,
+            _sub: sub,
+            failures: 0,
+            next_try: None,
+            down_since: None,
+            last_summary: None,
+        };
         // A board that cannot join now (router off, wrong passphrase) still
         // starts, and `keep_up` keeps trying: no restart loop.
         if let Err(e) = st.connect() {
@@ -160,21 +182,65 @@ impl Station {
         }
         let associated = self.wifi.is_connected().unwrap_or(false);
         if associated && self.connected_ip().is_some() {
+            if let Some(t) = self.down_since.take() {
+                info!(
+                    "Wi-Fi: back after {} s and {} attempt(s)",
+                    t.elapsed().as_secs(),
+                    self.failures
+                );
+            }
+            self.failures = 0;
+            self.next_try = None;
+            self.last_summary = None;
             return;
         }
+        let now = Instant::now();
+        self.down_since.get_or_insert(now);
+        if self.next_try.is_some_and(|t| now < t) {
+            return;
+        }
+        let loud = self.failures < LOG_EACH_FIRST;
         if associated {
             // Joined, but no address: the access point's DHCP is not
             // answering. Start over rather than wait on it forever.
-            warn!("Wi-Fi: associated but no address; reconnecting");
+            if loud {
+                warn!("Wi-Fi: associated but no address; reconnecting");
+            }
             let _ = self.wifi.disconnect();
-        } else {
+        } else if loud {
             warn!(
                 "Wi-Fi: link down (reason {}), reconnecting",
                 self.last_reason()
             );
         }
         if let Err(e) = self.connect() {
-            warn!("Wi-Fi: reconnect failed: {e:#}");
+            self.failures = self.failures.saturating_add(1);
+            let wait = RETRY_FIRST
+                .saturating_mul(1u32 << self.failures.saturating_sub(1).min(5))
+                .min(RETRY_MAX);
+            self.next_try = Some(Instant::now() + wait);
+            if loud {
+                warn!(
+                    "Wi-Fi: reconnect failed: {e:#}; next try in {} s",
+                    wait.as_secs()
+                );
+                if self.failures == LOG_EACH_FIRST {
+                    info!("Wi-Fi: still trying; a summary every 10 min from now on");
+                    self.last_summary = Some(Instant::now());
+                }
+            } else if self
+                .last_summary
+                .is_none_or(|t| t.elapsed() >= SUMMARY_EVERY)
+            {
+                self.last_summary = Some(Instant::now());
+                let down = self.down_since.map_or(0, |t| t.elapsed().as_secs() / 60);
+                warn!(
+                    "Wi-Fi: still down after {down} min and {} attempts (last reason {}); next try in {} s",
+                    self.failures,
+                    self.last_reason(),
+                    wait.as_secs()
+                );
+            }
         }
     }
 }
