@@ -56,6 +56,10 @@ pub const MAX_TTL_SECS: u32 = 3_600;
 pub const NEGATIVE_TTL_SECS: u32 = 60;
 /// How long a failed query (timeout, resolver error) is remembered.
 pub const FAILURE_TTL_SECS: u32 = 10;
+/// How long after its last confirmation a good answer is still served
+/// while queries fail (the DNS server unreachable, Wi-Fi up but no
+/// Internet): a known node stays reachable through an outage this long.
+pub const STALE_MAX_SECS: u32 = 3_600;
 /// A query that has not answered after this long may be started again.
 pub const QUERY_TIMEOUT_MS: u64 = 5_000;
 /// Default cache size.
@@ -256,6 +260,9 @@ struct Entry {
     /// Answer valid until (or, while querying, query given up at).
     until_ms: u64,
     last_used_ms: u64,
+    /// The last good answer and until when it may stand in for a failed
+    /// query ([`STALE_MAX_SECS`] after it was last confirmed).
+    last_good: Option<(SocketAddr, u64)>,
 }
 
 /// What [`DnsCache::lookup`] wants the platform to do.
@@ -350,6 +357,7 @@ impl DnsCache {
             state: State::Querying,
             until_ms: now_ms.saturating_add(QUERY_TIMEOUT_MS),
             last_used_ms: now_ms,
+            last_good: None,
         });
         CacheAnswer {
             result: LookupResult::Pending,
@@ -372,22 +380,41 @@ impl DnsCache {
     }
 
     /// Stores a query's outcome: `Ok((addr, ttl))`, `Err(NoRecord)` (no
-    /// such node), or any other error (a failed query, kept briefly).
+    /// such node), or any other error (a failed query, kept briefly). A
+    /// failed query does not forget a good answer: the last one confirmed
+    /// within [`STALE_MAX_SECS`] is served instead, so an unreachable DNS
+    /// server does not cut off nodes the node already knows.
     pub fn insert(
         &mut self,
         now_ms: u64,
         node: &str,
         answer: Result<(SocketAddr, u32), RecordError>,
     ) {
+        // Only a query that got no usable reply falls back on the last
+        // good answer; a reply that says something else replaces it.
+        let failed = matches!(answer, Err(RecordError::QueryFailed));
         let (state, ttl) = match answer {
             Ok((a, ttl)) => (State::Found(a), ttl.clamp(MIN_TTL_SECS, MAX_TTL_SECS)),
             Err(RecordError::NoRecord) => (State::NotFound, NEGATIVE_TTL_SECS),
             Err(_) => (State::NotFound, FAILURE_TTL_SECS),
         };
         let until_ms = now_ms.saturating_add(u64::from(ttl) * 1000);
+        let good_until = now_ms.saturating_add(u64::from(STALE_MAX_SECS) * 1000);
         if let Some(e) = self.entries.iter_mut().find(|e| e.node == node) {
-            e.state = state;
             e.until_ms = until_ms;
+            e.state = match (state, failed, e.last_good) {
+                (State::Found(a), _, _) => {
+                    e.last_good = Some((a, good_until));
+                    State::Found(a)
+                }
+                (_, true, Some((a, keep))) if now_ms < keep => State::Found(a),
+                (s, true, _) => s,
+                (s, false, _) => {
+                    // The zone answered otherwise: forget the old address.
+                    e.last_good = None;
+                    s
+                }
+            };
             return;
         }
         if !is_node_number(node) {
@@ -399,6 +426,10 @@ impl DnsCache {
             state,
             until_ms,
             last_used_ms: now_ms,
+            last_good: match state {
+                State::Found(a) => Some((a, good_until)),
+                _ => None,
+            },
         });
     }
 
@@ -553,8 +584,37 @@ mod tests {
         c.insert(0, "1999", Ok((addr(), 1)));
         assert_eq!(c.peek(29_999, "1999"), LookupResult::Found(addr()));
         // Capacity 2: the least recently used goes.
+        // (see dns_outage_keeps_the_last_good_answer for failed queries)
         c.lookup(1_000_000, "2000");
         assert_eq!(c.len(), 2);
         assert_eq!(c.lookup(0, "x").result, LookupResult::NotFound);
+    }
+
+    #[test]
+    fn dns_outage_keeps_the_last_good_answer() {
+        let mut c = DnsCache::new(4);
+        c.insert(0, "123456", Ok((addr(), 60)));
+        // The answer expires; the refresh query fails (DNS unreachable).
+        assert!(c.lookup(60_000, "123456").start_query);
+        c.insert(60_000, "123456", Err(RecordError::QueryFailed));
+        // The last good address is served, for FAILURE_TTL_SECS at a time.
+        assert_eq!(
+            c.lookup(60_001, "123456").result,
+            LookupResult::Found(addr())
+        );
+        assert_eq!(c.peek(69_999, "123456"), LookupResult::Found(addr()));
+        // ...until STALE_MAX_SECS after it was last confirmed.
+        let late = u64::from(STALE_MAX_SECS) * 1000;
+        assert!(c.lookup(late, "123456").start_query);
+        c.insert(late, "123456", Err(RecordError::QueryFailed));
+        assert_eq!(c.peek(late + 1, "123456"), LookupResult::NotFound);
+        // A fresh answer renews it; "no such node" forgets it.
+        c.insert(late + 2, "123456", Ok((addr(), 30)));
+        c.insert(late + 40_000, "123456", Err(RecordError::NoRecord));
+        c.insert(late + 40_001, "123456", Err(RecordError::QueryFailed));
+        assert_eq!(c.peek(late + 40_002, "123456"), LookupResult::NotFound);
+        // A node never found stays not found while queries fail.
+        c.insert(0, "1999", Err(RecordError::QueryFailed));
+        assert_eq!(c.peek(1, "1999"), LookupResult::NotFound);
     }
 }

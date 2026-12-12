@@ -28,10 +28,49 @@ const MAX_BODY: usize = 4096;
 /// Shared view of the registration state, for status lines.
 pub type Shared = Arc<Mutex<RegState>>;
 
+/// What the registration thread knows of the network, set by the main
+/// loop after each Wi-Fi check: whether there is an address, and a count
+/// bumped each time one is (re)gained or changes.
+#[derive(Default)]
+pub struct NetSignal {
+    up: std::sync::atomic::AtomicBool,
+    generation: std::sync::atomic::AtomicU32,
+}
+
+impl NetSignal {
+    /// A signal for a network that is `up` now.
+    pub fn new(up: bool) -> Self {
+        let s = NetSignal::default();
+        s.up.store(up, std::sync::atomic::Ordering::Relaxed);
+        s
+    }
+
+    /// The address went from `old` to `new` (either may be none).
+    pub fn update(&self, old: Option<std::net::Ipv4Addr>, new: Option<std::net::Ipv4Addr>) {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.up.store(new.is_some(), Relaxed);
+        if new.is_some() && new != old {
+            self.generation.fetch_add(1, Relaxed);
+        }
+    }
+
+    fn up(&self) -> bool {
+        self.up.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn generation(&self) -> u32 {
+        self.generation.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
 /// Starts the registration thread. Each successful registration stores
 /// the server-perceived address in `own_public` (for the `asl-node`
 /// plugin's same-NAT rule); a failure keeps the last one.
-pub fn spawn_thread(reg: Registration, own_public: Arc<OwnPublicIp>) -> anyhow::Result<Shared> {
+pub fn spawn_thread(
+    reg: Registration,
+    own_public: Arc<OwnPublicIp>,
+    net: Arc<NetSignal>,
+) -> anyhow::Result<Shared> {
     let shared: Shared = Arc::new(Mutex::new(RegState::Unregistered));
     let out = shared.clone();
     spawn(
@@ -43,13 +82,14 @@ pub fn spawn_thread(reg: Registration, own_public: Arc<OwnPublicIp>) -> anyhow::
             stack: 12 * 1024,
             stack_in: StackIn::Psram,
         },
-        move || run(reg, out, own_public),
+        move || run(reg, out, own_public, net),
     )?;
     Ok(shared)
 }
 
-fn run(reg: Registration, shared: Shared, own_public: Arc<OwnPublicIp>) {
+fn run(reg: Registration, shared: Shared, own_public: Arc<OwnPublicIp>, net: Arc<NetSignal>) {
     let mut sched = Scheduler::new();
+    let mut seen_generation = net.generation();
     let mut last_shape: Option<String> = None;
     info!(
         "registration: node {} port {} to {REGISTER_URL} every refresh (default 60 s)",
@@ -58,6 +98,21 @@ fn run(reg: Registration, shared: Shared, own_public: Arc<OwnPublicIp>) {
     );
     loop {
         let now = now_ms();
+        // Back on the network (or a new address): register now, with the
+        // retry delay reset. Off it: do not try, so the outage does not
+        // pile up backoff.
+        let generation = net.generation();
+        if generation != seen_generation {
+            seen_generation = generation;
+            if sched.attempts() > 0 {
+                info!("registration: network back; registering now");
+                sched.network_back(now);
+            }
+        }
+        if !net.up() {
+            std::thread::sleep(Duration::from_millis(1_000));
+            continue;
+        }
         if !sched.is_due(now) {
             let wait = (sched.next_attempt_ms() - now).min(1_000);
             std::thread::sleep(Duration::from_millis(wait));

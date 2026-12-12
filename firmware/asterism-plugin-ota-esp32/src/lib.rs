@@ -1209,6 +1209,7 @@ impl Ota {
                 .registration()
                 .map(|r| matches!(r, RegState::Registered(_))),
             ticks: Some(feed.ticks()),
+            network_absent: asterism_platform_esp32::wifi::network_absent(),
         };
         let verdict = match self.inner.state.lock() {
             Ok(mut s) => s.selftest.observe(obs),
