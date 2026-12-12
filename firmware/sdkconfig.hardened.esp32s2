@@ -1,0 +1,5 @@
+# Hardened builds on the ESP32-S2 (the MagTag), added by ESP-IDF after
+# sdkconfig.hardened. The S2's bootloader starts at 0x1000, so it has
+# 0x7000 bytes before the partition table; with flash encryption its log
+# strings push it past that at WARN, so the bootloader logs nothing.
+CONFIG_BOOTLOADER_LOG_LEVEL_NONE=y

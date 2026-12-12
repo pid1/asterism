@@ -74,6 +74,7 @@ All commands run inside `devenv shell` (or as `devenv shell -- <command>`).
 | `provision` | Write Wi-Fi and node settings to the board's NVS partition, no rebuild |
 | `build-phrases --from-asl <dir> [--out FILE] [--listen WAV]` | Builds a phrase bank on this machine from a copy of an ASL3 node's `sounds/en` (default output `target/phrases-asl.bin`); never commit the sounds or the bank |
 | `flash-phrases <bank> [--port P] [--dry-run]` | Checks an announcement phrase bank (magic, version, CRC-32, size) and writes it into the board's `phrases` partition (0x620000, 256 KiB) with espflash (or esptool), touching nothing else; `--erase` erases the partition (tones and CW again); `--where` prints offset and size |
+| `harden` | Opt-in flash encryption + encrypted NVS: `plan` (default), `keys`, `build`, `simulate` (virtual eFuses), `apply` (dry run unless `--execute`; agents never pass `--execute`) |
 | `monitor` | Shows the board's serial output WITHOUT restarting it; `--reset` restarts it through `espflash reset` first (boot log); blocks until Ctrl+C (`--seconds N`, `--log FILE`, `--port P`). Holds the port lock: `flash`, `provision` and `flash-phrases` refuse while it runs |
 
 ### Firmware and the core

@@ -159,7 +159,8 @@ network or the USB cable, so it is kept narrow:
   [Updates](updates.md).
 - **Not Secure Boot.** The signature is checked by the application before
   it switches slots. No eFuses are burned, and anyone with the board and a
-  USB cable can still flash any firmware.
+  USB cable can still flash any firmware on a board that is not
+  [hardened](#hardening).
 - **The development key is public.** A board you build yourself without
   setting `ASTERISM_OTA_PUBKEY_FILE` accepts updates signed with
   `firmware/keys/ota-dev-DO-NOT-USE.pem`, which anyone can use; it warns at
@@ -183,11 +184,87 @@ network or the USB cable, so it is kept narrow:
   who can start updates can therefore keep the node unreachable for that
   long, once per update; the web UI needs the admin password for that.
 
+## Hardening
+
+**Off unless you turn it on, and irreversible when you do.** Published
+images burn no eFuses, and a normal build cannot: `build-firmware` fails if
+its configuration enables flash encryption, Secure Boot, anti-rollback, ROM
+download-mode changes or NVS encryption. Hardening is a separate,
+deliberate step with `harden` (`firmware/tools/harden.py`), which only
+reports what it would do until you run `harden apply --execute` and type
+the board's MAC to confirm.
+
+```sh
+harden --board B                         # the plan, both modes; touches nothing
+harden keys                              # flash encryption key + NVS keys, in firmware/hardening.local/
+ASTERISM_OTA_PUBKEY_FILE=~/asterism-ota.pub.pem harden build --mode release --board B
+harden simulate --mode release --board B # the eFuse steps on a virtual eFuse file
+harden apply --mode release --board B --port P [--secrets FILE]   # the exact commands (dry run)
+harden apply --mode release --board B --port P [--secrets FILE] --execute   # after a typed confirmation
+```
+
+`--board` is `generic` (the default), `e290`, `nanit` or `magtag`; it picks
+the chip (the MagTag is an ESP32-S2, the rest ESP32-S3s), the partition
+table, where the bootloader goes and which eFuses the first boot burns (the
+S2 has no USB JTAG, and burns `DIS_BOOT_REMAP` and `DIS_LEGACY_SPI_BOOT`
+where the S3 burns `DIS_DIRECT_BOOT`). `--secrets` names the settings file
+to write, as for `provision` (default `firmware/secrets.toml`).
+
+What it does: burns a flash encryption key generated on your computer into
+`BLOCK_KEY0` (read- and write-protected by the burn), then flashes a
+hardened build (flash encryption, encrypted NVS, board id
+`<board>-hardened`), the NVS keys and your settings encrypted with them.
+On that build's first boot the bootloader encrypts the flash with the key
+and burns the rest (`harden plan` lists every eFuse, per mode). Updates to a
+hardened board must be hardened builds signed with your own key: it refuses
+release images (another board id) and the public development key.
+
+**What is protected, by mode:**
+
+| | Not hardened (default) | Hardened, development mode | Hardened, release mode |
+|---|---|---|---|
+| Settings (Wi-Fi passphrase, node password, client account secrets) read from a powered-off board's flash chip | Readable in plain text | Encrypted (NVS keys in the `nvs_keys` partition, flash-encrypted) | Encrypted |
+| Settings read with USB and esptool | Readable (`read-flash`) | **Readable**: anyone can flash their own firmware, have the chip encrypt it, and read the settings with it | Not readable: flash cannot be read in Secure Download Mode, and only images encrypted with your key run |
+| Firmware replaced over USB | Yes, anything | Yes, anything (the chip encrypts it) | Only images encrypted with your key (`espsecure encrypt_flash_data` with `flash-encryption-key.bin`); anything else does not boot |
+| Firmware replaced over the network | Signed updates only ([Updates](updates.md)); the override for a logged-in admin | Same, hardened builds signed with your key | Same |
+| JTAG | On | Off for good | Off for good |
+| `provision` over USB | Works | Works (encrypts with `hardening.local/nvs-keys.bin`) | Works (plaintext writes are allowed in Secure Download Mode; encrypts the same way) |
+| Undo | Nothing to undo | **No** (encryption can be switched off once, by burning more) | **No** |
+
+Not protected in any mode: someone holding the board **and** your
+`hardening.local/` key files (keep them offline); audio and IAX2 (not
+encrypted, as on every AllStarLink node); attacks on a running board
+(fault injection, side channels); and firmware authenticity at boot: there
+is no Secure Boot, so flash encryption keeps code from being *replaced*
+usefully (in release mode) but does not cryptographically verify it.
+Secure Boot v2 is not part of hardening yet.
+
+**Verified on one Nanit (ESP32-S3), development mode, 2026-12-12:**
+`harden apply --execute` burned the key and flashed; the first boot
+encrypted the flash and burned the development-mode eFuses
+(`get-security-info`: flash encryption on, `SPI_BOOT_CRYPT_CNT` 0x1,
+`BLOCK_KEY0` an XTS-AES-128 key). The node then booted with its encrypted
+settings (`NVS partition "nvs" is encrypted`), joined Wi-Fi and registered,
+as board `nanit-hardened` taking only the owner's key. Read back over USB,
+the settings partition held none of the Wi-Fi name, Wi-Fi passphrase or
+node password, and the app was ciphertext. `provision` found flash
+encryption on, wrote encrypted settings, and the board used them. A
+hardened build signed with the owner's key installed with `ota_url` into
+the other (encrypted) slot and passed its self-test; a normal Nanit package
+was refused (`built for board nanit, this board is nanit-hardened`).
+
+**Not yet verified on hardware:** release mode (Secure Download Mode, flash
+that cannot be read back), any ESP32-S2 board (the MagTag's hardened build
+compiles and its bootloader fits in the S2's 0x7000 bytes from 0x1000, so
+it logs nothing: `sdkconfig.hardened.esp32s2`; its eFuse steps pass on
+virtual eFuses), and the E290 and generic builds on hardware. Try release
+mode first on a board you are prepared to lose.
+
 ## What is not protected yet
 
-- **Stored settings are not encrypted.** Anyone holding the board can read
-  its Wi-Fi passphrase and node password out of flash. Erase a board before
-  you give it away. See [#15](https://github.com/pid1/asterism/issues/15).
+- **Stored settings are not encrypted** unless you [harden](#hardening) the
+  board. Anyone holding an unhardened board can read its Wi-Fi passphrase
+  and node password out of flash. Erase a board before you give it away.
 - **No security review.** Nobody independent has audited this code.
 
 Passwords are never printed by the firmware or the tools, and release images

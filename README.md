@@ -103,7 +103,9 @@ Two things to know before you put a node online:
 - **Change the web UI's admin password first.** It starts as `asterism`
   ([the web UI](docs/configuration.md#the-web-ui)).
 - **Settings are stored unencrypted** on the board, so anyone holding it can
-  read your Wi-Fi passphrase and node password ([Security](docs/security.md)).
+  read your Wi-Fi passphrase and node password, unless you harden the board
+  with flash encryption, which can't be undone
+  ([Security](docs/security.md#hardening)).
 
 ## Documentation
 
