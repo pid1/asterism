@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""Generates the phrase-bank clips for every phrase in phrases.txt with the
-ElevenLabs text-to-speech API, as 8 kHz mu-law (`ulaw_8000`), one file per
-phrase: <out>/<name>.ulaw (or .wav if the service wraps the audio).
+"""Optional: generates your own phrase-bank clips for every phrase in
+phrases.txt with the ElevenLabs text-to-speech API, using your own account,
+as 8 kHz mu-law (`ulaw_8000`), one file per phrase: <out>/<name>.ulaw (or
+.wav if the service wraps the audio). See docs/announcements.md.
 
-Then pack them:
+Then pack them and write them to your board:
 
-    cargo run -p asterism-plugin-announce --example phrasebank -- build <out> phrases.bin
+    cargo run -p asterism-plugin-announce --example phrasebank -- build <out> target/phrases-elevenlabs.bin
+    flash-phrases target/phrases-elevenlabs.bin
 
-Before committing or distributing any generated audio, check that the
-service's terms allow redistributing it under this project's licence. This
-script only writes into the directory you give it; it never commits
-anything.
+The clips are for your own node, under ElevenLabs' terms for your account.
+Do not commit them to Asterism or redistribute them with it: Asterism ships
+no voice audio. So that they cannot end up in a commit by accident, <out>
+must be outside this repository or under its git-ignored target/ directory
+(for example target/elevenlabs-clips).
 
 The API key is read from the environment variable ELEVENLABS_API_KEY, inside
 this script. It is never taken from the command line (process listings show
@@ -42,6 +45,7 @@ import urllib.request
 from pathlib import Path
 
 WORD_LIST = Path(__file__).resolve().parent.parent / "phrases.txt"
+REPO = Path(__file__).resolve().parents[3]
 API = "https://api.elevenlabs.io/v1/text-to-speech/"
 KEY_ENV = "ELEVENLABS_API_KEY"
 OUTPUT_FORMAT = "ulaw_8000"
@@ -70,6 +74,12 @@ def request(voice: str, model: str, text: str, key: str) -> urllib.request.Reque
     )
 
 
+def out_allowed(out: Path) -> bool:
+    """Outside the repository, or under its git-ignored target/."""
+    out = out.resolve()
+    return not out.is_relative_to(REPO) or out.is_relative_to(REPO / "target")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--voice", required=True)
@@ -80,6 +90,10 @@ def main() -> int:
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
 
+    if not out_allowed(a.out):
+        print(f"--out {a.out} is inside the repository: use target/elevenlabs-clips or a directory "
+              "outside it (generated clips must not be committed)", file=sys.stderr)
+        return 2
     phrases = read_word_list()
     if a.only:
         wanted = {n.strip() for n in a.only.split(",") if n.strip()}

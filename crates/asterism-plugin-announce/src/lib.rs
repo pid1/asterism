@@ -17,10 +17,12 @@
 //! flash still beeps and sends CW. An announcement is either spoken
 //! entirely or sent entirely as tones and CW, never a mix.
 //!
-//! No phrase bank ships with Asterism yet. `phrases.txt` is the word list;
-//! `tools/generate_clips.py` would make the clips with a text-to-speech
-//! service and `cargo run -p asterism-plugin-announce --example phrasebank --
-//! build <dir> <out>` packs them. [`bank::synthetic_bank`] builds a bank of
+//! Asterism ships no phrase bank. `phrases.txt` is the word list; users build
+//! a bank from the AllStarLink sound files of their own ASL3 node
+//! (`firmware/tools/build_phrases.py`) or from their own ElevenLabs clips
+//! (`tools/generate_clips.py`, packed by `cargo run -p
+//! asterism-plugin-announce --example phrasebank -- build <dir> <out>`);
+//! see docs/announcements.md. [`bank::synthetic_bank`] builds a bank of
 //! test tones (not speech) for tests and trials.
 //!
 //! `no_std` + `alloc`. Rendering allocates when an announcement starts

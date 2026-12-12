@@ -57,11 +57,9 @@ Today:
   one they call from (with a rule for nodes behind your own router). An
   optional allowlist limits links to nodes you name.
 - **Announces what it did**: `*70` status and links coming up, going down
-  or failing, as tones and CW (20 WPM), only to the client that asked or the
-  clients on the node by default, and never over anyone talking. Spoken
-  announcements need a phrase bank of recorded words, which is not shipped
-  yet (the phrase-bank partition and `flash-phrases` work; tones and CW
-  verified on an E290).
+  or failing, only to the client that asked or the clients on the node by
+  default, and never over anyone talking. See [Announcements](#announcements)
+  for what you hear.
 - **Keeps credentials out of the firmware.** Wi-Fi and the node password are
   written to the board's flash at install time; the image is the same for
   everyone. (That storage is not encrypted yet.)
@@ -105,12 +103,24 @@ Built but not yet verified on hardware:
 
 Planned:
 
-- **Spoken announcements** from a phrase bank in flash (the format, word
-  list and tools exist; the voice clips do not yet).
 - **Encrypted settings storage**, flash encryption and Secure Boot for
   release builds.
 - **A native onboarding app** for iPhone (Bluetooth onboarding works
   from Chrome or Edge and `ble_onboard.py` today).
+
+## Announcements
+
+Asterism ships no voice audio. By default announcements are **tones and
+CW**. For spoken announcements you build a phrase bank yourself and write it
+to your board with `flash-phrases`:
+
+- **Option A:** the AllStarLink sound files from your own ASL3 node,
+  packed on your machine with `build-phrases --from-asl …`.
+- **Option B:** your own clips from ElevenLabs, made with your own account
+  and API key with `crates/asterism-plugin-announce/tools/generate_clips.py`.
+
+The bank is for your own node: never commit it or redistribute it with
+Asterism. How-to: [docs/announcements.md](docs/announcements.md).
 
 ## What it looks like
 
@@ -200,6 +210,7 @@ See [Installation](docs/installation.md) for the full steps and
 | [Installation](docs/installation.md) | Flashing and provisioning a development build |
 | [Install with your AI agent](docs/agent-install.md) | Step-by-step instructions written for an AI coding agent |
 | [Configuration](docs/configuration.md) | Settings, provisioning, and the current security level |
+| [Announcements](docs/announcements.md) | Tones and CW by default; spoken announcements from your own ASL3 node's sounds or your own ElevenLabs clips |
 | [Bluetooth LE onboarding](docs/ble-onboarding.md) | The GATT profile, pairing, the setup page and the reference client |
 | [Networking](docs/networking.md) | Port forwarding, NAT and what works without it |
 | [Security](docs/security.md) | What the node exposes and what it does not protect yet |
