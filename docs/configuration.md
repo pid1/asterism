@@ -352,6 +352,19 @@ the default port, and then offers to save your answers to
 `firmware/secrets.toml` with mode 600. Without a terminal (in a script) it
 fails with a message naming the missing keys rather than waiting.
 
+The prompts are tested on a pseudo-terminal on macOS and, in CI, on Linux
+(`conformance/tests/selftest/test_provision_prompts.py`):
+- Hidden answers are never echoed.
+- The default port is taken on Enter.
+- A saved file is mode 600 and reads back exactly, including a passphrase
+  with spaces, `#`, quotes and non-ASCII letters.
+- Declining the save writes nothing.
+- Ctrl+C at any prompt leaves no file and no temporary directory behind.
+- A file missing only the passphrase asks only for that.
+
+A real terminal app was not driven by hand, and shell history is
+untouched: the answers are typed at prompts, never on a command line.
+
 ## Provisioning
 
 ```sh
