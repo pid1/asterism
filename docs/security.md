@@ -195,13 +195,20 @@ reports what it would do until you run `harden apply --execute` and type
 the board's MAC to confirm.
 
 ```sh
-harden                                   # the plan, both modes; touches nothing
+harden --board B                         # the plan, both modes; touches nothing
 harden keys                              # flash encryption key + NVS keys, in firmware/hardening.local/
-ASTERISM_OTA_PUBKEY_FILE=~/asterism-ota.pub.pem harden build --mode release
-harden simulate --mode release           # the eFuse steps on a virtual eFuse file
-harden apply --mode release --port P     # prints the exact commands (dry run)
-harden apply --mode release --port P --execute   # does it, after a typed confirmation
+ASTERISM_OTA_PUBKEY_FILE=~/asterism-ota.pub.pem harden build --mode release --board B
+harden simulate --mode release --board B # the eFuse steps on a virtual eFuse file
+harden apply --mode release --board B --port P [--secrets FILE]   # the exact commands (dry run)
+harden apply --mode release --board B --port P [--secrets FILE] --execute   # after a typed confirmation
 ```
+
+`--board` is `generic` (the default), `e290`, `nanit` or `magtag`; it picks
+the chip (the MagTag is an ESP32-S2, the rest ESP32-S3s), the partition
+table, where the bootloader goes and which eFuses the first boot burns (the
+S2 has no USB JTAG, and burns `DIS_BOOT_REMAP` and `DIS_LEGACY_SPI_BOOT`
+where the S3 burns `DIS_DIRECT_BOOT`). `--secrets` names the settings file
+to write, as for `provision` (default `firmware/secrets.toml`).
 
 What it does: burns a flash encryption key generated on your computer into
 `BLOCK_KEY0` (read- and write-protected by the burn), then flashes a
@@ -216,7 +223,7 @@ release images (another board id) and the public development key.
 
 | | Not hardened (default) | Hardened, development mode | Hardened, release mode |
 |---|---|---|---|
-| Settings (Wi-Fi passphrase, node password, test client secret) read from a powered-off board's flash chip | Readable in plain text | Encrypted (NVS keys in the `nvs_keys` partition, flash-encrypted) | Encrypted |
+| Settings (Wi-Fi passphrase, node password, client account secrets) read from a powered-off board's flash chip | Readable in plain text | Encrypted (NVS keys in the `nvs_keys` partition, flash-encrypted) | Encrypted |
 | Settings read with USB and esptool | Readable (`read-flash`) | **Readable**: anyone can flash their own firmware, have the chip encrypt it, and read the settings with it | Not readable: flash cannot be read in Secure Download Mode, and only images encrypted with your key run |
 | Firmware replaced over USB | Yes, anything | Yes, anything (the chip encrypts it) | Only images encrypted with your key (`espsecure encrypt_flash_data` with `flash-encryption-key.bin`); anything else does not boot |
 | Firmware replaced over the network | Signed updates only ([Updates](updates.md)); the override for a logged-in admin | Same, hardened builds signed with your key | Same |
@@ -235,10 +242,14 @@ Secure Boot v2 is not part of hardening yet.
 **Unverified**: `harden apply --execute` has never been run on a board, and
 nobody has yet confirmed on hardware that a hardened board boots, reads
 encrypted settings, takes `provision`, or takes an OTA update. What *was*
-checked: the hardened build compiles and its bootloader fits; every eFuse
-step runs against a virtual eFuse file (`harden simulate`); `provision`
-writes an encrypted image with no plaintext secrets in it. Try it first on
-a board you are prepared to lose.
+checked: the hardened builds compile and their bootloaders fit (the E290,
+generic and Nanit builds for the ESP32-S3; the MagTag's for the ESP32-S2,
+whose bootloader has 0x7000 bytes from 0x1000, so on the S2 it logs nothing:
+`sdkconfig.hardened.esp32s2`); every eFuse step runs
+against a virtual eFuse file for both chips (`harden simulate`); a hardened
+Nanit build holds the owner's update key and not the development key;
+`provision` writes an encrypted image with no plaintext secrets in it. Try
+it first on a board you are prepared to lose.
 
 ## What is not protected yet
 

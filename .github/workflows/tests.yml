@@ -144,4 +144,7 @@ jobs:
         run: |
           devenv shell -- harden simulate --mode release
           devenv shell -- harden simulate --mode development
+          devenv shell -- harden simulate --mode release --board magtag
+          devenv shell -- harden simulate --mode development --board magtag
           devenv shell -- harden plan > /dev/null
+          devenv shell -- harden plan --board magtag > /dev/null
