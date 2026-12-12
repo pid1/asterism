@@ -352,6 +352,8 @@ def cmd_build(args) -> int:
     })
     print(f"harden build: {crate}, {mode} mode (building is safe: nothing touches a board)")
     cargo = ["cargo", "build", "--release", "-p", crate, "--target", f"xtensa-{chip}-espidf"]
+    if args.features:
+        cargo += ["--features", args.features]
     if run(cargo, cwd=FIRMWARE, env=env).returncode != 0:
         raise HardenError("the hardened build failed")
     out = build_dir(args.board, mode)
@@ -577,6 +579,8 @@ def main() -> int:
     ap.add_argument("--board", choices=sorted(BOARDS), default="generic")
     ap.add_argument("--port", default=None, help="apply: the board's serial port (never guessed)")
     ap.add_argument("--execute", action="store_true", help="apply: really do it (asks for confirmation)")
+    ap.add_argument("--features", default=None,
+                    help="build: cargo features for the board crate (for example display, no-auth)")
     ap.add_argument("--secrets", default=None,
                     help="apply: the settings file to write (default firmware/secrets.toml)")
     args = ap.parse_args()

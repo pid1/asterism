@@ -137,6 +137,26 @@ fn build_auth(
     lookup: &Arc<DeviceLookup>,
     own_public: &Arc<OwnPublicIp>,
 ) -> anyhow::Result<(AuthChain, CommandPolicy)> {
+    #[cfg(feature = "no-auth")]
+    {
+        let _ = (cfg, node_number, lookup, own_public);
+        warn!("auth: none (a no-auth build): DenyAll only, every inbound call and link is refused");
+        Ok((
+            AuthChain(vec![Box::new(asterism_core::DenyAll)]),
+            CommandPolicy::default(),
+        ))
+    }
+    #[cfg(not(feature = "no-auth"))]
+    build_auth_chain(cfg, node_number, lookup, own_public)
+}
+
+#[cfg(not(feature = "no-auth"))]
+fn build_auth_chain(
+    cfg: &DeviceConfig,
+    node_number: &str,
+    lookup: &Arc<DeviceLookup>,
+    own_public: &Arc<OwnPublicIp>,
+) -> anyhow::Result<(AuthChain, CommandPolicy)> {
     // Usernames and node numbers only, never secrets.
     info!(
         "auth: asl-public + asl-node (radio, source IP checked, same-NAT rule {}){}; {}",
@@ -232,7 +252,11 @@ impl Running {
             log: log_tx,
             stats: stats.clone(),
             lookup: lookup.clone(),
-            node_auth: Some(asl_node_auth(cfg, &node_number, &lookup, &own_public)),
+            node_auth: if cfg!(feature = "no-auth") {
+                None
+            } else {
+                Some(asl_node_auth(cfg, &node_number, &lookup, &own_public))
+            },
             command_policy,
             config_problems: cfg.access.problems.len() as u32,
             own_public: own_public.clone(),

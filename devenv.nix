@@ -91,6 +91,8 @@ in
       cd "${root}/firmware"
       cargo clippy --workspace --exclude asterism-magtag -- -D warnings
       cargo clippy -p asterism-e290 --features display -- -D warnings
+      # A build with no auth plugin (AUTH-00 on hardware, #8).
+      cargo clippy -p asterism-esp32s3-generic --features no-auth -- -D warnings
       # The MagTag only builds for the ESP32-S2.
       MCU=esp32s2 ESP_IDF_SYS_ROOT_CRATE=asterism-magtag \
         cargo clippy -p asterism-magtag --target xtensa-esp32s2-espidf -- -D warnings
