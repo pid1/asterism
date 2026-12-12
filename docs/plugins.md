@@ -207,7 +207,6 @@ Tools:
 | `… --example phrasebank -- synth <dir>` | Writes synthetic clips (a tone per phrase, not speech), for trying the tools without voice audio |
 | `… --example phrasebank -- info <bank>` | Checks a bank and lists its clips |
 | `build-phrases --from-asl <dir>` | Builds a bank from a copy of your own ASL3 node's sound files (`firmware/tools/build_phrases.py`) |
-| `crates/asterism-plugin-announce/tools/generate_clips.py --voice <id> --out <dir> [--dry-run]` | Optional: your own clips from ElevenLabs (your account, key in `ELEVENLABS_API_KEY` only, never printed; `--out` must be outside the repository or under `target/`). Never commit or redistribute them. See [Announcements](announcements.md) |
 
 ## auth-asl-node: inbound node links
 

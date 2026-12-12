@@ -19,10 +19,7 @@
 //!
 //! Asterism ships no phrase bank. `phrases.txt` is the word list; users build
 //! a bank from the AllStarLink sound files of their own ASL3 node
-//! (`firmware/tools/build_phrases.py`) or from their own ElevenLabs clips
-//! (`tools/generate_clips.py`, packed by `cargo run -p
-//! asterism-plugin-announce --example phrasebank -- build <dir> <out>`);
-//! see docs/announcements.md. [`bank::synthetic_bank`] builds a bank of
+//! (`firmware/tools/build_phrases.py`); see docs/announcements.md. [`bank::synthetic_bank`] builds a bank of
 //! test tones (not speech) for tests and trials.
 //!
 //! `no_std` + `alloc`. Rendering allocates when an announcement starts

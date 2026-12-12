@@ -112,12 +112,9 @@ Planned:
 
 Asterism ships no voice audio. By default announcements are **tones and
 CW**. For spoken announcements you build a phrase bank yourself and write it
-to your board with `flash-phrases`:
-
-- **Option A:** the AllStarLink sound files from your own ASL3 node,
-  packed on your machine with `build-phrases --from-asl …`.
-- **Option B:** your own clips from ElevenLabs, made with your own account
-  and API key with `crates/asterism-plugin-announce/tools/generate_clips.py`.
+from the AllStarLink sound files on your own ASL3 node, packed on your
+machine with `build-phrases --from-asl …`, and write it to your board with
+`flash-phrases`.
 
 The bank is for your own node: never commit it or redistribute it with
 Asterism. How-to: [docs/announcements.md](docs/announcements.md).
@@ -210,7 +207,7 @@ See [Installation](docs/installation.md) for the full steps and
 | [Installation](docs/installation.md) | Flashing and provisioning a development build |
 | [Install with your AI agent](docs/agent-install.md) | Step-by-step instructions written for an AI coding agent |
 | [Configuration](docs/configuration.md) | Settings, provisioning, and the current security level |
-| [Announcements](docs/announcements.md) | Tones and CW by default; spoken announcements from your own ASL3 node's sounds or your own ElevenLabs clips |
+| [Announcements](docs/announcements.md) | Tones and CW by default; spoken announcements from your own ASL3 node's sounds |
 | [Bluetooth LE onboarding](docs/ble-onboarding.md) | The GATT profile, pairing, the setup page and the reference client |
 | [Networking](docs/networking.md) | Port forwarding, NAT and what works without it |
 | [Security](docs/security.md) | What the node exposes and what it does not protect yet |

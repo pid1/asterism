@@ -620,7 +620,7 @@ Who hears them (`announce_mode`, or `audience` on the host):
 recorded words (format in `crates/asterism-plugin-announce/src/bank.rs`, word
 list in `crates/asterism-plugin-announce/phrases.txt`). Asterism ships none;
 you build one from the AllStarLink sounds on your own ASL3 node
-(`build-phrases`) or from your own ElevenLabs clips: see
+(`build-phrases`): see
 [Announcements](announcements.md). On the host point `phrase_bank` at it.
 The boards read it from a raw 256 KiB flash partition labelled `phrases`
 (offset 0x620000), memory-mapped so the clips stay out of RAM; write it with
