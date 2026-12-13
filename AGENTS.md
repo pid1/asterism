@@ -256,3 +256,12 @@ monitor reads its replies. `monitor` holds an advisory lock on the port
 naming the holder, while it or any other process has the port open. Stop the
 monitor first; do not work around the refusal. Put a timeout on every board
 command and treat a timeout as a failure to report.
+
+## Sadr
+
+### Build and test
+- On a Linux host with Nix 2.36.0 and devenv 2.4.0, these run green: `devenv shell -- check`, `tests`, `conformance`, `esp-setup`, `build-firmware e290`, `build-firmware generic`, `check-firmware`, `deny` and `fuzz all 30`. Then `reference/asl3/up` and `conformance-suite` against the local ASL3 VM, which needs /dev/kvm readable by the user. Flashing and hardware tests need a board.
+
+### Toolchain
+- Cargo has no cooldown setting. Date Cargo.lock, firmware/Cargo.lock and fuzz/Cargo.lock with lockage.py, and pin young entries back with `cargo update -p NAME@VERSION --precise OLDER`. When a workflow pins the nixpkgs revision that installs devenv, keep it at the revision that devenv.lock locks, and move the two together.
+- firmware/tools/requirements-ble.txt and requirements-provision.txt pin only the direct pip packages. Their dependencies are not locked and cannot be dated.
