@@ -337,7 +337,8 @@ reserve once.
 | esptool (flashing the MagTag) | 5.7.0 | nixpkgs |
 | esptool (flashing and provisioning without devenv) | 5.7.0 | `firmware/tools/requirements-provision.txt` |
 | bleak (the Bluetooth onboarding reference client, `firmware/tools/ble_onboard.py`) | 3.1.0 | `firmware/tools/requirements-ble.txt` |
-| GitHub Actions | checkout v7.0.1, install-nix-action v32.1.0, cache (and cache/restore, cache/save) v6.1.0, upload-artifact v7.0.2, download-artifact v8.0.2, attest-build-provenance v4.2.2, each by full commit SHA with the version in a comment; semgrep's container image 1.187.0 by digest | `.github/workflows/*.yml` |
+| GitHub Actions | checkout v7.0.1, install-nix-action v32.1.0, cache (and cache/restore, cache/save) v6.1.0, upload-artifact v7.0.2, download-artifact v8.0.2, attest-build-provenance v4.2.2, each by full commit SHA with the version in a comment; semgrep's container image 1.188.0 by digest | `.github/workflows/*.yml` |
+| devenv in CI | 2.4.0, from the nixpkgs revision that `devenv.lock` locks (move the two together) | `nix profile install` in `.github/workflows/*.yml` |
 | nixpkgs | nixpkgs-unstable, locked in `devenv.lock` | `devenv.yaml` |
 | espflash | 4.7.0 | nixpkgs |
 | espup | 0.19.0 | nixpkgs |

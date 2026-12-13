@@ -42,7 +42,7 @@ jobs:
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
 
       - name: Install devenv
-        run: nix profile install nixpkgs#devenv
+        run: nix profile install github:NixOS/nixpkgs/0239e8531fa85b5e6c75eb4bac462c20a9aae230#devenv # devenv 2.4.0, from the nixpkgs that devenv.lock locks
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
