@@ -4,5 +4,5 @@
 # See docs/installation.md. The NVS generator is the same version that
 # `devenv shell -- provision` takes from ESP-IDF v5.5.6's Python environment.
 # Both are listed in docs/development.md's pinned versions.
-esp-idf-nvs-partition-gen==0.1.9
-esptool==5.6.0
+esp-idf-nvs-partition-gen==0.4.0
+esptool==5.7.0

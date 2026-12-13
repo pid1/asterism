@@ -17,13 +17,13 @@ sign = []
 
 [dependencies]
 # Ed25519 signature checks: BSD-3-Clause, no_std, no allocator needed.
-# 3.0: curve25519-dalek 5.1, clear of RUSTSEC-2026-0620. Its sha2 0.11 is
-# internal to it; image hashes use sha2 0.10, shared with asterism-core.
+# 3.0: curve25519-dalek 5.1, clear of RUSTSEC-2026-0620. Image hashes use
+# the same sha2 0.11, shared with asterism-core.
 ed25519-dalek = { version = "=3.0.0", default-features = false }
-sha2 = { version = "0.10", default-features = false }
+sha2 = { version = "0.11", default-features = false }
 
 [dev-dependencies]
 # The integration tests sign packages.
 asterism-plugin-ota = { path = ".", features = ["sign"] }
 proptest = "1"
-sha2 = { version = "0.10", default-features = false }
+sha2 = { version = "0.11", default-features = false }

@@ -333,10 +333,10 @@ reserve once.
 | esp-idf-sys | 0.39.0 | `firmware/Cargo.toml` |
 | embuild | 0.33.7 | `firmware/Cargo.toml` |
 | ed25519-dalek (update signatures) | 3.0.0 | `crates/asterism-plugin-ota/Cargo.toml` |
-| esp-idf-nvs-partition-gen (used by `provision`) | 0.1.9 | ESP-IDF v5.5.6's Python environment in `firmware/.embuild`; `firmware/tools/requirements-provision.txt` for use without devenv |
+| esp-idf-nvs-partition-gen (used by `provision`) | 0.4.0 | ESP-IDF v5.5.6's Python environment in `firmware/.embuild`; `firmware/tools/requirements-provision.txt` for use without devenv |
 | esptool (flashing the MagTag) | 5.7.0 | nixpkgs |
-| esptool (flashing and provisioning without devenv) | 5.6.0 | `firmware/tools/requirements-provision.txt` |
-| bleak (the Bluetooth onboarding reference client, `firmware/tools/ble_onboard.py`) | 0.22.3 | `firmware/tools/requirements-ble.txt` |
+| esptool (flashing and provisioning without devenv) | 5.7.0 | `firmware/tools/requirements-provision.txt` |
+| bleak (the Bluetooth onboarding reference client, `firmware/tools/ble_onboard.py`) | 3.1.0 | `firmware/tools/requirements-ble.txt` |
 | GitHub Actions | checkout v7.0.1, install-nix-action v32.1.0, cache (and cache/restore, cache/save) v6.1.0, upload-artifact v7.0.2, download-artifact v8.0.2, attest-build-provenance v4.2.2, each by full commit SHA with the version in a comment; semgrep's container image 1.187.0 by digest | `.github/workflows/*.yml` |
 | nixpkgs | nixpkgs-unstable, locked in `devenv.lock` | `devenv.yaml` |
 | espflash | 4.7.0 | nixpkgs |
