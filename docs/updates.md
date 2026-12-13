@@ -188,7 +188,7 @@ Automatic updates and `ota_url` never replace a pending update.
 
 The `otadata` partition holds two entries, one per flash sector. Each
 carries a sequence number, which names a slot (`(seq - 1) % 2`: odd for
-`ota_0`, even for `ota_1`), and a state. ESP-IDF v5.5.5 with
+`ota_0`, even for `ota_1`), and a state. ESP-IDF v5.5.6 with
 `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` (in the bootloader `build-firmware`
 makes and `flash` writes) does this:
 

@@ -11,9 +11,13 @@ build-std = ["std", "panic_abort"]
 
 [env]
 MCU = "esp32s3"
-# The ESP-IDF that embuild downloads and builds. v5.5.5 is esp-idf-sys 0.39's
-# default; v6.x would switch libc to picolibc and need `--cfg espidf_picolibc`.
-ESP_IDF_VERSION = "v5.5.5"
+# ldproxy logs "Running ldproxy" at info level, and rustc 1.100 reports any
+# linker stderr as a warning (linker_messages). Its warnings still show.
+LDPROXY_LOG = "warn"
+# The ESP-IDF that embuild downloads and builds: the newest v5.5 patch release
+# (esp-idf-sys 0.39 defaults to v5.5.5); v6.x would switch libc to picolibc
+# and need `--cfg espidf_picolibc`.
+ESP_IDF_VERSION = "v5.5.6"
 # ESP-IDF and its tools go in firmware/.embuild (gitignored), never ~/.espressif.
 ESP_IDF_TOOLS_INSTALL_DIR = "workspace"
 # The workspace is virtual, so name the crate whose metadata esp-idf-sys reads.

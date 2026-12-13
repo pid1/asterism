@@ -75,7 +75,7 @@ MODES = ("release", "development")
 KEY_BLOCK = "BLOCK_KEY0"
 
 # What the hardened bootloader (first boot) and app burn, per chip and
-# mode, from ESP-IDF v5.5.5's flash_encrypt.c and
+# mode, from ESP-IDF v5.5.6's flash_encrypt.c and
 # flash_encryption_secure_features.c (esp32s3/ and esp32s2/) with the
 # settings in sdkconfig.hardened*. Names are espefuse's (ESP-IDF's
 # HARD_DIS_JTAG is espefuse's DIS_PAD_JTAG on the S3; the S2 has no USB
@@ -381,7 +381,10 @@ def cmd_build(args) -> int:
 
 
 def generated_sdkconfig(out: Path) -> Path:
-    found = sorted(out.glob("build/esp-idf-sys-*/out/sdkconfig"), key=lambda p: p.stat().st_mtime)
+    # Build script output: build/<crate>-<hash>/out with Xtensa Rust 1.97,
+    # build/<crate>/<hash>/out with 1.100.
+    found = [*out.glob("build/esp-idf-sys-*/out/sdkconfig"), *out.glob("build/esp-idf-sys/*/out/sdkconfig")]
+    found.sort(key=lambda p: p.stat().st_mtime)
     if not found:
         raise HardenError(f"no generated sdkconfig under {out}")
     return found[-1]

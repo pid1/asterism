@@ -47,7 +47,7 @@ in
     cargo-deny
     # pytest for conformance/ (see its pyproject.toml), pyserial for the
     # serial monitor.
-    (python312.withPackages (ps: [ ps.pytest ps.pytest-asyncio ps.pyserial ]))
+    (python315.withPackages (ps: [ ps.pytest ps.pytest-asyncio ps.pyserial ]))
     qemu
     cdrtools # mkisofs, for the reference VM's cloud-init seed
     tcpdump
@@ -65,7 +65,7 @@ in
     # One-time: the Xtensa Rust toolchain for the ESP32-S3. `--std` skips the
     # bare-metal GCC; std builds use the GCC that ESP-IDF installs.
     esp-setup.exec = ''
-      espup install --targets esp32s3,esp32s2 --std --toolchain-version 1.97.0.0 \
+      espup install --targets esp32s3,esp32s2 --std --toolchain-version 1.100.0.0 \
         --export-file "${root}/.devenv/export-esp.sh" "$@"
       echo "✓ Xtensa toolchain installed in ''${RUSTUP_HOME:-$HOME/.rustup}/toolchains/esp"
     '';

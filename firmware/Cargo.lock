@@ -161,7 +161,9 @@ dependencies = [
  "asterism-plugin-lookup-asl-dns",
  "asterism-plugin-reg-asl-http",
  "asterism-txqueue",
+ "esp-idf-hal",
  "esp-idf-svc",
+ "esp-idf-sys",
  "log",
 ]
 
