@@ -50,7 +50,7 @@ fn main() -> anyhow::Result<()> {
     esp_idf_svc::log::EspLogger::initialize_default();
 
     info!("Asterism {} on {}", env!("CARGO_PKG_VERSION"), board::NAME);
-    boot_record::running();
+    let record = boot_record::running();
     // First: notes whether this image is a new, unconfirmed update.
     let boot = BootCheck::start();
     sysinfo::log_boot_report();
@@ -94,10 +94,12 @@ fn main() -> anyhow::Result<()> {
         let why = format!("{problem}; set it up over USB (`provision`)");
         error!("config: {why}");
         status.phase(Phase::NotSetUp);
+        record.log();
         idle(&why);
     }
     status.phase(Phase::Joining);
     usb_settle();
+    record.log();
     let (ssid, pass) = (
         cfg.wifi_ssid.as_deref().unwrap_or_default(),
         cfg.wifi_pass.as_deref().unwrap_or_default(),

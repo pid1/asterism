@@ -16,6 +16,10 @@ fn main() {
         "esp_psram_chip_init",
         "esp_psram_init",
         "esp_psram_extram_test",
+        "esp_brownout_init",
+        "esp_usb_console_init",
+        "esp_rom_software_reset_system",
+        "esp_restart_noos",
         "esp_panic_handler",
     ] {
         println!("cargo:rustc-link-arg-bins=-Wl,--wrap={f}");
