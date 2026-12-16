@@ -40,11 +40,14 @@ void bootloader_after_init(void)
     ESP_LOGE(TAG, "the last start died in step %u (%s), %u in a row; reset reason %u, notes %u",
              (unsigned)s->step, step_name(s->step), (unsigned)r->early_failures + 1,
              (unsigned)esp_rom_get_reset_reason(0), (unsigned)s->notes);
-    if (s->panicked) {
+    if (s->panicked == BOOT_END_RESTART) {
+        ESP_LOGE(TAG, "restarted by %s, called from 0x%08x; RTC interrupts 0x%08x, brownout 0x%08x",
+                 s->text, (unsigned)s->pc, (unsigned)s->cause, (unsigned)s->vaddr);
+    } else if (s->panicked) {
         /* Always ended with a 0 by the recorder; ROM printf has no "%.*s". */
         ESP_LOGE(TAG, "panic: %s; pc 0x%08x cause %u vaddr 0x%08x", s->text, (unsigned)s->pc,
                  (unsigned)s->cause, (unsigned)s->vaddr);
     } else {
-        ESP_LOGE(TAG, "no panic was recorded (a watchdog, a power dip, or the chip hung)");
+        ESP_LOGE(TAG, "no panic was recorded or restart call was recorded (a watchdog, a power dip, or the chip hung)");
     }
 }

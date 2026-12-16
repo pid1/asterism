@@ -10,9 +10,12 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "boot_record.h"
+#include "esp_attr.h"
 #include "esp_err.h"
 #include "esp_private/panic_internal.h"
 #include "esp_rom_sys.h"
+#include "soc/rtc_cntl_reg.h"
+#include "soc/soc.h"
 #include "xtensa_context.h"
 
 extern char *g_panic_abort_details;
@@ -132,13 +135,84 @@ bool __wrap_esp_psram_extram_test(void)
     return ok;
 }
 
+static void note(uint32_t notes)
+{
+    if (s_record) {
+        s_record->now.notes |= notes;
+        save(s_record);
+    }
+}
+
+void __real_esp_brownout_init(void);
+void __wrap_esp_brownout_init(void)
+{
+    uint32_t n = BOOT_NOTE_BROWNOUT_ARMING;
+    if (REG_READ(RTC_CNTL_INT_RAW_REG) & RTC_CNTL_BROWN_OUT_INT_RAW) {
+        n |= BOOT_NOTE_BROWNOUT_PENDING;
+    }
+    if (REG_READ(RTC_CNTL_BROWN_OUT_REG) & RTC_CNTL_BROWN_OUT_DET) {
+        n |= BOOT_NOTE_BROWNOUT_LOW;
+    }
+    note(n);
+    __real_esp_brownout_init(); /* its interrupt can restart the chip in here */
+    note(BOOT_NOTE_BROWNOUT_ARMED);
+}
+
+esp_err_t __real_esp_usb_console_init(void);
+esp_err_t __wrap_esp_usb_console_init(void)
+{
+    note(BOOT_NOTE_USB_STARTING);
+    esp_err_t e = __real_esp_usb_console_init();
+    note(BOOT_NOTE_USB_STARTED);
+    return e;
+}
+
+/* The two functions that restart the chip without a panic. A panic ends in
+ * the second as well, after it was recorded: the first reason stays. */
+static void restarting(const char *what, uint32_t caller)
+{
+    boot_record_t *r = s_record;
+    if (!r || !boot_record_valid(r) || r->now.step == BOOT_STEP_RUNNING ||
+        r->now.panicked != BOOT_END_UNKNOWN) {
+        return;
+    }
+    boot_start_t *s = &r->now;
+    s->panicked = BOOT_END_RESTART;
+    /* A windowed-call return address: its top two bits are not the PC's. */
+    s->pc = (caller & 0x3fffffffu) | 0x40000000u;
+    s->cause = REG_READ(RTC_CNTL_INT_RAW_REG);
+    s->vaddr = REG_READ(RTC_CNTL_BROWN_OUT_REG);
+    size_t i = 0;
+    for (; i < sizeof(s->text) - 1 && what[i]; i++) {
+        s->text[i] = what[i];
+    }
+    s->text[i] = 0;
+    save(r);
+}
+
+void __real_esp_rom_software_reset_system(void);
+void __wrap_esp_rom_software_reset_system(void)
+{
+    static DRAM_ATTR const char what[] = "software_reset_system";
+    restarting(what, (uint32_t)__builtin_return_address(0));
+    __real_esp_rom_software_reset_system();
+}
+
+void __real_esp_restart_noos(void) __attribute__((noreturn));
+void __wrap_esp_restart_noos(void)
+{
+    static DRAM_ATTR const char what[] = "esp_restart_noos";
+    restarting(what, (uint32_t)__builtin_return_address(0));
+    __real_esp_restart_noos();
+}
+
 void __real_esp_panic_handler(panic_info_t *info);
 void __wrap_esp_panic_handler(panic_info_t *info)
 {
     boot_record_t *r = s_record;
     if (r && boot_record_valid(r) && r->now.step != BOOT_STEP_RUNNING) {
         boot_start_t *s = &r->now;
-        s->panicked = 1;
+        s->panicked = BOOT_END_PANIC;
         s->pc = (uint32_t)info->addr;
         const char *why = g_panic_abort ? g_panic_abort_details : info->reason;
         if (!g_panic_abort && info->frame) {

@@ -31,16 +31,28 @@ enum {
 /* Results noted along the way (flags). */
 #define BOOT_NOTE_PSRAM_CHIP_FAILED 1u
 #define BOOT_NOTE_PSRAM_TEST_FAILED 2u
+#define BOOT_NOTE_BROWNOUT_ARMING 4u  /* setting up the brownout detector */
+#define BOOT_NOTE_BROWNOUT_ARMED 8u   /* it returned */
+#define BOOT_NOTE_USB_STARTING 16u    /* setting up the USB console */
+#define BOOT_NOTE_USB_STARTED 32u     /* it returned */
+/* The brownout detector as the last start left it, before it is set up. */
+#define BOOT_NOTE_BROWNOUT_PENDING 64u /* its interrupt was already raised */
+#define BOOT_NOTE_BROWNOUT_LOW 128u    /* it already said "low" */
+
+/* Values of `panicked`. */
+#define BOOT_END_UNKNOWN 0u
+#define BOOT_END_PANIC 1u
+#define BOOT_END_RESTART 2u /* a restart function was called, without a panic */
 
 typedef struct {
     uint32_t step;       /* the last step begun */
     uint32_t notes;      /* BOOT_NOTE_* */
     uint32_t reset;      /* what ended this start: the next start's reset reason (ROM numbering) */
-    uint32_t panicked;   /* 1: the fields below are from ESP-IDF's panic handler */
-    uint32_t pc;
-    uint32_t cause;      /* EXCCAUSE (exceptions only) */
-    uint32_t vaddr;      /* EXCVADDR (exceptions only) */
-    char text[40];       /* the panic's reason, cut to fit */
+    uint32_t panicked;   /* BOOT_END_*: where the fields below come from */
+    uint32_t pc;         /* of the panic, or the restart function's caller */
+    uint32_t cause;      /* panic: EXCCAUSE. Restart: RTC_CNTL_INT_RAW_REG */
+    uint32_t vaddr;      /* panic: EXCVADDR. Restart: RTC_CNTL_BROWN_OUT_REG */
+    char text[40];       /* the panic's reason, or the restart function */
 } boot_start_t;
 
 typedef struct {

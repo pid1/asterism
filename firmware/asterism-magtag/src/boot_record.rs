@@ -58,6 +58,13 @@ pub fn running() {
             .take_while(|b| (0x20..0x7f).contains(*b))
             .map(|b| *b as char)
             .collect();
+        if last.panicked == 2 {
+            warn!(
+                "startup record: restarted by {text}, called from {:#010x}; RTC interrupts {:#010x}, brownout {:#010x}",
+                last.pc, last.cause, last.vaddr
+            );
+            return;
+        }
         warn!(
             "startup record: panic: {text}; pc {:#010x} cause {} vaddr {:#010x}",
             last.pc, last.cause, last.vaddr
