@@ -21,6 +21,10 @@ let
     if [ "$board" = magtag ]; then
       chip=esp32s2; flash_size=4mb; partitions=partitions-4mb.csv
       export MCU=esp32s2 ESP_IDF_SYS_ROOT_CRATE=asterism-magtag
+      # The bootloader half of the startup recorder: esp-idf-sys copies it
+      # into the ESP-IDF project it builds.
+      export ESP_IDF_GLOB_MAGTAG_BASE="${root}/firmware/asterism-magtag/idf"
+      export ESP_IDF_GLOB_MAGTAG_FILES="bootloader_components/**/*.*"
     fi
     target="xtensa-$chip-espidf"
   '';
@@ -95,6 +99,8 @@ in
       cargo clippy -p asterism-esp32s3-generic --features no-auth -- -D warnings
       # The MagTag only builds for the ESP32-S2.
       MCU=esp32s2 ESP_IDF_SYS_ROOT_CRATE=asterism-magtag \
+        ESP_IDF_GLOB_MAGTAG_BASE="${root}/firmware/asterism-magtag/idf" \
+        ESP_IDF_GLOB_MAGTAG_FILES="bootloader_components/**/*.*" \
         cargo clippy -p asterism-magtag --target xtensa-esp32s2-espidf -- -D warnings
       echo "✓ firmware clippy passed"
     '';
