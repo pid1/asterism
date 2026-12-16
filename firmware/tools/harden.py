@@ -350,6 +350,12 @@ def cmd_build(args) -> int:
         "MCU": chip,
         "ESP_IDF_SYS_ROOT_CRATE": crate,
     })
+    if args.board == "magtag":
+        # The bootloader half of its startup recorder, as in devenv.nix.
+        env.update({
+            "ESP_IDF_GLOB_MAGTAG_BASE": str(FIRMWARE / "asterism-magtag" / "idf"),
+            "ESP_IDF_GLOB_MAGTAG_FILES": "bootloader_components/**/*.*",
+        })
     print(f"harden build: {crate}, {mode} mode (building is safe: nothing touches a board)")
     cargo = ["cargo", "build", "--release", "-p", crate, "--target", f"xtensa-{chip}-espidf"]
     if args.features:

@@ -1,0 +1,6 @@
+# In internal RAM: the steps run before the flash cache is set up, and the
+# panic handler may run while it is off.
+[mapping:boot_recorder]
+archive: libboot_recorder.a
+entries:
+    * (noflash)

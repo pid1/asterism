@@ -56,6 +56,34 @@ waits until 4 s after boot before joining Wi-Fi. With that wait the
 console has stayed up after a chip reset, a software restart and a
 watchdog reset. Transmit power made no difference.
 
+### If it restarts over and over
+
+Once (2026-12-16), after a flash, a MagTag restarted about twice a second
+and never reached the network. **Press Reset, or unplug it and plug it back
+in**: that board then started normally, with the same firmware. The cause is
+not known.
+
+Nothing the S2 prints before its USB console starts can be seen, so the
+firmware keeps a small startup record in memory that survives a restart
+(not a power cut or the Reset button). **Before you press Reset**, save what
+the bootloader prints about it:
+
+```sh
+monitor --seconds 10 --log magtag-restarts.log
+grep boot_report magtag-restarts.log
+```
+
+It names the step the last start died in (clocks, flash, PSRAM detection,
+mapping or test, system start), how many died in a row, the reset reason, and
+the panic, if there was one. A start that succeeds after such failures logs
+the same as `startup record: ...`. Please add the lines to an issue.
+
+The record is kept by `firmware/asterism-magtag/idf`: a bootloader hook that
+prints it, and a component the linker puts in front of ESP-IDF's early
+startup calls. A network update does not replace the bootloader, so a board
+first flashed before this was added only has the log line until it is
+flashed over USB.
+
 ## Installing
 
 The MagTag ships with CircuitPython. **Back up first**: copy the

@@ -18,6 +18,7 @@
 
 mod audio;
 mod board;
+mod boot_record;
 mod il0373;
 mod pixels;
 mod status;
@@ -49,6 +50,7 @@ fn main() -> anyhow::Result<()> {
     esp_idf_svc::log::EspLogger::initialize_default();
 
     info!("Asterism {} on {}", env!("CARGO_PKG_VERSION"), board::NAME);
+    boot_record::running();
     // First: notes whether this image is a new, unconfirmed update.
     let boot = BootCheck::start();
     sysinfo::log_boot_report();
