@@ -95,7 +95,7 @@
     {
       "id": "links",
       "title": "Links with the usual commands",
-      "line": "Connect and disconnect with the DTMF commands you know, like `*3` and `*1`, and accept links from other nodes.",
+      "line": "Connect and disconnect with the DTMF commands you know, like `*3` and `*1`, accept links from other nodes, and keep one link that comes back by itself.",
       "icon": "link",
       "section": "node",
       "size": "feature",

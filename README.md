@@ -40,7 +40,8 @@ is an independent project, not part of or endorsed by AllStarLink, Inc.
   bridge of up to eight connections.
 - **Links to other nodes** with the usual DTMF commands (`*1`, `*2`, `*3`,
   `*70`, `*76`), and accepts links from them. An optional allowlist limits
-  links to nodes you name.
+  links to nodes you name, and a startup link brings one back by itself after
+  a restart or a dropped connection.
 - **Announces what happened** (status, links up or down) with tones and CW,
   or with speech built from the sound files of your own ASL3 node.
 - **Is set up over USB or Bluetooth**, with a web page on your local network

@@ -124,6 +124,8 @@ pub struct NodeSetup {
     /// Unusable access settings found at start (logged already), for the
     /// status snapshot.
     pub config_problems: u32,
+    /// The node to link to by itself.
+    pub startup_link: Option<asterism_device_config::StartupLink>,
     /// This node's public address as the registration server saw it (for
     /// noting same-NAT links in the log).
     pub own_public: Arc<OwnPublicIp>,
@@ -670,6 +672,9 @@ fn run(setup: NodeSetup, socket: Arc<UdpSocket>, sender: Sender) -> io::Result<(
     };
     node.set_lookup(Box::new(setup.lookup.clone()));
     node.set_config_problems(setup.config_problems);
+    if let Some(s) = setup.startup_link {
+        node.set_startup_link(&s.node, s.role);
+    }
     if let Some((config, voice)) = setup.announcer {
         node.set_announcer(config, voice);
     }

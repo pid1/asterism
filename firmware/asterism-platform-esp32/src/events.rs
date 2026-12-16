@@ -74,6 +74,14 @@ pub fn describe(e: &Event) -> String {
             peer,
             role,
         } => format!("link {leg} to node {node} at {peer} role={role:?}: connecting"),
+        Event::StartupLinkFailed {
+            node,
+            reason,
+            retry_ms,
+        } => format!(
+            "startup link to node {node}: {reason}; trying again in {} s",
+            retry_ms / 1000
+        ),
         Event::DtmfCommand {
             leg,
             digits,

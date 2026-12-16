@@ -13,7 +13,7 @@ use core::fmt;
 
 use asterism_core::announce::Audience;
 use asterism_core::lookup::{parse_node_table, StaticLookup, TableError};
-use asterism_device_config::{AccessConfig, AccessProblem, Store};
+use asterism_device_config::{AccessConfig, AccessProblem, StartupLink, StartupLinkProblem, Store};
 use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs, NvsDefault};
 use esp_idf_svc::sys::{EspError, ESP_ERR_NVS_NOT_FOUND};
 
@@ -47,6 +47,10 @@ pub struct DeviceConfig {
     /// start with it). Never holds a value. Other unusable access settings
     /// are in `access.problems`, and the node runs without them.
     pub access_error: Option<AccessProblem>,
+    /// The node to link to by itself, if set and usable.
+    pub startup_link: Option<StartupLink>,
+    /// An unusable startup link: the node runs without one.
+    pub startup_problem: Option<StartupLinkProblem>,
     /// Add a local echo leg (test only).
     pub echo_test: bool,
     /// `nodes`: static node table, consulted before DNS (owner's own nodes
@@ -81,6 +85,7 @@ impl fmt::Debug for DeviceConfig {
             .field("iax_port", &self.iax_port)
             .field("callsign", &set(&self.callsign))
             .field("access", &self.access)
+            .field("startup_link", &self.startup_link)
             .field("echo_test", &self.echo_test)
             .field(
                 "nodes",
@@ -175,17 +180,28 @@ impl DeviceConfig {
             },
             None => (StaticLookup::new(), None),
         };
+        let node_number = s("node_number")?.filter(|v| !v.is_empty());
+        let (startup_link, startup_problem) = match StartupLink::read(
+            &NvsStore(&nvs),
+            node_number.as_deref(),
+            access.link_allowlist.as_deref(),
+        )? {
+            Ok(l) => (l, None),
+            Err(p) => (None, Some(p)),
+        };
         let mode = s("announce_mode")?.filter(|v| !v.is_empty());
         let audience = mode.as_deref().map(Audience::parse);
         Ok(DeviceConfig {
             wifi_ssid: s("wifi_ssid")?.filter(|v| !v.is_empty()),
             wifi_pass: s("wifi_pass")?,
-            node_number: s("node_number")?.filter(|v| !v.is_empty()),
+            node_number,
             node_password: s("node_password")?.filter(|v| !v.is_empty()),
             iax_port: nvs.get_u16("iax_port")?.unwrap_or(DEFAULT_IAX_PORT),
             callsign: s("callsign")?.filter(|v| !v.is_empty()),
             access,
             access_error,
+            startup_link,
+            startup_problem,
             echo_test: nvs.get_u8("echo_test")?.unwrap_or(0) != 0,
             nodes,
             nodes_error,

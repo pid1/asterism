@@ -98,6 +98,17 @@ pub struct Jitter {
     pub dropped: u32,
 }
 
+/// The link the node keeps by itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartupLink {
+    /// Node number.
+    pub node: String,
+    /// Transceive (`true`) or monitor only.
+    pub transceive: bool,
+    /// A command stopped it until the next restart.
+    pub stopped: bool,
+}
+
 /// Everything on the status page.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct StatusView {
@@ -115,6 +126,8 @@ pub struct StatusView {
     pub links: Vec<Link>,
     /// Node numbers of links still being set up.
     pub connecting: Vec<String>,
+    /// The startup link, if one is set.
+    pub startup_link: Option<StartupLink>,
     /// The node's counters; `None` until it has published a snapshot.
     pub counters: Option<NodeCounters>,
     /// Settings the node could not use at start (disabled accounts,
@@ -159,6 +172,11 @@ impl StatusView {
         links.sort_by(|a, b| a.name.cmp(&b.name));
         self.links = links;
         self.connecting = snapshot.connecting.iter().map(|(_, n)| n.clone()).collect();
+        self.startup_link = snapshot.startup_link.as_ref().map(|s| StartupLink {
+            node: s.node.clone(),
+            transceive: s.role == LegRole::Transceive,
+            stopped: s.stopped,
+        });
         self.counters = Some(snapshot.counters);
         self.config_problems = self
             .config_problems
@@ -190,6 +208,13 @@ impl StatusView {
                 None => out.push_str("null"),
             }
             out.push(',');
+        }
+        fn mode(transceive: bool) -> &'static str {
+            if transceive {
+                "transceive"
+            } else {
+                "monitor"
+            }
         }
         let mut o = String::with_capacity(1024);
         o.push('{');
@@ -231,15 +256,7 @@ impl StatusView {
                     LinkKind::Local => "local",
                 }),
             );
-            text(
-                &mut o,
-                "mode",
-                Some(if l.transceive {
-                    "transceive"
-                } else {
-                    "monitor"
-                }),
-            );
+            text(&mut o, "mode", Some(mode(l.transceive)));
             let _ = write!(
                 o,
                 "\"receiving\":{},\"sending\":{}}}",
@@ -253,7 +270,17 @@ impl StatusView {
             }
             write_string(&mut o, n);
         }
-        o.push_str("]}\n");
+        o.push_str("],\"startup_link\":");
+        match &self.startup_link {
+            None => o.push_str("null"),
+            Some(s) => {
+                o.push('{');
+                text(&mut o, "node", Some(&s.node));
+                text(&mut o, "mode", Some(mode(s.transceive)));
+                let _ = write!(o, "\"stopped\":{}}}", s.stopped);
+            }
+        }
+        o.push_str("}\n");
         o
     }
 }
@@ -289,7 +316,7 @@ mod tests {
 
     #[test]
     fn an_idle_node_has_no_links() {
-        let node = asterism_core::Node::new(
+        let mut node = asterism_core::Node::new(
             asterism_core::NodeConfig {
                 node_number: "123456".into(),
                 ..asterism_core::NodeConfig::default()
@@ -302,5 +329,16 @@ mod tests {
         assert!(v.links.is_empty());
         assert_eq!(v.node_number.as_deref(), Some("123456"));
         assert_eq!(v.counters.unwrap().datagrams, 0);
+        let json = v.to_json("b", "v", false, false);
+        assert!(json.ends_with("\"startup_link\":null}\n"), "{json}");
+        assert!(node.set_startup_link("654321", LegRole::MonitorOnly));
+        let v = StatusView::default().with_snapshot(&node.snapshot());
+        let json = v.to_json("b", "v", false, false);
+        assert!(
+            json.contains(
+                "\"startup_link\":{\"node\":\"654321\",\"mode\":\"monitor\",\"stopped\":false}}"
+            ),
+            "{json}"
+        );
     }
 }

@@ -8,7 +8,9 @@ use asterism_plugin_webui::links::LinkError;
 use asterism_plugin_webui::password::{Kdf, SoftKdf};
 use asterism_plugin_webui::session::{IDLE_MS, MAX_SESSIONS};
 use asterism_plugin_webui::settings::{SecretState, Settings, Value, Write};
-use asterism_plugin_webui::status::{Jitter, Link, LinkKind, Registration, StatusView};
+use asterism_plugin_webui::status::{
+    Jitter, Link, LinkKind, Registration, StartupLink, StatusView,
+};
 use asterism_plugin_webui::{
     Backend, Method, Request, Response, StoreError, UiConfig, WebUi, LOGIN_COOKIE, SESSION_COOKIE,
 };
@@ -103,6 +105,11 @@ impl Backend for Fake {
                 }),
             }],
             connecting: vec![],
+            startup_link: Some(StartupLink {
+                node: "654321".into(),
+                transceive: false,
+                stopped: true,
+            }),
             counters: Some(Default::default()),
             config_problems: 2,
             refusing_new: true,
@@ -322,6 +329,7 @@ fn status_page_is_open_and_shows_state_with_words() {
     assert!(t.contains("Not taking new calls or links:</strong> a firmware update is in progress."));
     assert!(t.contains("href=\"/settings\""));
     assert!(t.contains("transceive"));
+    assert!(t.contains("Startup link: 654321, monitor only. Stopped until the next restart."));
     assert!(t.contains("Log in"));
     assert!(t.contains("/app.js"));
     let live = br.get(&mut ui, &mut b, "/status/live");

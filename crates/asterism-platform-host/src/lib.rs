@@ -46,6 +46,7 @@ use asterism_core::{
     Auth, AuthChain, AuthDecision, AuthTicket, DenyAll, Event, InboundCall, LegId, LegKind,
     LegRole, Node, NodeConfig, Secret, Transmit,
 };
+use asterism_device_config::StartupLink;
 use asterism_plugin_auth_asl_node::{AslNodeAuth, AslNodeConfig, OwnPublicIp, Verdict};
 use asterism_plugin_auth_asl_public::{self as asl_public, AslPublicAuth};
 use asterism_plugin_auth_iaxclient::{ClientEntry, IaxClientAuth};
@@ -262,6 +263,12 @@ pub struct HostConfig {
     /// Static node table: node number to `"host:port"`.
     #[serde(default)]
     pub nodes: BTreeMap<String, String>,
+    /// Node this one links to by itself (as the board's `startup_link`).
+    #[serde(default)]
+    pub startup_link: Option<String>,
+    /// `"monitor"` (default) or `"transceive"`.
+    #[serde(default)]
+    pub startup_link_mode: Option<String>,
     /// Settings for `auth` `"asl-node"`.
     #[serde(default)]
     pub asl_node: AslNodeSettings,
@@ -295,6 +302,7 @@ impl HostConfig {
             return Err("[[client]] entries need auth to include \"iaxclient\"".into());
         }
         cfg.node_table()?;
+        cfg.startup()?;
         for n in cfg
             .asl_node
             .deny
@@ -310,6 +318,17 @@ impl HostConfig {
             r.check(cfg.node, cfg.port.max(1))?;
         }
         Ok(cfg)
+    }
+
+    /// The startup link, checked as the board checks it.
+    pub fn startup(&self) -> Result<Option<StartupLink>, String> {
+        StartupLink::check(
+            self.startup_link.as_deref(),
+            self.startup_link_mode.as_deref(),
+            Some(&self.node.to_string()),
+            None,
+        )
+        .map_err(|p| p.to_string())
     }
 
     /// The `[nodes]` table as a [`StaticLookup`].
@@ -669,6 +688,14 @@ pub fn describe(e: &Event) -> String {
             peer,
             role,
         } => format!("link {leg} to node {node} at {peer} role={role:?}: connecting"),
+        Event::StartupLinkFailed {
+            node,
+            reason,
+            retry_ms,
+        } => format!(
+            "startup link to node {node}: {reason}; trying again in {} s",
+            retry_ms / 1000
+        ),
         Event::DtmfCommand {
             leg,
             digits,
@@ -797,6 +824,12 @@ impl Host {
         let mut node = Node::new(node_cfg, auth, TokenKey::new(key), node_seed);
         node.set_lookup(Box::new(lookup.clone()));
         announce::install(&mut node, &cfg.announce, opts.log);
+        if let Some(s) = cfg
+            .startup()
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?
+        {
+            node.set_startup_link(&s.node, s.role);
+        }
         let echo = if opts.echo {
             let leg = node
                 .add_local_leg()

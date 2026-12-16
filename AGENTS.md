@@ -87,7 +87,8 @@ provisioned, with the inbound node lists and accounts read and checked by
 by AllStarLink DNS (TXT over UDP on an `asl-dns` thread, codec in
 `asterism-plugin-lookup-asl-dns::wire`); DTMF link commands from legs with
 `may_command`, and the same commands from the web UI's admin (`control.rs`). Device settings are provisioning keys (`[[client]]` tables,
-`inbound_allow`, `inbound_deny`, `link_allowlist`, `nodes`, `dns_domain`,
+`inbound_allow`, `inbound_deny`, `link_allowlist`, `startup_link`,
+`startup_link_mode`, `nodes`, `dns_domain`,
 `allow_same_nat`, `announce`, `announce_mode`; see docs/configuration.md).
 Announcements (`asterism-plugin-announce`, cargo feature `announce`, on in
 `asterism-host` and both boards) are tones and CW unless the user builds a
