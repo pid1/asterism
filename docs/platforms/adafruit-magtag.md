@@ -60,7 +60,7 @@ watchdog reset. Transmit power made no difference.
 
 Twice (both 2026-12-16, one board), after a flash, a MagTag restarted about
 twice a second and never reached the network. **Press Reset, or unplug it and
-plug it back in**: the first time, that board then started normally with the
+plug it back in**: both times, that board then started normally with the
 same firmware. The cause is not known. The second time the startup record
 below said every start died in step 6, system start, after the PSRAM test
 passed, with a software reset (reason 3) and no panic. ESP-IDF's brownout
