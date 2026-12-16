@@ -144,6 +144,13 @@ network or the USB cable, so it is kept narrow:
   cookie; at most four at once; each ends after 30 minutes idle or 12 hours.
   Every form carries a CSRF token, and a form posted from another site is
   refused. Changing the password ends every other session.
+- **Link control needs a changed password.** A logged-in admin can link and
+  unlink nodes from the status page and `POST /links.json`, under the node's
+  own rules (`link_allowlist`, maintenance). Like firmware updates, this is
+  refused while the admin password is the default, which is the same on every
+  board. `nodectl` keeps the password it is given in
+  `~/.config/asterism/nodes.json`, readable only by its user, as plain text;
+  it sends it only to private addresses, and `nodectl logout` removes it.
 - **Secrets are write-only.** No page, export or response contains the
   Wi-Fi passphrase, node password, client account secrets or admin password.
 - **Anyone on your LAN** can read the status page (registration, the

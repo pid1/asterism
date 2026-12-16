@@ -171,6 +171,93 @@ impl StatusView {
     }
 }
 
+impl StatusView {
+    /// The status page's facts as JSON (`GET /status.json`), for programs.
+    /// As open as the page: nothing here is a secret.
+    pub fn to_json(
+        &self,
+        board: &str,
+        version: &str,
+        default_password: bool,
+        restart_needed: bool,
+    ) -> String {
+        use asterism_plugin_reg_asl_http::json::write_string;
+        use core::fmt::Write as _;
+        fn text(out: &mut String, key: &str, v: Option<&str>) {
+            let _ = write!(out, "\"{key}\":");
+            match v {
+                Some(v) => write_string(out, v),
+                None => out.push_str("null"),
+            }
+            out.push(',');
+        }
+        let mut o = String::with_capacity(1024);
+        o.push('{');
+        text(&mut o, "node", self.node_number.as_deref());
+        text(&mut o, "callsign", self.callsign.as_deref());
+        text(&mut o, "board", Some(board));
+        text(&mut o, "version", Some(version));
+        let (state, address, reason) = match &self.registration {
+            None => ("starting", None, None),
+            Some(Registration::NoPassword) => ("no-password", None, None),
+            Some(Registration::NotSupported) => ("not-supported", None, None),
+            Some(Registration::Pending) => ("pending", None, None),
+            Some(Registration::Registered { address }) => ("registered", address.as_deref(), None),
+            Some(Registration::Failed { reason }) => ("failed", None, Some(reason.as_str())),
+        };
+        text(&mut o, "registration", Some(state));
+        text(&mut o, "registered_address", address);
+        text(&mut o, "registration_error", reason);
+        text(&mut o, "lan_address", self.lan_address.as_deref());
+        text(&mut o, "maintenance", self.maintenance.as_deref());
+        let _ = write!(
+            o,
+            "\"iax_port\":{},\"refusing_new\":{},\"config_problems\":{},\"default_password\":{default_password},\"restart_needed\":{restart_needed},\"links\":[",
+            self.iax_port, self.refusing_new, self.config_problems
+        );
+        for (i, l) in self.links.iter().enumerate() {
+            if i > 0 {
+                o.push(',');
+            }
+            o.push('{');
+            text(&mut o, "name", Some(&l.name));
+            text(
+                &mut o,
+                "kind",
+                Some(match l.kind {
+                    LinkKind::NodeOut => "node-out",
+                    LinkKind::NodeIn => "node-in",
+                    LinkKind::Client => "client",
+                    LinkKind::Local => "local",
+                }),
+            );
+            text(
+                &mut o,
+                "mode",
+                Some(if l.transceive {
+                    "transceive"
+                } else {
+                    "monitor"
+                }),
+            );
+            let _ = write!(
+                o,
+                "\"receiving\":{},\"sending\":{}}}",
+                l.receiving, l.sending
+            );
+        }
+        o.push_str("],\"connecting\":[");
+        for (i, n) in self.connecting.iter().enumerate() {
+            if i > 0 {
+                o.push(',');
+            }
+            write_string(&mut o, n);
+        }
+        o.push_str("]}\n");
+        o
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

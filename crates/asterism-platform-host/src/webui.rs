@@ -11,10 +11,13 @@
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
+use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use asterism_core::node::DtmfCommand;
 use asterism_core::StatusSnapshot;
+use asterism_plugin_webui::links::LinkError;
 use asterism_plugin_webui::settings::{self, Settings, Value, Write as StoreWrite};
 use asterism_plugin_webui::status::{Registration, StatusView};
 use asterism_plugin_webui::{
@@ -79,9 +82,20 @@ impl Default for WebUiSettings {
 /// second.
 pub type SharedSnapshot = Arc<Mutex<Option<StatusSnapshot>>>;
 
+/// What the node did with a link command, or why not.
+pub type LinkAnswer = Result<String, String>;
+
+/// A link command from the web UI and where its answer goes.
+pub type LinkRequest = (DtmfCommand, SyncSender<LinkAnswer>);
+
+/// How long the web UI waits for the node's answer (a lookup takes up to
+/// 5 s).
+const LINK_WAIT: Duration = Duration::from_secs(7);
+
 struct HostBackend {
     start: Instant,
     snapshot: SharedSnapshot,
+    links: SyncSender<LinkRequest>,
     node: String,
     port: u16,
     lan_address: String,
@@ -107,6 +121,18 @@ impl Backend for HostBackend {
         match snap {
             Some(s) => base.with_snapshot(&s),
             None => base,
+        }
+    }
+
+    fn link_command(&mut self, command: DtmfCommand) -> Result<String, LinkError> {
+        let (answer, rx) = sync_channel(1);
+        self.links
+            .try_send((command, answer))
+            .map_err(|_| LinkError::NoAnswer)?;
+        match rx.recv_timeout(LINK_WAIT) {
+            Ok(Ok(m)) => Ok(m),
+            Ok(Err(m)) => Err(LinkError::Refused(m)),
+            Err(_) => Err(LinkError::NoAnswer),
         }
     }
 
@@ -218,6 +244,7 @@ pub fn spawn(
     node: u64,
     iax_port: u16,
     snapshot: SharedSnapshot,
+    links: SyncSender<LinkRequest>,
     log: bool,
     accounts: asterism_plugin_webui::accounts::Accounts,
 ) -> io::Result<SocketAddr> {
@@ -239,6 +266,7 @@ pub fn spawn(
     let mut backend = HostBackend {
         start: Instant::now(),
         snapshot,
+        links,
         node: node.to_string(),
         port: iax_port,
         lan_address: addr.ip().to_string(),
@@ -418,6 +446,7 @@ mod tests {
             123456,
             4570,
             Arc::new(Mutex::new(None)),
+            sync_channel(1).0,
             false,
             Default::default(),
         )
@@ -445,6 +474,7 @@ mod tests {
             123456,
             4570,
             Arc::new(Mutex::new(None)),
+            sync_channel(1).0,
             false,
             Default::default(),
         )

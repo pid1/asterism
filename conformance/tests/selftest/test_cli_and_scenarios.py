@@ -19,7 +19,7 @@ LINK_SCENARIOS = ("TOK-03", "LNK-01", "LNK-02", "LNK-03", "LNK-04", "LNK-05", "L
                   # scenarios/test_clients.py (managed DUT as well)
                   "CLI-03", "AUTH-01",
                   "ANN-01", "ANN-02",
-                  "WEB-01", "WEB-02", "WEB-03")
+                  "WEB-01", "WEB-02", "WEB-03", "WEB-04")
 
 
 def _free_udp_port() -> int:

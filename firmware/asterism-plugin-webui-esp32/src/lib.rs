@@ -36,12 +36,15 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use asterism_core::node::DtmfCommand;
 use asterism_platform_esp32::config::{DeviceConfig, NAMESPACE};
+use asterism_platform_esp32::control::LinkControl;
 use asterism_platform_esp32::maintenance::{self, Activity, Busy};
 use asterism_platform_esp32::sys::{self, StackIn, ThreadSpec};
-use asterism_platform_esp32::StatusFeed;
+use asterism_platform_esp32::{Running, StatusFeed};
 use asterism_plugin_ota_esp32::Ota;
 use asterism_plugin_webui::accounts::{Account, Accounts, SecretStatus, Slot};
+use asterism_plugin_webui::links::LinkError;
 use asterism_plugin_webui::settings::{
     Kind, SecretState, Settings, Value, Write, ADMIN_NVS_KEY, FIELDS,
 };
@@ -97,6 +100,7 @@ struct State {
 struct FirmwareBackend {
     nvs: EspDefaultNvsPartition,
     feed: StatusFeed,
+    control: LinkControl,
     node_number: Option<String>,
     callsign: Option<String>,
     iax_port: u16,
@@ -119,6 +123,15 @@ impl Backend for FirmwareBackend {
         match self.feed.snapshot() {
             Some(s) => view.with_snapshot(&s),
             None => view,
+        }
+    }
+
+    fn link_command(&mut self, command: DtmfCommand) -> Result<String, LinkError> {
+        info!("webui: link command {}", command.digits());
+        match self.control.run(command) {
+            Some(Ok(m)) => Ok(m),
+            Some(Err(m)) => Err(LinkError::Refused(m)),
+            None => Err(LinkError::NoAnswer),
         }
     }
 
@@ -504,7 +517,7 @@ fn handle(
 pub fn start(
     nvs: &EspDefaultNvsPartition,
     cfg: &DeviceConfig,
-    feed: StatusFeed,
+    running: &Running,
     board: &'static str,
     ota: Option<Ota>,
 ) -> anyhow::Result<Option<WebUiServer>> {
@@ -533,7 +546,8 @@ pub fn start(
         ui,
         backend: FirmwareBackend {
             nvs: nvs.clone(),
-            feed,
+            feed: running.status_feed(),
+            control: running.link_control(),
             node_number: cfg.node_number.clone(),
             callsign: cfg.callsign.clone(),
             iax_port: cfg.iax_port,

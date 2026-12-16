@@ -31,7 +31,7 @@ secrets.
 **Other people's nodes.** Never connect this node to another node, link to
 one, or key one up as a test, unless the person names a node as their own
 and asks for a link test; then set `link_allowlist` to that node first
-(step 14). Test only with the person's own clients and nodes.
+(step 15). Test only with the person's own clients and nodes.
 
 **The person's AllStarLink account.** Never change node settings in the
 AllStarLink portal, and never turn on statpost, without asking first.
@@ -186,7 +186,10 @@ chmod 600 firmware/secrets.toml
 ```
 
 and then to fill in `wifi_ssid`, `wifi_pass`, `node_number`, `iax_port` and
-`node_password` themselves (uncomment `node_password`). Alternatively they
+`node_password` themselves (uncomment `node_password`). Ask them to choose a
+`web_admin_password` there too, of at least 8 characters: it protects the
+node's web page, and controlling links from an agent stays locked until it is
+set. Alternatively they
 can skip this and answer hidden prompts in their own terminal at step 9.
 
 Check, printing key names only:
@@ -295,7 +298,20 @@ then an MD5 IAX client (a softphone) on the LAN that dials the node number
 hears its own audio back 1 s after it stops talking. Turn `echo_test` off
 again afterwards.
 
-## 14. Optional: a link to the person's own other node
+## 14. Control the node over the network
+
+With the node up, you no longer need the USB cable to run it. If the person
+set no `web_admin_password` in step 7, ask them to open
+`http://<board address>/password` in a browser, log in with `asterism` and
+choose their own. Then follow [agent-control.md](agent-control.md): it covers
+status, links, settings and restarts, and how the person logs in without the
+password passing through this chat.
+
+Result: `python3 firmware/tools/nodectl.py status --host <board address>`
+prints the node number and `registered`, with no warning about the default
+password.
+
+## 15. Optional: a link to the person's own other node
 
 Only if the person asks for it and names a node number that is theirs. Ask
 them to add to `firmware/secrets.toml` in their editor (these are not

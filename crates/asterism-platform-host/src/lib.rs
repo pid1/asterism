@@ -720,6 +720,10 @@ pub struct Host {
     quit: bool,
     registration: Option<registration::RegistrationThread>,
     webui: Option<(webui::SharedSnapshot, SocketAddr)>,
+    /// Link commands from the web UI, and the one being answered (its
+    /// digits).
+    web_links: Option<Receiver<webui::LinkRequest>>,
+    web_answer: Option<(String, SyncSender<webui::LinkAnswer>)>,
     last_snapshot_ms: u64,
 }
 
@@ -858,7 +862,10 @@ impl Host {
             }
             None => None,
         };
+        let mut web_links = None;
         let webui = if cfg.webui.enable {
+            let (links, rx) = mpsc::sync_channel(1);
+            web_links = Some(rx);
             let shared: webui::SharedSnapshot =
                 Arc::new(std::sync::Mutex::new(Some(node.snapshot())));
             let addr = webui::spawn(
@@ -866,6 +873,7 @@ impl Host {
                 cfg.node,
                 socket.local_addr()?.port(),
                 shared.clone(),
+                links,
                 opts.log,
                 webui::accounts_from(&cfg.clients),
             )?;
@@ -894,6 +902,8 @@ impl Host {
             quit: false,
             registration,
             webui,
+            web_links,
+            web_answer: None,
             last_snapshot_ms: 0,
         })
     }
@@ -972,6 +982,18 @@ impl Host {
         while let Some(e) = self.node.poll_event() {
             if self.log {
                 eprintln!("asterism-host: {}", describe(&e));
+            }
+            if let Event::DtmfCommand {
+                leg: CONTROL_LEG,
+                digits,
+                result,
+            } = &e
+            {
+                if self.web_answer.as_ref().is_some_and(|(d, _)| d == digits) {
+                    if let Some((_, answer)) = self.web_answer.take() {
+                        let _ = answer.try_send(result.clone());
+                    }
+                }
             }
             if self.control.is_some() {
                 match &e {
@@ -1090,6 +1112,15 @@ impl Host {
             self.node.resolve_auth(now, t, d, &mut out);
         }
         self.drain_events();
+    }
+
+    /// Runs the web UI's link command, if one waits.
+    fn poll_web_links(&mut self) {
+        let Some((cmd, answer)) = self.web_links.as_ref().and_then(|rx| rx.try_recv().ok()) else {
+            return;
+        };
+        self.web_answer = Some((cmd.digits(), answer));
+        self.with_node(|n, now, out| n.run_command(now, CONTROL_LEG, cmd, out));
     }
 
     fn poll_control(&mut self) {
@@ -1217,6 +1248,7 @@ impl Host {
             }
             self.drain_events();
             self.poll_control();
+            self.poll_web_links();
             if let Some((shared, _)) = &self.webui {
                 if now.saturating_sub(self.last_snapshot_ms) >= 1000 {
                     self.last_snapshot_ms = now;

@@ -22,7 +22,7 @@
     ],
     "disclaimer": "Asterism is an independent project. It is not part of, or endorsed by, AllStarLink, Inc."
   },
-  "updated": "2026-12-12",
+  "updated": "2026-12-15",
   "facts": [
     {
       "icon": "scale",
@@ -75,12 +75,22 @@
     {
       "id": "web",
       "title": "A web page for settings",
-      "line": "Check status, add accounts and change settings from a browser on your own network.",
+      "line": "Check status, link nodes, add accounts and change settings from a browser on your own network.",
       "icon": "globe",
       "section": "node",
       "size": "headline",
       "status": "shipped",
       "exhibit": "web"
+    },
+    {
+      "id": "agent-control",
+      "title": "Run it from your agent",
+      "line": "Ask your agent who's connected, link a node, drop a link or change a setting. It works from any computer that can reach the node and log in, and listens only unless you ask to talk.",
+      "icon": "bot",
+      "section": "node",
+      "size": "headline",
+      "status": "shipped",
+      "exhibit": "agent"
     },
     {
       "id": "links",
@@ -156,11 +166,11 @@
     },
     {
       "id": "agent",
-      "title": "An install guide for agents",
-      "line": "Paste one prompt into a coding agent and it flashes the board, without asking for your passwords in chat.",
-      "icon": "bot",
+      "title": "Flash it with an agent",
+      "line": "Paste one prompt into a coding agent and it builds, flashes and checks the board, without asking for your passwords in chat.",
+      "icon": "terminal",
       "section": "care",
-      "size": "detail",
+      "size": "feature",
       "status": "shipped"
     },
     {
@@ -193,6 +203,41 @@
       "alt": "Asterism's web page on a phone, showing the accounts that can connect to the node",
       "source": "docs/images/webui",
       "dark_src": "assets/web-dark.png"
+    },
+    "agent": {
+      "type": "transcript",
+      "title": "A sample conversation",
+      "turns": [
+        {
+          "who": "You",
+          "text": "Is my node up?",
+          "me": true
+        },
+        {
+          "who": "Your agent",
+          "text": "Yes. Node 123456 is registered and nothing is linked."
+        },
+        {
+          "who": "You",
+          "text": "Link it to 654321.",
+          "me": true
+        },
+        {
+          "who": "Your agent",
+          "text": "Linked to 654321, listen only. Nothing is being sent to it. Want a two-way link instead?"
+        },
+        {
+          "who": "You",
+          "text": "No, listening is fine. Who else is connected?",
+          "me": true
+        },
+        {
+          "who": "Your agent",
+          "text": "Only 654321, and it's talking now."
+        }
+      ],
+      "caption": "A sample, with example node numbers.",
+      "source": "Written from docs/agent-control.md and nodectl's real results"
     }
   },
   "steps": [
@@ -210,21 +255,25 @@
     },
     {
       "title": "Connect",
-      "line": "Link to a node, or sign in from an app."
+      "line": "Link to a node yourself, ask your agent to do it, or sign in from an app."
     }
   ],
   "install": {
     "heading": "Build and flash it",
-    "intro": "There's no packaged release yet. A coding agent can do the whole job, or you can do it by hand.",
+    "intro": "There's no packaged release yet. A coding agent can flash the board and then run the node for you, or you can do it by hand.",
     "button": "Flash a board",
     "nav": "Flash it",
     "commands": [
       {
-        "label": "With a coding agent",
-        "code": "Flash Asterism onto the ESP32 board plugged into this computer and bring it\nup as my AllStarLink node. Clone https://github.com/pid1/asterism and follow\ndocs/agent-install.md exactly. Do not ask me to paste passwords into this chat."
+        "label": "Flash it with a coding agent",
+        "code": "Flash Asterism onto the ESP32 board plugged into\nthis computer and bring it up as my AllStarLink\nnode. Clone https://github.com/pid1/asterism and\nfollow docs/agent-install.md exactly. Do not ask\nme to paste passwords into this chat."
       },
       {
-        "label": "By hand",
+        "label": "Then run it from your agent",
+        "code": "Help me run my AllStarLink node. It runs Asterism\non this network. Clone\nhttps://github.com/pid1/asterism and follow\ndocs/agent-control.md exactly. Do not ask me to\npaste passwords into this chat."
+      },
+      {
+        "label": "Or flash it by hand",
         "code": "git clone https://github.com/pid1/asterism && cd asterism\ndevenv shell\nesp-setup\ncp firmware/secrets.toml.example firmware/secrets.toml\nflash e290\nmonitor --reset"
       }
     ],

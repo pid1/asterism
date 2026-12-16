@@ -208,6 +208,7 @@ fn server() -> SocketAddr {
         123456,
         4570,
         Arc::new(Mutex::new(None)),
+        std::sync::mpsc::sync_channel(1).0,
         false,
         Default::default(),
     )

@@ -22,6 +22,7 @@
 
 pub mod announce;
 pub mod config;
+pub mod control;
 pub mod events;
 pub mod https;
 pub mod lookup;
@@ -73,6 +74,7 @@ pub struct Running {
     station: wifi::Station,
     lookup: Arc<DeviceLookup>,
     ip: Arc<Mutex<Option<Ipv4Addr>>>,
+    control: control::LinkControl,
 }
 
 /// Read-only handles on the running node's state, for a status display.
@@ -240,6 +242,7 @@ impl Running {
         }
         let (announcer, announce_line) = announce::setup(cfg);
         info!("{announce_line}");
+        let (control, commands) = control::LinkControl::new();
         node::spawn_thread(NodeSetup {
             config: NodeConfig {
                 node_number: node_number.clone(),
@@ -262,6 +265,7 @@ impl Running {
             own_public: own_public.clone(),
             announcer,
             speaker: extras.speaker,
+            commands,
         })?;
 
         let registration = match cfg.node_password.as_deref() {
@@ -285,7 +289,13 @@ impl Running {
             station,
             lookup,
             ip,
+            control,
         })
+    }
+
+    /// Runs link commands on the node (for the web UI).
+    pub fn link_control(&self) -> control::LinkControl {
+        self.control.clone()
     }
 
     /// Handles for a status display.

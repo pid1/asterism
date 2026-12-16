@@ -279,6 +279,7 @@ name = "asterism-plugin-webui-esp32"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "asterism-core",
  "asterism-device-config",
  "asterism-platform-esp32",
  "asterism-plugin-ota",
