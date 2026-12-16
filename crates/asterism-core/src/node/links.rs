@@ -73,6 +73,9 @@ pub(super) struct Outbound {
     /// Setup must reach ANSWER by this time.
     pub(super) deadline_ms: u64,
     token_rounds: u8,
+    /// Placed for the startup link: a failure is not announced (it would be
+    /// on every retry).
+    startup: bool,
 }
 
 /// IEs of our NEW, in ASL3's wire order minus the IEs ASL3 does not need
@@ -146,6 +149,7 @@ impl<A: Auth> Node<A> {
             node: target.node.into(),
             deadline_ms: now_ms.saturating_add(LINK_SETUP_TIMEOUT_MS),
             token_rounds: 0,
+            startup: false,
         });
         self.legs.push(leg);
         let id = LegId(local);
@@ -240,6 +244,18 @@ impl<A: Auth> Node<A> {
             self.links_dirty = true;
         }
         true
+    }
+
+    /// Marks a link just placed as the startup link's attempt.
+    pub(super) fn mark_startup_leg(&mut self, leg: LegId) {
+        if let Some(o) = self
+            .legs
+            .iter_mut()
+            .find(|l| l.call.local_call == leg.0)
+            .and_then(|l| l.outbound.as_mut())
+        {
+            o.startup = true;
+        }
     }
 
     pub(super) fn node_leg(&self, node: &str) -> Option<&Leg> {
@@ -444,6 +460,12 @@ impl<A: Auth> Node<A> {
         } else {
             alloc::format!("node {me}: {}", entries.join(","))
         }
+    }
+}
+
+impl Leg {
+    pub(super) fn is_startup_attempt(&self) -> bool {
+        self.outbound.as_ref().is_some_and(|o| o.startup)
     }
 }
 

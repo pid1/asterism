@@ -2065,6 +2065,7 @@ fn unkey_ends_the_jitter_buffer_without_concealment() {
     }
 }
 mod announce;
+mod startup;
 /// Maintenance (a firmware update, a Bluetooth window): new calls and links
 /// are refused with a REJECT the caller can show; calls already up stay up;
 /// lifting it lets calls in again.

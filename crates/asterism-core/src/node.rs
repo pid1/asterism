@@ -49,6 +49,9 @@
 //! monitor-only clients only receive; a link we open as monitor (`*2`) only
 //! sends us audio (we send it none, as ASL3 does).
 //!
+//! [`Node::set_startup_link`] keeps one such link: placed shortly after the
+//! node starts and again when it is lost, until a command disconnects it.
+//!
 //! # Link text and DTMF commands
 //!
 //! Link-list and telemetry TEXT strings are built in [`crate::text`]. DTMF
@@ -74,11 +77,13 @@ use crate::{auth, format, frame, ulaw, Frame};
 mod announce;
 mod dtmf;
 mod links;
+mod startup;
 
 pub use dtmf::{DtmfCommand, DIGIT_TIMEOUT_MS, NODE_PAUSE_MS};
 pub use links::{
     ConnectError, LinkTarget, DISCONNECT_HANGUP_DELAY_MS, LINK_SETUP_TIMEOUT_MS, LINK_USERNAME,
 };
+pub use startup::StartupLinkStatus;
 
 // ---------------------------------------------------------------------------
 // Auth policy types
@@ -502,6 +507,17 @@ pub enum Event {
         /// Transceive or monitor.
         role: LegRole,
     },
+    /// An attempt at the startup link ([`Node::set_startup_link`]) could not
+    /// place a call. One that did is [`Event::LinkConnecting`], then
+    /// [`Event::LegUp`] or [`Event::LegDown`].
+    StartupLinkFailed {
+        /// The node it links to.
+        node: String,
+        /// Why.
+        reason: String,
+        /// Time until the next attempt.
+        retry_ms: u64,
+    },
     /// A DTMF command was recognised (or refused).
     DtmfCommand {
         /// Leg that sent the digits.
@@ -604,6 +620,8 @@ pub struct StatusSnapshot {
     /// New calls and links are refused for maintenance
     /// ([`Node::set_refuse_new`]).
     pub refusing_new: bool,
+    /// The startup link ([`Node::set_startup_link`]), if there is one.
+    pub startup_link: Option<StartupLinkStatus>,
 }
 
 // ---------------------------------------------------------------------------
@@ -943,6 +961,7 @@ pub struct Node<A: Auth> {
     config_problems: u32,
     announcer: Option<crate::announce::Announcer>,
     refuse_new: bool,
+    startup: Option<startup::StartupLink>,
 }
 
 impl<A: Auth> core::fmt::Debug for Node<A> {
@@ -984,6 +1003,7 @@ impl<A: Auth> Node<A> {
             config_problems: 0,
             announcer: None,
             refuse_new: false,
+            startup: None,
         }
     }
 
@@ -1801,6 +1821,7 @@ impl<A: Auth> Node<A> {
         }
         self.link_timers(now_ms, out);
         self.dtmf_timers(now_ms, out);
+        self.startup_timer(now_ms, out);
         if now_ms.saturating_sub(self.last_links_ms) >= LINK_LIST_INTERVAL_MS
             && self.legs.iter().any(Leg::is_up)
         {
@@ -1962,7 +1983,7 @@ impl<A: Auth> Node<A> {
                     if leg.kind == LegKind::Node {
                         if leg.was_up {
                             self.announce_link(now_ms, announce::disconnected, &leg.link_id());
-                        } else if !leg.closing {
+                        } else if !leg.closing && !leg.is_startup_attempt() {
                             self.announce_link(now_ms, announce::failed, &leg.link_id());
                         }
                     }
@@ -2086,6 +2107,7 @@ impl<A: Auth> Node<A> {
                 })
                 .collect(),
             refusing_new: self.refuse_new,
+            startup_link: self.startup_status(),
         }
     }
 }

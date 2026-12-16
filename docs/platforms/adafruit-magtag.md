@@ -58,10 +58,13 @@ watchdog reset. Transmit power made no difference.
 
 ### If it restarts over and over
 
-Once (2026-12-16), after a flash, a MagTag restarted about twice a second
-and never reached the network. **Press Reset, or unplug it and plug it back
-in**: that board then started normally, with the same firmware. The cause is
-not known.
+Twice (both 2026-12-16, one board), after a flash, a MagTag restarted about
+twice a second and never reached the network. **Press Reset, or unplug it and
+plug it back in**: the first time, that board then started normally with the
+same firmware. The cause is not known. The second time the startup record
+below said every start died in step 6, system start, after the PSRAM test
+passed, with a software reset (reason 3) and no panic. ESP-IDF's brownout
+detector resets the chip that way; that is a lead, not a finding.
 
 Nothing the S2 prints before its USB console starts can be seen, so the
 firmware keeps a small startup record in memory that survives a restart

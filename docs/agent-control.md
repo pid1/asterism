@@ -136,6 +136,13 @@ value (`link_allowlist=`) removes a setting. Changes apply after a restart.
 - **Keep the secrets file in step.** If the person provisions over USB from
   `firmware/secrets.toml`, tell them to make the same change there, or the
   next `provision` will offer to undo it.
+- **A link that comes back by itself** is the startup link:
+  `nodectl set startup_link=654321`, then `nodectl restart`. It listens only
+  unless you also set `startup_link_mode=transceive`, which needs the same
+  clear request as a two-way link. If there is a `link_allowlist`, the node
+  must be on it. `nodectl status` shows it. Unlinking that node, or
+  `unlink --all`, stops it until the next restart; `startup_link=`
+  removes it.
 - **Volume** on boards with a speaker is set with the board's buttons or
   `provision`, not over the network.
 
@@ -151,8 +158,8 @@ value (`link_allowlist=`) removes a setting. Changes apply after a restart.
 | `a call is up; save when the node is idle` | Wait, or ask whether to drop the links |
 | `the node did not answer in time` | Run `nodectl status` and look before trying again |
 
-Links do not survive a restart or a power cut, and the node does not bring
-them back by itself. Link again if the person wants them.
+Links made by a command do not survive a restart or a power cut. Link again
+if the person wants them, or offer to make one the startup link (step 5).
 
 ## Without the tool
 

@@ -266,6 +266,10 @@ def print_status(s: dict[str, Any]) -> None:
               f"{MODES.get(link['mode'], link['mode'])}, {act}")
     if not s["links"] and not s["connecting"]:
         print("  no links")
+    startup = s.get("startup_link")
+    if startup:
+        print(f"startup link: {startup['node']}, {MODES.get(startup['mode'], startup['mode'])}"
+              + (", stopped until the next restart" if startup["stopped"] else ""))
     if s["refusing_new"]:
         print(f"note: not taking new links: {s['maintenance'] or 'maintenance'}")
     if s["config_problems"]:

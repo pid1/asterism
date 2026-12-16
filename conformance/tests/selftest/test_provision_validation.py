@@ -1,5 +1,5 @@
 """Validation in firmware/tools/provision.py for the settings whose syntax
-the firmware also checks (`nodes`, `dns_domain`, `allow_same_nat`). The
+the firmware also checks (`nodes`, `dns_domain`, `allow_same_nat`, `startup_link`). The
 firmware's own parser is unit-tested in asterism-core
 (`lookup::parse_node_table`) and asterism-plugin-lookup-asl-dns
 (`valid_domain`); these cases mirror those tests so the two agree.
@@ -116,3 +116,23 @@ def test_board_flash_encrypted_reads_get_security_info(provision, monkeypatch, o
     else:
         assert provision.board_flash_encrypted("/dev/example") is want
     assert seen and seen[0][-1] == "get-security-info" and "--port" in seen[0]
+
+
+@pytest.mark.parametrize("values, problem", [
+    ({"startup_link": "654321"}, None),
+    ({"startup_link": "654321", "startup_link_mode": "transceive"}, None),
+    ({"startup_link": "654321", "link_allowlist": "1999, 654321"}, None),
+    ({"startup_link": "654321,1999"}, "one node number"),
+    ({"startup_link": ""}, "one node number"),
+    ({"startup_link": "123456"}, "own number"),
+    ({"startup_link": "654321", "link_allowlist": "1999"}, "not in link_allowlist"),
+    ({"startup_link": "654321", "startup_link_mode": "both"}, "monitor or transceive"),
+    ({"startup_link_mode": "monitor"}, None),
+])
+def test_startup_link(provision, values, problem):
+    """The rules of asterism-device-config's `StartupLink::check`."""
+    errs = provision.validate({**BASE, **values})
+    if problem is None:
+        assert errs == []
+    else:
+        assert any(problem in e for e in errs), errs

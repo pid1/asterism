@@ -292,6 +292,20 @@ The node started without part of its configuration (an account or a node list it
         }
         out.push_str("</ul>");
     }
+    if let Some(s) = &v.startup_link {
+        out.push_str("<p class=\"muted\">Startup link: ");
+        esc(out, &s.node);
+        out.push_str(if s.transceive {
+            ", transceive. "
+        } else {
+            ", monitor only. "
+        });
+        out.push_str(if s.stopped {
+            "Stopped until the next restart.</p>"
+        } else {
+            "The node links to it again if it is lost.</p>"
+        });
+    }
     out.push_str("</section>");
 
     out.push_str("<section class=\"card\" aria-labelledby=\"h-counters\"><h2 id=\"h-counters\">Counters</h2>");
