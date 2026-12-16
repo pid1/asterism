@@ -5,7 +5,8 @@
  *
  * ESP-IDF has no hooks here, so the linker routes its own calls through the
  * __wrap_ functions below (`--wrap`, in ../../../build.rs). Each does what
- * the original does; none changes the result.
+ * the original does; only the one for the brownout detector does more: it
+ * frees a stuck detector first.
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -13,7 +14,9 @@
 #include "esp_attr.h"
 #include "esp_err.h"
 #include "esp_private/panic_internal.h"
+#include "esp_rom_regi2c.h"
 #include "esp_rom_sys.h"
+#include "soc/regi2c_brownout.h"
 #include "soc/rtc_cntl_reg.h"
 #include "soc/soc.h"
 #include "xtensa_context.h"
@@ -143,6 +146,28 @@ static void note(uint32_t notes)
     }
 }
 
+static bool brownout_low(void)
+{
+    return REG_READ(RTC_CNTL_BROWN_OUT_REG) & RTC_CNTL_BROWN_OUT_DET;
+}
+
+/*
+ * The brownout detector can be stuck at "low" after a flash over USB, with
+ * the supply as it should be. It then restarts the chip as soon as its
+ * interrupt is on, and as that restart does not reset the detector, forever.
+ * Taking it through its threshold levels frees it. With a supply that is
+ * really low it says "low" again at the configured level, and ESP-IDF
+ * restarts the chip as it should.
+ */
+static void free_brownout_detector(void)
+{
+    for (int level = 0; level <= CONFIG_ESP_BROWNOUT_DET_LVL; level++) {
+        esp_rom_regi2c_write_mask(I2C_BOD, I2C_BOD_HOSTID, I2C_BOD_THRESHOLD,
+                                  I2C_BOD_THRESHOLD_MSB, I2C_BOD_THRESHOLD_LSB, level);
+        esp_rom_delay_us(1000);
+    }
+}
+
 void __real_esp_brownout_init(void);
 void __wrap_esp_brownout_init(void)
 {
@@ -150,8 +175,12 @@ void __wrap_esp_brownout_init(void)
     if (REG_READ(RTC_CNTL_INT_RAW_REG) & RTC_CNTL_BROWN_OUT_INT_RAW) {
         n |= BOOT_NOTE_BROWNOUT_PENDING;
     }
-    if (REG_READ(RTC_CNTL_BROWN_OUT_REG) & RTC_CNTL_BROWN_OUT_DET) {
+    if (brownout_low()) {
         n |= BOOT_NOTE_BROWNOUT_LOW;
+        free_brownout_detector();
+        if (!brownout_low()) {
+            n |= BOOT_NOTE_BROWNOUT_FREED;
+        }
     }
     note(n);
     __real_esp_brownout_init(); /* its interrupt can restart the chip in here */
@@ -173,11 +202,11 @@ static void restarting(const char *what, uint32_t caller)
 {
     boot_record_t *r = s_record;
     if (!r || !boot_record_valid(r) || r->now.step == BOOT_STEP_RUNNING ||
-        r->now.panicked != BOOT_END_UNKNOWN) {
+        r->now.ended != BOOT_END_UNKNOWN) {
         return;
     }
     boot_start_t *s = &r->now;
-    s->panicked = BOOT_END_RESTART;
+    s->ended = BOOT_END_RESTART;
     /* A windowed-call return address: its top two bits are not the PC's. */
     s->pc = (caller & 0x3fffffffu) | 0x40000000u;
     s->cause = REG_READ(RTC_CNTL_INT_RAW_REG);
@@ -212,7 +241,7 @@ void __wrap_esp_panic_handler(panic_info_t *info)
     boot_record_t *r = s_record;
     if (r && boot_record_valid(r) && r->now.step != BOOT_STEP_RUNNING) {
         boot_start_t *s = &r->now;
-        s->panicked = BOOT_END_PANIC;
+        s->ended = BOOT_END_PANIC;
         s->pc = (uint32_t)info->addr;
         const char *why = g_panic_abort ? g_panic_abort_details : info->reason;
         if (!g_panic_abort && info->frame) {
@@ -234,12 +263,13 @@ void __wrap_esp_panic_handler(panic_info_t *info)
 }
 
 /* From main(): this start succeeded. Returns how many before it died early,
- * and copies the last of those. */
-uint32_t boot_recorder_running(boot_start_t *last)
+ * and copies the last of those and this start's notes. */
+uint32_t boot_recorder_running(boot_start_t *last, uint32_t *notes)
 {
     boot_record_t *r = s_record;
     uint32_t n = boot_record_valid(r) ? r->early_failures : 0;
     copy(last, &r->last, sizeof(*last));
+    *notes = r->now.notes;
     begin(BOOT_STEP_RUNNING);
     return n;
 }

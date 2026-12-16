@@ -58,13 +58,22 @@ watchdog reset. Transmit power made no difference.
 
 ### If it restarts over and over
 
-Twice (both 2026-12-16, one board), after a flash, a MagTag restarted about
-twice a second and never reached the network. **Press Reset, or unplug it and
-plug it back in**: both times, that board then started normally with the
-same firmware. The cause is not known. The second time the startup record
-below said every start died in step 6, system start, after the PSRAM test
-passed, with a software reset (reason 3) and no panic. ESP-IDF's brownout
-detector resets the chip that way; that is a lead, not a finding.
+After some flashes over USB, a MagTag used to restart about twice a second and
+never reach the network, until someone pressed Reset. The startup record
+below found why (2026-12-16, one board): ESP-IDF's brownout detector was
+stuck at "low" and restarted the chip as soon as it was armed, and that
+restart does not reset the detector. The supply was not low: swept through
+its eight levels during a loop, the detector read it as fine at the level in
+use, and the sweep freed it. What makes it stick is not known; tripping it on
+purpose did not.
+
+The firmware now checks the detector before arming it, and if it already says
+"low", takes it through its levels once. With a supply that is really low it
+says so again, and the board restarts as ESP-IDF intends. The log has
+`startup record: the brownout detector was stuck at "low" and was freed`.
+
+If a board still restarts over and over, press Reset, or unplug it and plug
+it back in, but read the record first.
 
 Nothing the S2 prints before its USB console starts can be seen, so the
 firmware keeps a small startup record in memory that survives a restart
@@ -78,7 +87,7 @@ grep boot_report magtag-restarts.log
 
 It names the step the last start died in (clocks, flash, PSRAM detection,
 mapping or test, system start), how many died in a row, the reset reason, and
-the panic, if there was one. A start that succeeds after such failures logs
+the panic or the function that restarted the chip, if one did. A start that succeeds after such failures logs
 the same as `startup record: ...`. Please add the lines to an issue.
 
 The record is kept by `firmware/asterism-magtag/idf`: a bootloader hook that

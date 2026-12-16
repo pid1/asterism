@@ -38,8 +38,9 @@ enum {
 /* The brownout detector as the last start left it, before it is set up. */
 #define BOOT_NOTE_BROWNOUT_PENDING 64u /* its interrupt was already raised */
 #define BOOT_NOTE_BROWNOUT_LOW 128u    /* it already said "low" */
+#define BOOT_NOTE_BROWNOUT_FREED 256u  /* and no longer did after a sweep: it was stuck */
 
-/* Values of `panicked`. */
+/* Values of `ended`. */
 #define BOOT_END_UNKNOWN 0u
 #define BOOT_END_PANIC 1u
 #define BOOT_END_RESTART 2u /* a restart function was called, without a panic */
@@ -48,7 +49,7 @@ typedef struct {
     uint32_t step;       /* the last step begun */
     uint32_t notes;      /* BOOT_NOTE_* */
     uint32_t reset;      /* what ended this start: the next start's reset reason (ROM numbering) */
-    uint32_t panicked;   /* BOOT_END_*: where the fields below come from */
+    uint32_t ended;      /* BOOT_END_*: where the fields below come from */
     uint32_t pc;         /* of the panic, or the restart function's caller */
     uint32_t cause;      /* panic: EXCCAUSE. Restart: RTC_CNTL_INT_RAW_REG */
     uint32_t vaddr;      /* panic: EXCVADDR. Restart: RTC_CNTL_BROWN_OUT_REG */

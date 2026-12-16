@@ -35,6 +35,8 @@ anyhow.workspace = true
 embuild.workspace = true
 
 # The startup recorder: ESP-IDF code in front of the early startup steps. Its
-# bootloader half is copied in by ESP_IDF_GLOB_MAGTAG_* (devenv.nix).
+# bootloader half is copied in by ESP_IDF_GLOB_MAGTAG_* (devenv.nix). Cargo
+# watches only that half: after editing the component alone, touch a file in
+# idf/bootloader_components, or the old component is linked.
 [[package.metadata.esp-idf-sys.extra_components]]
 component_dirs = ["idf/components"]
