@@ -165,6 +165,11 @@ only, and once over the web UI's signed update) and provisioned with
   headers kept as built) booted, and the settings in NVS survived it.
 - **Buttons:** A, B, C and D, pressed in person: mute, volume down, volume
   up and dark mode all worked.
+- **Startup record** (2026-12-16): a test build that aborted 40 starts in a
+  row in the PSRAM test was reported by the bootloader on every restart,
+  counting 1 to 40 with the step, the reset reason and the abort; the next
+  good start logged the same. Only aborts in that step were tried, not
+  crashes or hangs.
 - **Not yet checked:** the connect and disconnect CW heard in person (the
   laptop microphone could not pick it out of the room), a transceive link
   to a node of our own, a soak run.

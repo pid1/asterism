@@ -41,8 +41,9 @@ void bootloader_after_init(void)
              (unsigned)s->step, step_name(s->step), (unsigned)r->early_failures + 1,
              (unsigned)esp_rom_get_reset_reason(0), (unsigned)s->notes);
     if (s->panicked) {
-        ESP_LOGE(TAG, "panic: %.*s; pc 0x%08x cause %u vaddr 0x%08x", (int)sizeof(s->text), s->text,
-                 (unsigned)s->pc, (unsigned)s->cause, (unsigned)s->vaddr);
+        /* Always ended with a 0 by the recorder; ROM printf has no "%.*s". */
+        ESP_LOGE(TAG, "panic: %s; pc 0x%08x cause %u vaddr 0x%08x", s->text, (unsigned)s->pc,
+                 (unsigned)s->cause, (unsigned)s->vaddr);
     } else {
         ESP_LOGE(TAG, "no panic was recorded (a watchdog, a power dip, or the chip hung)");
     }
