@@ -431,10 +431,28 @@ choose one of at least 8 characters.
 
 | Page | Login | What it does |
 |---|---|---|
-| Status (`/`) | no | Registration and the address AllStarLink saw, the node's LAN address and IAX2 port, links with their direction and mode and each link's jitter buffer (target delay; frames late, lost, concealed and dropped), and the node's counters. When the node started without some of its settings (disabled accounts, refused node lists) a notice says how many, with links to Settings and Accounts. While a firmware update or a Bluetooth onboarding window runs, a notice says the node is not taking new calls or links, and why. No secrets. It updates itself every few seconds while open |
+| Status (`/`) | no, except to control links | Registration and the address AllStarLink saw, the node's LAN address and IAX2 port, links with their direction and mode and each link's jitter buffer (target delay; frames late, lost, concealed and dropped), and the node's counters. When the node started without some of its settings (disabled accounts, refused node lists) a notice says how many, with links to Settings and Accounts. While a firmware update or a Bluetooth onboarding window runs, a notice says the node is not taking new calls or links, and why. No secrets. It updates itself every few seconds while open. Logged in, with the admin password changed, it also links a node (listen only or two-way), disconnects one, or disconnects all |
 | Settings | yes | The settings in the table above except client accounts (the Accounts page), `web_admin_password` (the Password page), `ota_url`, `ota_allow_older`, `button_gpio`, `volume`, `ble_boot_window` and the earlier test-client keys; plus automatic updates. Secrets (Wi-Fi passphrase, node password) are write-only: the page shows only whether each is set; leave a field empty to keep it. Also config export and import, and Restart |
 | Password | yes | Change the admin password |
 | Firmware | yes | The running version and app slot, the update in progress, install from a file (with progress), fetch the latest release, automatic updates on or off, and the unsigned-image override. While the admin password is the default only the version and state are shown. See [Updates](updates.md#the-web-uis-firmware-page) |
+
+### Links and status for programs
+
+An AI agent or a script controls a node with `nodectl`
+(`firmware/tools/nodectl.py`, plain Python, no packages; see
+[Controlling a node](agent-control.md)). It uses these requests, under the
+same rules as the pages (local network only, login, CSRF token):
+
+| Request | Login | What it does |
+|---|---|---|
+| `GET /status.json` | no | The status page's facts: `node`, `registration` (`registered`, `pending`, `failed`, `no-password`, ...), `links` (each with `name`, `kind`, `mode`, `receiving`, `sending`), `connecting`, `default_password`, `restart_needed` and more |
+| `POST /links.json` | yes, and the default admin password changed | Form fields `csrf` (from any page after login), `action` (`monitor`, `transceive`, `disconnect` or `disconnect-all`) and `node` (4 to 6 digits). Answers `{"ok": true, "message": "..."}`, or `"ok": false` with the node's reason and status 400, 403, 409 or 503 |
+
+A link command does what `*2`, `*3`, `*1` and `*76` do, so `link_allowlist`
+applies. `ok` means the node accepted it; the link is up when it appears in
+`links`.
+
+### Saving and restarting
 
 **Settings take effect after a restart.** The node reads its settings when
 it starts, so after saving the page says so and offers **Restart now**
@@ -698,7 +716,7 @@ keys:
 
 On the host, the device settings in the web UI (Wi-Fi, node password, ...)
 are kept in memory and never applied: they exist so the pages can be tried
-in a browser and by the conformance harness (`WEB-01` to `WEB-03`) without a
+in a browser and by the conformance harness (`WEB-01` to `WEB-04`) without a
 board. The admin password is the default at every start, and Restart is not
 offered.
 

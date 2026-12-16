@@ -34,7 +34,7 @@ with an MD5 client (TOK-02, CLI-01, HAR-CALL-01) and against one with
 `auth = "none"` (TOK-02, AUTH-00), then `test_clients.py` with its own
 `asterism-host`s holding several client accounts (CLI-03, AUTH-01, on
 `ASL3_DUT_PORT` + 4), and last `test_webui.py` against an `asterism-host`
-with the web UI on (WEB-01 to WEB-03). Give mode names (`links`,
+with the web UI on (WEB-01 to WEB-04). Give mode names (`links`,
 `registration`, `md5`, `none`, `clients`, `webui`) to run only those; all
 but `links` run without the VM. Unlike a plain
 `conformance` run, a scenario that skips fails it, except AUTH-00 in the MD5
@@ -110,6 +110,7 @@ here. "VM" marks scenarios that need the ASL3 reference peer. Status is
 | WEB-01 | Web UI on a managed `asterism-host` (`[webui]`): status page open, admin pages behind login | Status 200 with the default-password warning; settings redirect to login; gzipped assets; a public DNS name in `Host` refused | | Implemented |
 | WEB-02 | Web UI login, CSRF and secrets | Login refused without its CSRF token and with a wrong password; a settings POST refused without the session's CSRF token or from another Origin; a saved secret shows only as Set and never appears in a response or the export | | Implemented |
 | WEB-03 | Web UI default-password gate | The firmware page refuses updates while the password is the default; after a change the gate opens and the old password no longer logs in | | Implemented |
+| WEB-04 | Link control over the web UI with `nodectl`, between two managed hosts | Refused without a password, with a wrong one and with the default one; then listen-only, two-way, unlink and unlink all take effect and the far node sees the link; an unknown node and a bad setting are refused with the reason; no secret on a command line, in output or sent to a public address | | Implemented |
 | FUZZ-01 | Frame parser fuzzing, time-boxed | No panics | | Implemented: `parse_frame`, `parse_ies` and `dns_wire` run 3 minutes each on every pull request and 30 minutes weekly (`.github/workflows/fuzz.yml`, `fuzz` command); a crash fails the job and uploads the reproducer. See [Development](development.md#fuzzing) |
 | HAR-CALL-01 | Harness smoke test: client call | Connect, 2 s tone, PING/LAGRQ answered, clean HANGUP (skips with `ASTERISM_DUT_AUTH=none` or no credentials) | | Implemented |
 

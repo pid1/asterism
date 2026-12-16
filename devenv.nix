@@ -277,6 +277,12 @@ in
       python "${root}/firmware/tools/harden.py" "$@"
     '';
 
+    # nodectl <command>: controls a node over the network through its web UI
+    # (docs/agent-control.md). Plain Python, so it also runs without devenv.
+    nodectl.exec = ''
+      python "${root}/firmware/tools/nodectl.py" "$@"
+    '';
+
     monitor.exec = ''
       python "${root}/firmware/tools/monitor.py" "$@"
     '';
@@ -319,6 +325,7 @@ in
     echo "  build-phrases    build a phrase bank from your ASL3 node's sound files"
     echo "  flash-phrases    write (or --erase) the announcement phrase bank on the board"
     echo "  monitor          show the board's serial output, no restart (--reset: restart first)"
+    echo "  nodectl          control a node over the network: status, monitor, unlink, settings"
     echo "  harden           opt-in flash encryption + encrypted settings (dry run unless told)"
     echo ""
     if ! rustup toolchain list 2>/dev/null | grep -q '^esp'; then

@@ -4,6 +4,7 @@
 
 use std::net::IpAddr;
 
+use asterism_plugin_webui::links::LinkError;
 use asterism_plugin_webui::password::{Kdf, SoftKdf};
 use asterism_plugin_webui::session::{IDLE_MS, MAX_SESSIONS};
 use asterism_plugin_webui::settings::{SecretState, Settings, Value, Write};
@@ -29,6 +30,8 @@ struct Fake {
     fail_store: bool,
     busy: Option<&'static str>,
     restarts: u32,
+    /// Link commands run, as their DTMF digits.
+    links: Vec<String>,
     /// PBKDF2 runs (counted through the Kdf).
     hashes: std::cell::Cell<u32>,
 }
@@ -49,6 +52,7 @@ impl Fake {
             fail_store: false,
             busy: None,
             restarts: 0,
+            links: Vec::new(),
             hashes: std::cell::Cell::new(0),
         };
         // What provisioning stored, secrets included.
@@ -133,6 +137,17 @@ impl Backend for Fake {
     }
     fn restart(&mut self) {
         self.restarts += 1;
+    }
+    fn link_command(
+        &mut self,
+        command: asterism_core::node::DtmfCommand,
+    ) -> Result<String, LinkError> {
+        let digits = command.digits();
+        if digits.ends_with("999999") {
+            return Err(LinkError::Refused("node 999999 not found".into()));
+        }
+        self.links.push(digits);
+        Ok("connecting <654321>".into())
     }
     fn kdf(&self) -> &dyn Kdf {
         self
@@ -976,4 +991,120 @@ fn logins_and_password_changes_are_bounded_in_hashes() {
     let mut other = Browser::new();
     other.login(&mut ui, &mut b, "another-admin-pass-9");
     assert_eq!(b.hashes.get(), 1);
+}
+
+/// A session with the admin password changed, and its CSRF token.
+fn admin_session() -> (WebUi, Fake, Browser, String) {
+    let (mut ui, mut b, mut br) = (ui(None), Fake::new(), Browser::new());
+    br.login(&mut ui, &mut b, "asterism");
+    let csrf = csrf_of(&br.get(&mut ui, &mut b, "/password"));
+    let r = br.post(
+        &mut ui,
+        &mut b,
+        "/password",
+        &format!("csrf={csrf}&current=asterism&new={NEW_ADMIN}&confirm={NEW_ADMIN}"),
+    );
+    assert_eq!(r.status, 200);
+    let csrf = csrf_of(&br.get(&mut ui, &mut b, "/"));
+    (ui, b, br, csrf)
+}
+
+#[test]
+fn links_need_a_login_a_token_and_a_changed_password() {
+    let cmd = "action=monitor&node=654321";
+    let (mut ui, mut b, mut br) = (ui(None), Fake::new(), Browser::new());
+    // Not logged in.
+    for path in ["/links", "/links.json"] {
+        assert_eq!(br.post(&mut ui, &mut b, path, cmd).status, 403, "{path}");
+    }
+    // Logged in with the default password: locked, and no form is offered.
+    br.login(&mut ui, &mut b, "asterism");
+    let page = br.get(&mut ui, &mut b, "/");
+    assert!(!text(&page).contains("action=\"/links\""));
+    let csrf = csrf_of(&page);
+    for path in ["/links", "/links.json"] {
+        let r = br.post(&mut ui, &mut b, path, &format!("csrf={csrf}&{cmd}"));
+        assert_eq!(r.status, 403, "{path}");
+        assert!(text(&r).contains("change the admin password first"));
+    }
+    // Password changed, but no token, or a wrong one.
+    let (mut ui, mut b2, mut br, _) = admin_session();
+    for path in ["/links", "/links.json"] {
+        for body in [
+            cmd.to_string(),
+            format!("csrf=00112233445566778899aabbccddeeff&{cmd}"),
+        ] {
+            assert_eq!(br.post(&mut ui, &mut b2, path, &body).status, 403, "{path}");
+        }
+    }
+    assert!(b.links.is_empty() && b2.links.is_empty());
+}
+
+#[test]
+fn an_admin_links_and_unlinks() {
+    let (mut ui, mut b, mut br, csrf) = admin_session();
+    assert!(text(&br.get(&mut ui, &mut b, "/")).contains("action=\"/links\""));
+    for (body, digits) in [
+        ("action=monitor&node=654321", "*2654321"),
+        ("action=transceive&node=654321", "*3654321"),
+        ("action=disconnect&node=654321", "*1654321"),
+        ("action=disconnect-all", "*76"),
+    ] {
+        for path in ["/links", "/links.json"] {
+            let r = br.post(&mut ui, &mut b, path, &format!("csrf={csrf}&{body}"));
+            assert_eq!(r.status, 200, "{path} {body}");
+            assert_eq!(b.links.pop().as_deref(), Some(digits));
+            if path == "/links" {
+                assert!(text(&r).contains("connecting &lt;654321&gt;"));
+            } else {
+                assert_eq!(r.content_type, "application/json");
+                assert_eq!(
+                    text(&r),
+                    "{\"ok\":true,\"message\":\"connecting <654321>\"}\n"
+                );
+            }
+        }
+    }
+    // Refused by the node, and refused before it is asked.
+    let r = br.post(
+        &mut ui,
+        &mut b,
+        "/links.json",
+        &format!("csrf={csrf}&action=monitor&node=999999"),
+    );
+    assert_eq!(r.status, 409);
+    assert_eq!(
+        text(&r),
+        "{\"ok\":false,\"message\":\"node 999999 not found\"}\n"
+    );
+    let r = br.post(
+        &mut ui,
+        &mut b,
+        "/links.json",
+        &format!("csrf={csrf}&node=654321"),
+    );
+    assert_eq!(r.status, 400);
+    assert!(b.links.is_empty());
+    // Not by GET.
+    assert_eq!(br.get(&mut ui, &mut b, "/links.json").status, 404);
+}
+
+#[test]
+fn status_json_is_open_and_has_no_secrets() {
+    let (mut ui, mut b, mut br) = (ui(None), Fake::new(), Browser::new());
+    let r = br.get(&mut ui, &mut b, "/status.json");
+    assert_eq!((r.status, r.content_type), (200, "application/json"));
+    let t = text(&r);
+    for part in [
+        "\"node\":\"123456\"",
+        "\"registration\":\"registered\"",
+        "\"default_password\":true",
+        "\"links\":[{\"name\":\"654321\",\"kind\":\"node-out\",\"mode\":\"transceive\",\"receiving\":true,\"sending\":false}]",
+        "\"connecting\":[]",
+    ] {
+        assert!(t.contains(part), "{part} in {t}");
+    }
+    // The LAN rule applies here too.
+    br.source = "203.0.113.9".parse().unwrap();
+    assert_eq!(br.get(&mut ui, &mut b, "/status.json").status, 403);
 }
