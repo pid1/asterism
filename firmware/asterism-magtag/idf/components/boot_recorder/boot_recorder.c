@@ -5,8 +5,8 @@
  *
  * ESP-IDF has no hooks here, so the linker routes its own calls through the
  * __wrap_ functions below (`--wrap`, in ../../../build.rs). Each does what
- * the original does; only the one for the brownout detector does more: it
- * frees a stuck detector first.
+ * the original does; two do more: the one for the brownout detector frees a
+ * stuck detector first, and the one for the USB console leaves the bus first.
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -17,8 +17,11 @@
 #include "esp_rom_regi2c.h"
 #include "esp_rom_sys.h"
 #include "soc/regi2c_brownout.h"
+#include "soc/reset_reasons.h"
 #include "soc/rtc_cntl_reg.h"
 #include "soc/soc.h"
+#include "soc/usb_reg.h"
+#include "soc/usb_struct.h"
 #include "xtensa_context.h"
 
 extern char *g_panic_abort_details;
@@ -187,11 +190,38 @@ void __wrap_esp_brownout_init(void)
     note(BOOT_NOTE_BROWNOUT_ARMED);
 }
 
+/*
+ * The bootloader and the application each start the same USB driver on the
+ * same hardware. If the computer is in the middle of getting to know the
+ * device when the application takes over, the rest of the answer it is
+ * waiting for never comes, and the port is missing or dead until the board
+ * is unplugged. So leave the bus first, for long enough to be noticed: the
+ * computer starts again from nothing.
+ *
+ * Except after a software restart, which keeps the connection on purpose
+ * (esp_usb_console_before_restart). The data endpoint alone does not tell:
+ * it is on before the computer is done.
+ */
+#define USB_DATA_IN_EP 4
+#define USB_EP_ACTIVE BIT(15) /* DIEPCTL.USBActEP */
+#define USB_LEAVE_US 20000
+static void leave_usb_bus(void)
+{
+    if (esp_rom_get_reset_reason(0) == RESET_REASON_CPU0_SW &&
+        (USB0.in_ep_reg[USB_DATA_IN_EP].diepctl & USB_EP_ACTIVE)) {
+        return;
+    }
+    USB0.dctl |= USB_SFTDISCON;
+    esp_rom_delay_us(USB_LEAVE_US);
+}
+
 esp_err_t __real_esp_usb_console_init(void);
 esp_err_t __wrap_esp_usb_console_init(void)
 {
     note(BOOT_NOTE_USB_STARTING);
+    leave_usb_bus();
     esp_err_t e = __real_esp_usb_console_init();
+    USB0.dctl &= ~USB_SFTDISCON; /* back on the bus */
     note(BOOT_NOTE_USB_STARTED);
     return e;
 }
