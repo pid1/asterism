@@ -59,7 +59,8 @@ impl NetSignal {
         self.up.load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    fn generation(&self) -> u32 {
+    /// Changes each time an address is (re)gained or changes.
+    pub fn generation(&self) -> u32 {
         self.generation.load(std::sync::atomic::Ordering::Relaxed)
     }
 }

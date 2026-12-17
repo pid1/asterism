@@ -137,6 +137,8 @@ pub struct NodeSetup {
     pub speaker: Option<SyncSender<Pcm>>,
     /// Link commands from the web UI ([`crate::control`]).
     pub commands: Receiver<Command>,
+    /// Tells when the network is back.
+    pub net: Arc<crate::registration::NetSignal>,
 }
 
 /// Inbound node links waiting for their lookup, at most.
@@ -679,6 +681,8 @@ fn run(setup: NodeSetup, socket: Arc<UdpSocket>, sender: Sender) -> io::Result<(
         node.set_announcer(config, voice);
     }
     let shared = setup.stats;
+    let net = setup.net;
+    let mut net_generation = net.generation();
     let mut r = Runner {
         socket,
         sender,
@@ -761,6 +765,10 @@ fn run(setup: NodeSetup, socket: Arc<UdpSocket>, sender: Sender) -> io::Result<(
             }
             if r.stats.ticks.is_multiple_of(50) {
                 sys::record_stack_high_water(sys::StackSlot::Node);
+                if net.generation() != net_generation {
+                    net_generation = net.generation();
+                    r.node.network_back(now_ms);
+                }
                 r.stats.snapshot = Some(Arc::new(r.node.snapshot()));
                 // The sender's 32-bit counters, widened by their change
                 // since the last read (they may wrap).

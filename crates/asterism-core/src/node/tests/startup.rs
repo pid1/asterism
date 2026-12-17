@@ -244,3 +244,27 @@ fn unusable_node_numbers_are_refused() {
     assert!(!n.set_startup_link("12x", LegRole::MonitorOnly));
     assert!(n.snapshot().startup_link.is_none());
 }
+
+/// An hour with no network stretches the waits; its return does not.
+#[test]
+fn it_links_soon_after_the_network_is_back() {
+    let mut n = startup_node(LegRole::MonitorOnly);
+    let mut rec = Rec::default();
+    let t = T0 + 3_600_000;
+    run(&mut n, &mut rec, T0, t);
+    // Away from an attempt in progress.
+    let mut t = t;
+    while !n.snapshot().connecting.is_empty() {
+        n.tick(t, &mut rec);
+        t += 100;
+    }
+    drain(&mut n);
+    n.network_back(t);
+    let placed = run(&mut n, &mut rec, t, t + FIRST_ATTEMPT_MS + 200);
+    assert_eq!(placed.len(), 1, "{placed:?}");
+
+    // Stopped by a person, it stays stopped.
+    command(&mut n, &mut rec, t + 6_000, DtmfCommand::DisconnectAll);
+    n.network_back(t + 7_000);
+    assert!(run(&mut n, &mut rec, t + 7_000, t + 600_000).is_empty());
+}

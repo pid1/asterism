@@ -299,6 +299,9 @@ impl Running {
         let (announcer, announce_line) = announce::setup(cfg);
         info!("{announce_line}");
         let (control, commands) = control::LinkControl::new();
+        let net = Arc::new(registration::NetSignal::new(
+            station.connected_ip().is_some(),
+        ));
         node::spawn_thread(NodeSetup {
             config: NodeConfig {
                 node_number: node_number.clone(),
@@ -324,11 +327,9 @@ impl Running {
             announcer,
             speaker: extras.speaker,
             commands,
+            net: net.clone(),
         })?;
 
-        let net = Arc::new(registration::NetSignal::new(
-            station.connected_ip().is_some(),
-        ));
         let registration = match cfg.node_password.as_deref() {
             Some(p) => {
                 let reg = Registration::new(&node_number, NodePassword::new(p), cfg.iax_port)

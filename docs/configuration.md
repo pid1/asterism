@@ -146,7 +146,8 @@ trouble by itself:
   counts, and rolls it back.
 
 Calls and links that were up drop within about a minute of the network
-going away, and outbound links are not redialled.
+going away. The [startup link](#the-startup-link) is placed again a few
+seconds after the network is back; other outbound links are not redialled.
 
 ## Node links and DNS commands
 
@@ -191,7 +192,8 @@ node restarted or Wi-Fi dropped.
 - **It listens only** unless `startup_link_mode = "transceive"`.
 - **Waits grow** while the other node cannot be reached: 15 s, then double, up
   to 5 minutes between attempts. A link that stays up for 5 minutes starts the
-  waits over. Failed attempts are logged but not announced.
+  waits over, and so does the node's own network coming back. Failed attempts
+  are logged but not announced.
 - **Your commands win.** Disconnecting that node (`*1`, `*76` or the web UI)
   stops it until the next restart. Linking to it again by command starts it
   again, in the mode you chose, until the next restart.
