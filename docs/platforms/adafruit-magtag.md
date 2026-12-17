@@ -56,6 +56,24 @@ waits until 4 s after boot before joining Wi-Fi. With that wait the
 console has stayed up after a chip reset, a software restart and a
 watchdog reset. Transmit power made no difference.
 
+### If the USB port is missing or dead
+
+After some restarts over USB, the port used to be missing, or there and
+silent, until the board was unplugged; the firmware itself ran normally.
+The bootloader and the firmware each start the same USB driver, and when the
+computer was still reading the device's description as the firmware took over,
+it never got the rest. The firmware now leaves the USB bus for 20 ms first, so
+the computer starts again (except after a software restart, which keeps the
+connection). A board running older firmware needs to be unplugged once.
+
+In a test that varies how long the bootloader keeps answering, about one
+restart in three lost the port without this change, and none of more than 450
+with it (2026-12-17, a second board, macOS).
+
+What remains, rarely: a serial tool that connects within about a second of a
+restart can fail with `Device not configured`, and twice in that test the port
+was there but silent. Both times the next try worked without unplugging.
+
 ### If it restarts over and over
 
 After some flashes over USB, a MagTag used to restart about twice a second and
@@ -64,8 +82,14 @@ below found why (2026-12-16, one board): ESP-IDF's brownout detector was
 stuck at "low" and restarted the chip as soon as it was armed, and that
 restart does not reset the detector. The supply was not low: swept through
 its eight levels during a loop, the detector read it as fine at the level in
-use, and the sweep freed it. What makes it stick is not known; tripping it on
-purpose did not.
+use, and the sweep freed it.
+
+It sticks during the watchdog reset that `esptool` ends with on this chip: read
+just before it, the detector says the supply is fine; in the bootloader right
+after, "low". Two boards have done it; these readings are from the second,
+where it stuck on 23 of 416 restarts. That reset sometimes clears the detector's setting and sometimes leaves it, and all
+23 were among those that left it. Turning the detector off before the reset
+does not help (10 of 201, against 13 of 215).
 
 The firmware now checks the detector before arming it, and if it already says
 "low", takes it through its levels once. With a supply that is really low it
