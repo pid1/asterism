@@ -34,7 +34,7 @@ with an MD5 client (TOK-02, CLI-01, HAR-CALL-01) and against one with
 `auth = "none"` (TOK-02, AUTH-00), then `test_clients.py` with its own
 `asterism-host`s holding several client accounts (CLI-03, AUTH-01, on
 `ASL3_DUT_PORT` + 4), and last `test_webui.py` against an `asterism-host`
-with the web UI on (WEB-01 to WEB-03). Give mode names (`links`,
+with the web UI on (WEB-01 to WEB-04). Give mode names (`links`,
 `registration`, `md5`, `none`, `clients`, `webui`) to run only those; all
 but `links` run without the VM. Unlike a plain
 `conformance` run, a scenario that skips fails it, except AUTH-00 in the MD5
@@ -82,7 +82,7 @@ here. "VM" marks scenarios that need the ASL3 reference peer. Status is
 | TOK-01 | Outbound NEW gets a CALLTOKEN and is re-sent with the token | The DUT's first NEW carries an empty CALLTOKEN IE; after CALLTOKEN (from source call 0 or 1) it re-sends NEW with exactly that token, the same source call number, oseqno 0 and otherwise the same IEs; the link comes up addressing the peer's real call number. A late duplicate CALLTOKEN (before ACCEPT, or on the established link) does not break the link. Against scripted peers and against ASL3 1998 | yes (one of its variants) | Implemented |
 | TOK-02 | Inbound NEW without a token | An empty CALLTOKEN IE gets one CALLTOKEN and nothing else, so no call state is allocated; tokenless and bad-token NEWs never progress | | Implemented |
 | TOK-03 | Duplicate CALLTOKEN after a stall | The DUT's CALLTOKEN reaches the client after its retransmission timer, so the empty NEW is re-sent and both CALLTOKENs arrive back to back; the DUT answers both and the call still completes (the client ignores a CALLTOKEN's source call number) | | Implemented |
-| AUTH-00 | A build with no auth plugin receives NEWs from a node and a client | Both are rejected after the token check | | Implemented |
+| AUTH-00 | A build with no auth plugin receives NEWs from a node and a client | Both are rejected after the token check (a board: build with `--features no-auth`; passed on a Nanit, 2026-12-12) | | Implemented |
 | AUTH-01 | Repeated wrong secrets from one address | Five wrong secrets are REJECTed; the next attempt, even with the right secret, gets no reply at all (blocked for 60 s) | | Implemented |
 | CLI-01 | IAX client connects with MD5 | Accepted with the right secret, REJECTed with a wrong one | | Implemented |
 | CLI-03 | Several client accounts; one revoked | CLI-01 passes for each of three accounts and each leg gets its own account's `may_command`; an unknown username is challenged and REJECTed; after a restart without one account, that client is REJECTed with its old secret and the other two still connect | | Implemented |
@@ -98,7 +98,7 @@ here. "VM" marks scenarios that need the ASL3 reference peer. Status is
 | ANN-02 | A node links in to a DUT with a client, then hangs up | The client hears the link come up and go down; the linked node receives no announcement audio but still gets its link-list TEXT (audience `local`); with audience `all` the node hears it too | | Implemented |
 | BR-01 | Three legs: a client and ASL3 nodes 1998 and 1999 | Each leg hears the other two and not itself | yes | Implemented |
 | BR-02 | Ninth leg when the cap is 8 | REJECTed cleanly after authentication (cause 34) | | Implemented |
-| BR-03 | Load: 8 legs talking for 10 minutes | No underruns; jitter and CPU within budget (on hardware) | | Planned |
+| BR-03 | Load: every leg talking at once for 10 minutes (`scenarios/test_load.py`, run with `ASTERISM_BR03=1`; `ASTERISM_BR03_LEGS`, `ASTERISM_BR03_SECONDS`) | Every leg stays up, receives at least 99 % of its frames with no gap over 100 ms, PINGs are answered and HANGUPs acknowledged; the DUT's tick timing is read from its log. On a Nanit over Wi-Fi: 5 talkers run 10 minutes (one 160 ms gap); 7 saturate its Wi-Fi (#103) | | Implemented |
 | REL-01 | 5 % random loss and up to 50 ms jitter on full frames | Retransmits succeed with no desync: 60 PING/LAGRQ exchanges all answered, nothing left unacknowledged | | Implemented |
 | REL-02 | Timestamp wrap on mini frames | Wrap at 65 536 ms in both directions with no audio gap over 40 ms (about 70 s) | | Implemented |
 | REG-01 | HTTP registration succeeds and refreshes | Request body matches the registration contract; the next registration comes `refresh` seconds later (16 s, then a `refresh` of 2 raised to the 15 s minimum), against the local registration mock, never the public service | | Implemented |
@@ -110,6 +110,7 @@ here. "VM" marks scenarios that need the ASL3 reference peer. Status is
 | WEB-01 | Web UI on a managed `asterism-host` (`[webui]`): status page open, admin pages behind login | Status 200 with the default-password warning; settings redirect to login; gzipped assets; a public DNS name in `Host` refused | | Implemented |
 | WEB-02 | Web UI login, CSRF and secrets | Login refused without its CSRF token and with a wrong password; a settings POST refused without the session's CSRF token or from another Origin; a saved secret shows only as Set and never appears in a response or the export | | Implemented |
 | WEB-03 | Web UI default-password gate | The firmware page refuses updates while the password is the default; after a change the gate opens and the old password no longer logs in | | Implemented |
+| WEB-04 | Link control over the web UI with `nodectl`, between two managed hosts | Refused without a password, with a wrong one and with the default one; then listen-only, two-way, unlink and unlink all take effect and the far node sees the link; an unknown node and a bad setting are refused with the reason; no secret on a command line, in output or sent to a public address | | Implemented |
 | FUZZ-01 | Frame parser fuzzing, time-boxed | No panics | | Implemented: `parse_frame`, `parse_ies` and `dns_wire` run 3 minutes each on every pull request and 30 minutes weekly (`.github/workflows/fuzz.yml`, `fuzz` command); a crash fails the job and uploads the reproducer. See [Development](development.md#fuzzing) |
 | HAR-CALL-01 | Harness smoke test: client call | Connect, 2 s tone, PING/LAGRQ answered, clean HANGUP (skips with `ASTERISM_DUT_AUTH=none` or no credentials) | | Implemented |
 

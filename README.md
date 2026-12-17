@@ -40,11 +40,12 @@ is an independent project, not part of or endorsed by AllStarLink, Inc.
   bridge of up to eight connections.
 - **Links to other nodes** with the usual DTMF commands (`*1`, `*2`, `*3`,
   `*70`, `*76`), and accepts links from them. An optional allowlist limits
-  links to nodes you name.
+  links to nodes you name, and a startup link brings one back by itself after
+  a restart or a dropped connection.
 - **Announces what happened** (status, links up or down) with tones and CW,
   or with speech built from the sound files of your own ASL3 node.
 - **Is set up over USB or Bluetooth**, with a web page on your local network
-  for status and settings.
+  for status, links and settings. An AI agent or a script can use it too.
 - **Updates itself safely:** updates are signed, and a board goes back to
   its old firmware by itself if a new one fails.
 - **Uses whatever the board has:** e-ink status screens, a speaker that
@@ -83,6 +84,19 @@ docs/agent-install.md exactly. Do not ask me to paste passwords into this chat.
 The agent asks you to put your Wi-Fi passphrase and node password into a
 file or a hidden prompt yourself, so they never go through the chat.
 
+**Then run it from your agent.** Once the node is up, an agent on the same
+network can show who is connected, link nodes, drop links and change
+settings:
+
+```text
+Help me run my AllStarLink node. It runs Asterism on this network. Clone
+https://github.com/pid1/asterism and follow docs/agent-control.md exactly.
+Do not ask me to paste passwords into this chat.
+```
+
+You type the node's admin password once, at a hidden prompt in your own
+terminal. Links are listen-only unless you ask for two-way.
+
 **By hand.** You need [Nix](https://nixos.org) and
 [devenv](https://devenv.sh):
 
@@ -113,6 +127,7 @@ Two things to know before you put a node online:
 |---|---|
 | [Installation](docs/installation.md) | Flashing a board and writing your settings |
 | [Install with your AI agent](docs/agent-install.md) | Step-by-step instructions written for an AI coding agent |
+| [Control with your AI agent](docs/agent-control.md) | Links, status and settings from an agent or a script on your network |
 | [Configuration](docs/configuration.md) | Every setting, the web UI and node links |
 | [Boards](docs/platforms/) | Each supported board, and the tested-hardware chart |
 | [Announcements](docs/announcements.md) | Tones and CW, or speech from your own ASL3 node's sounds |

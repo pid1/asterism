@@ -1,0 +1,302 @@
+{
+  "schema": "cygnus-project/1",
+  "project": {
+    "slug": "asterism",
+    "name": "Asterism",
+    "owner": "pid1",
+    "kind": "Firmware",
+    "tagline": "An AllStarLink node on a cheap microcontroller board",
+    "free": true,
+    "intro": "Run an AllStarLink node with no Asterisk, no Linux and no Raspberry Pi. Asterism is open source Rust firmware for ESP32 boards that registers with AllStarLink, takes connections from apps and links to other nodes.",
+    "status": "early",
+    "status_note": "Early development. There's no packaged release yet, so you build it from source, and it has no radio interface yet.",
+    "repo_url": "https://github.com/pid1/asterism",
+    "license": "Open source, BSD 3-Clause",
+    "license_url": "https://opensource.org/license/bsd-3-clause",
+    "cost": "Nothing for the firmware. You supply a board, or use a gadget you already own.",
+    "requirements": [
+      "An AllStarLink account and node number, which need an amateur radio license",
+      "A supported ESP32 board",
+      "Nix and devenv to build it, or a coding agent to do it for you",
+      "2.4 GHz Wi-Fi"
+    ],
+    "disclaimer": "Asterism is an independent project. It is not part of, or endorsed by, AllStarLink, Inc."
+  },
+  "updated": "2026-12-15",
+  "facts": [
+    {
+      "icon": "scale",
+      "text": "Open source"
+    },
+    {
+      "icon": "cpu",
+      "text": "Runs on ESP32"
+    },
+    {
+      "icon": "braces",
+      "text": "Written in Rust"
+    }
+  ],
+  "sections": [
+    {
+      "id": "node",
+      "title": "As a node"
+    },
+    {
+      "id": "board",
+      "title": "On the board"
+    },
+    {
+      "id": "care",
+      "title": "Security and updates"
+    }
+  ],
+  "features": [
+    {
+      "id": "display",
+      "title": "Status you can read across the room",
+      "line": "On boards with e-ink, the screen shows your call, node number, registration and who's connected. It keeps showing with no glow at night.",
+      "icon": "monitor",
+      "section": "board",
+      "size": "headline",
+      "status": "shipped",
+      "exhibit": "screen"
+    },
+    {
+      "id": "node",
+      "title": "A real node over Wi-Fi",
+      "line": "Registers with AllStarLink, and bridges up to eight connections from apps and other nodes.",
+      "icon": "radio-tower",
+      "section": "node",
+      "size": "headline",
+      "status": "shipped",
+      "exhibit": "links"
+    },
+    {
+      "id": "web",
+      "title": "A web page for settings",
+      "line": "Check status, link nodes, add accounts and change settings from a browser on your own network.",
+      "icon": "globe",
+      "section": "node",
+      "size": "headline",
+      "status": "shipped",
+      "exhibit": "web"
+    },
+    {
+      "id": "agent-control",
+      "title": "Run it from your agent",
+      "line": "Ask your agent who's connected, link a node, drop a link or change a setting. It works from any computer that can reach the node and log in, and listens only unless you ask to talk.",
+      "icon": "bot",
+      "section": "node",
+      "size": "headline",
+      "status": "shipped",
+      "exhibit": "agent"
+    },
+    {
+      "id": "links",
+      "title": "Links with the usual commands",
+      "line": "Connect and disconnect with the DTMF commands you know, like `*3` and `*1`, accept links from other nodes, and keep one link that comes back by itself.",
+      "icon": "link",
+      "section": "node",
+      "size": "feature",
+      "status": "shipped"
+    },
+    {
+      "id": "apps",
+      "title": "Works with apps",
+      "line": "Accepts IAX clients and AllStarLink app sign-ins, including Pocket Shack.",
+      "icon": "smartphone",
+      "section": "node",
+      "size": "feature",
+      "status": "shipped"
+    },
+    {
+      "id": "boards",
+      "title": "Boards from a MagTag to a night light",
+      "line": "Runs on the Heltec Vision Master E290, generic ESP32-S3 boards with 16 MB flash and 8 MB PSRAM, the Adafruit MagTag and the Nanit Light & Sound.",
+      "icon": "cpu",
+      "section": "board",
+      "size": "feature",
+      "status": "shipped"
+    },
+    {
+      "id": "announce",
+      "title": "Announcements",
+      "line": "Hear status and link changes in tones and CW, or in speech built from your own ASL3 node's sound files.",
+      "icon": "volume-2",
+      "section": "board",
+      "size": "feature",
+      "status": "shipped"
+    },
+    {
+      "id": "ble",
+      "title": "Set up over USB or Bluetooth",
+      "line": "Give the board its settings from a computer, or from a phone on boards with Bluetooth.",
+      "icon": "bluetooth",
+      "section": "board",
+      "size": "feature",
+      "status": "shipped"
+    },
+    {
+      "id": "updates",
+      "title": "Signed updates",
+      "line": "Updates are signed, and a board goes back to its old firmware by itself if the new one fails.",
+      "icon": "shield-check",
+      "section": "care",
+      "size": "feature",
+      "status": "shipped"
+    },
+    {
+      "id": "closed",
+      "title": "Closed unless you open it",
+      "line": "With no sign-in method built in, the node accepts no inbound connections. An allowlist can limit links.",
+      "icon": "lock-keyhole",
+      "section": "care",
+      "size": "feature",
+      "status": "shipped"
+    },
+    {
+      "id": "tested",
+      "title": "Checked against ASL3",
+      "line": "A real ASL3 node is the reference the tests compare against.",
+      "icon": "test-tube-diagonal",
+      "section": "care",
+      "size": "feature",
+      "status": "shipped"
+    },
+    {
+      "id": "agent",
+      "title": "Flash it with an agent",
+      "line": "Paste one prompt into a coding agent and it builds, flashes and checks the board, without asking for your passwords in chat.",
+      "icon": "terminal",
+      "section": "care",
+      "size": "feature",
+      "status": "shipped"
+    },
+    {
+      "id": "radio-if",
+      "title": "A radio interface",
+      "line": "Connect a handheld through an audio codec and isolated push to talk.",
+      "icon": "radio",
+      "section": "node",
+      "size": "detail",
+      "status": "planned"
+    }
+  ],
+  "exhibits": {
+    "screen": {
+      "type": "image",
+      "src": "assets/screen.png",
+      "alt": "E-ink status screen: call sign N0CALL, node 123456, Registered, and three connected nodes",
+      "caption": "The status screen, with a sample call and node.",
+      "source": "docs/images/display, rendered by the firmware"
+    },
+    "links": {
+      "type": "image",
+      "src": "assets/idle.png",
+      "alt": "E-ink status screen: call sign N0CALL, node 123456, Registered, with one node linked",
+      "source": "docs/images/display, rendered by the firmware"
+    },
+    "web": {
+      "type": "image",
+      "src": "assets/web.png",
+      "alt": "Asterism's web page on a phone, showing the accounts that can connect to the node",
+      "source": "docs/images/webui",
+      "dark_src": "assets/web-dark.png"
+    },
+    "agent": {
+      "type": "transcript",
+      "title": "A sample conversation",
+      "turns": [
+        {
+          "who": "You",
+          "text": "Is my node up?",
+          "me": true
+        },
+        {
+          "who": "Your agent",
+          "text": "Yes. Node 123456 is registered and nothing is linked."
+        },
+        {
+          "who": "You",
+          "text": "Link it to 654321.",
+          "me": true
+        },
+        {
+          "who": "Your agent",
+          "text": "Linked to 654321, listen only. Nothing is being sent to it. Want a two-way link instead?"
+        },
+        {
+          "who": "You",
+          "text": "No, listening is fine. Who else is connected?",
+          "me": true
+        },
+        {
+          "who": "Your agent",
+          "text": "Only 654321, and it's talking now."
+        }
+      ],
+      "caption": "A sample, with example node numbers.",
+      "source": "Written from docs/agent-control.md and nodectl's real results"
+    }
+  },
+  "steps": [
+    {
+      "title": "Get a node number",
+      "line": "Request one in the AllStarLink portal, with your licensed account."
+    },
+    {
+      "title": "Flash the board",
+      "line": "Plug it in over USB and run one command, or hand the job to a coding agent."
+    },
+    {
+      "title": "Change the password",
+      "line": "Set your own admin password on the web page first."
+    },
+    {
+      "title": "Connect",
+      "line": "Link to a node yourself, ask your agent to do it, or sign in from an app."
+    }
+  ],
+  "install": {
+    "heading": "Build and flash it",
+    "intro": "There's no packaged release yet. A coding agent can flash the board and then run the node for you, or you can do it by hand.",
+    "button": "Flash a board",
+    "nav": "Flash it",
+    "commands": [
+      {
+        "label": "Flash it with a coding agent",
+        "code": "Flash Asterism onto the ESP32 board plugged into\nthis computer and bring it up as my AllStarLink\nnode. Clone https://github.com/pid1/asterism and\nfollow docs/agent-install.md exactly. Do not ask\nme to paste passwords into this chat."
+      },
+      {
+        "label": "Then run it from your agent",
+        "code": "Help me run my AllStarLink node. It runs Asterism\non this network. Clone\nhttps://github.com/pid1/asterism and follow\ndocs/agent-control.md exactly. Do not ask me to\npaste passwords into this chat."
+      },
+      {
+        "label": "Or flash it by hand",
+        "code": "git clone https://github.com/pid1/asterism && cd asterism\ndevenv shell\nesp-setup\ncp firmware/secrets.toml.example firmware/secrets.toml\nflash e290\nmonitor --reset"
+      }
+    ],
+    "after": "The first build downloads the ESP32 toolchain and takes a while.",
+    "docs_url": "https://github.com/pid1/asterism/blob/main/docs/installation.md",
+    "docs_label": "Installation guide"
+  },
+  "limits": [
+    {
+      "title": "No radio yet",
+      "line": "It links nodes and apps. It can't key a transmitter today."
+    },
+    {
+      "title": "Change the default password",
+      "line": "The web page starts with a known admin password. Set your own before the node goes online."
+    },
+    {
+      "title": "Settings aren't encrypted",
+      "line": "Someone holding the board can read your Wi-Fi and node passwords, unless you turn on flash encryption, which can't be undone."
+    }
+  ],
+  "assets": {
+    "mark": "assets/mark.svg",
+    "hero": "assets/hero.svg"
+  }
+}

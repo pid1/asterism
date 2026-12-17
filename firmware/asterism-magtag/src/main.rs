@@ -18,6 +18,7 @@
 
 mod audio;
 mod board;
+mod boot_record;
 mod il0373;
 mod pixels;
 mod status;
@@ -49,6 +50,7 @@ fn main() -> anyhow::Result<()> {
     esp_idf_svc::log::EspLogger::initialize_default();
 
     info!("Asterism {} on {}", env!("CARGO_PKG_VERSION"), board::NAME);
+    let record = boot_record::running();
     // First: notes whether this image is a new, unconfirmed update.
     let boot = BootCheck::start();
     sysinfo::log_boot_report();
@@ -92,10 +94,12 @@ fn main() -> anyhow::Result<()> {
         let why = format!("{problem}; set it up over USB (`provision`)");
         error!("config: {why}");
         status.phase(Phase::NotSetUp);
+        record.log();
         idle(&why);
     }
     status.phase(Phase::Joining);
     usb_settle();
+    record.log();
     let (ssid, pass) = (
         cfg.wifi_ssid.as_deref().unwrap_or_default(),
         cfg.wifi_pass.as_deref().unwrap_or_default(),
@@ -129,17 +133,12 @@ fn main() -> anyhow::Result<()> {
     });
     // The LAN web UI (asterism-plugin-webui-esp32; `webui` setting, on by
     // default). If it cannot start, the node runs on without it.
-    let _webui = asterism_plugin_webui_esp32::start(
-        &nvs,
-        &cfg,
-        running.status_feed(),
-        board::NAME,
-        Some(ota.clone()),
-    )
-    .unwrap_or_else(|e| {
-        error!("webui: not started: {e:#}");
-        None
-    });
+    let _webui =
+        asterism_plugin_webui_esp32::start(&nvs, &cfg, &running, board::NAME, Some(ota.clone()))
+            .unwrap_or_else(|e| {
+                error!("webui: not started: {e:#}");
+                None
+            });
     running.service(move || {
         ota.each_second();
     })

@@ -22,6 +22,7 @@
 
 pub mod announce;
 pub mod config;
+pub mod control;
 pub mod events;
 pub mod https;
 pub mod lookup;
@@ -115,6 +116,7 @@ pub struct Running {
     lookup: Arc<DeviceLookup>,
     ip: Arc<Mutex<Option<Ipv4Addr>>>,
     net: Arc<registration::NetSignal>,
+    control: control::LinkControl,
 }
 
 /// Read-only handles on the running node's state, for a status display.
@@ -174,6 +176,26 @@ fn asl_node_auth(
 /// setting once, at warn level and without values. Also returns which
 /// clients may run DTMF commands.
 fn build_auth(
+    cfg: &DeviceConfig,
+    node_number: &str,
+    lookup: &Arc<DeviceLookup>,
+    own_public: &Arc<OwnPublicIp>,
+) -> anyhow::Result<(AuthChain, CommandPolicy)> {
+    #[cfg(feature = "no-auth")]
+    {
+        let _ = (cfg, node_number, lookup, own_public);
+        warn!("auth: none (a no-auth build): DenyAll only, every inbound call and link is refused");
+        Ok((
+            AuthChain(vec![Box::new(asterism_core::DenyAll)]),
+            CommandPolicy::default(),
+        ))
+    }
+    #[cfg(not(feature = "no-auth"))]
+    build_auth_chain(cfg, node_number, lookup, own_public)
+}
+
+#[cfg(not(feature = "no-auth"))]
+fn build_auth_chain(
     cfg: &DeviceConfig,
     node_number: &str,
     lookup: &Arc<DeviceLookup>,
@@ -250,6 +272,20 @@ impl Running {
             ),
             None => info!("links: {table}, then DNS under {domain}; no link_allowlist"),
         }
+        if let Some(s) = &cfg.startup_link {
+            info!(
+                "links: startup link to node {}, {}",
+                s.node,
+                if s.role == asterism_core::LegRole::Transceive {
+                    "transceive"
+                } else {
+                    "monitor only"
+                }
+            );
+        }
+        if let Some(p) = cfg.startup_problem {
+            warn!("config: no startup link: {p}; fix it and re-run `provision`");
+        }
         // This node's public address as the registration server sees it,
         // for the same-NAT rule; set by the registration thread.
         let own_public = Arc::new(OwnPublicIp::new());
@@ -262,6 +298,7 @@ impl Running {
         }
         let (announcer, announce_line) = announce::setup(cfg);
         info!("{announce_line}");
+        let (control, commands) = control::LinkControl::new();
         node::spawn_thread(NodeSetup {
             config: NodeConfig {
                 node_number: node_number.clone(),
@@ -274,12 +311,19 @@ impl Running {
             log: log_tx,
             stats: stats.clone(),
             lookup: lookup.clone(),
-            node_auth: Some(asl_node_auth(cfg, &node_number, &lookup, &own_public)),
+            node_auth: if cfg!(feature = "no-auth") {
+                None
+            } else {
+                Some(asl_node_auth(cfg, &node_number, &lookup, &own_public))
+            },
             command_policy,
-            config_problems: cfg.access.problems.len() as u32,
+            config_problems: cfg.access.problems.len() as u32
+                + u32::from(cfg.startup_problem.is_some()),
+            startup_link: cfg.startup_link.clone(),
             own_public: own_public.clone(),
             announcer,
             speaker: extras.speaker,
+            commands,
         })?;
 
         let net = Arc::new(registration::NetSignal::new(
@@ -307,7 +351,13 @@ impl Running {
             lookup,
             ip,
             net,
+            control,
         })
+    }
+
+    /// Runs link commands on the node (for the web UI).
+    pub fn link_control(&self) -> control::LinkControl {
+        self.control.clone()
     }
 
     /// Handles for a status display.

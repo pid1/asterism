@@ -19,7 +19,7 @@ LINK_SCENARIOS = ("TOK-03", "LNK-01", "LNK-02", "LNK-03", "LNK-04", "LNK-05", "L
                   # scenarios/test_clients.py (managed DUT as well)
                   "CLI-03", "AUTH-01",
                   "ANN-01", "ANN-02",
-                  "WEB-01", "WEB-02", "WEB-03")
+                  "WEB-01", "WEB-02", "WEB-03", "WEB-04")
 
 
 def _free_udp_port() -> int:
@@ -96,6 +96,8 @@ def test_scenarios_against_scripted_server(tmp_path, auth_mode):
     # Link scenarios need a managed asterism-host (ASTERISM_HOST_BIN), which
     # _env() strips: they must skip cleanly here.
     expect.update({s: "skip" for s in LINK_SCENARIOS})
+    # BR-03 is long and opt-in (ASTERISM_BR03=1): it skips here.
+    expect["BR-03"] = "skip"
     try:
         out = subprocess.run([sys.executable, "-m", "pytest", "scenarios", "-q", "-p", "no:cacheprovider"],
                              cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)

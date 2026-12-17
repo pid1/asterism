@@ -231,7 +231,8 @@ for a port, `true` or `false` for a switch, `1999,2000` for a list.
 
 Not exposed over Bluetooth: everything else `provision` writes is USB
 only, including client accounts (`[[client]]`, and the older
-`test_client_*` keys), `inbound_allow`, `inbound_deny`, `echo_test`,
+`test_client_*` keys), `inbound_allow`, `inbound_deny`, `startup_link`,
+`startup_link_mode`, `echo_test`,
 `announce`, `announce_mode`, `webui`, `ota_url`, `ota_allow_older` and
 `volume`.
 

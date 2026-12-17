@@ -47,6 +47,8 @@ printed by the firmware, by `provision` or by `build-firmware`.
 | `inbound_allow` | `in_allow` | no | Comma-separated node numbers. When set, only these nodes may link in. See [Inbound node lists](#inbound-node-lists) |
 | `inbound_deny` | `in_deny` | no | Comma-separated node numbers that may never link in; checked before `inbound_allow` |
 | `link_allowlist` | `link_allow` | no | Testing rail. Comma-separated node numbers. When set, the node links out only to these nodes and accepts inbound node links only from them, whatever the inbound lists say. Unset: no restriction |
+| `startup_link` | `startup_link` | no | One node number. The node links to it by itself after it starts, and again whenever that link is lost. Must be on `link_allowlist` if that is set. See [The startup link](#the-startup-link) |
+| `startup_link_mode` | `startup_mode` | no | `monitor` (default, listen only) or `transceive` (two-way) |
 | `test_client_user`, `test_client_secret`, `test_may_command` | written as client account `cl0` | no | The single test client of earlier versions, still accepted: see [Earlier test-client keys](#earlier-test-client-keys) |
 | `echo_test` | `echo_test` (u8) | no | `true` adds an echo leg: a single caller hears itself 1 s after it stops talking. Testing only |
 | `status_led_gpio` | `status_led_gpio` (u8) | no | Generic ESP32-S3 build only: the GPIO of a plain status LED (lit when high), which then blinks once a second. One of 1, 2, 4 to 18, 21, 38 to 42, 47, 48. Unset: no LED, no GPIO touched. The E290, Nanit and MagTag builds ignore it |
@@ -76,7 +78,9 @@ or by an older `provision`), the firmware logs which setting at warn level
 - a bad client account: disables that account only; the others keep
   working;
 - a bad `inbound_allow` or `inbound_deny`: refuses **every** inbound node
-  link, never ignores the list; clients and outbound links still work.
+  link, never ignores the list; clients and outbound links still work;
+- a bad `startup_link` or `startup_link_mode`: no startup link; everything
+  else works.
 
 See [When a setting is unusable](#when-a-setting-is-unusable).
 
@@ -176,6 +180,28 @@ the depth held, the current target playout delay (it starts at 60 ms and
 adapts between 40 and 300 ms) and frames dropped to shorten that delay. A
 transmission that ends with an UNKEY is not concealed; one that just stops
 fades out over 60 ms of concealment.
+
+### The startup link
+
+Links made by a command end when the node restarts. `startup_link = "654321"`
+names one node to link to without a command: about 5 seconds after the node
+starts, and again whenever that link is lost, for example because the other
+node restarted or Wi-Fi dropped.
+
+- **It listens only** unless `startup_link_mode = "transceive"`.
+- **Waits grow** while the other node cannot be reached: 15 s, then double, up
+  to 5 minutes between attempts. A link that stays up for 5 minutes starts the
+  waits over. Failed attempts are logged but not announced.
+- **Your commands win.** Disconnecting that node (`*1`, `*76` or the web UI)
+  stops it until the next restart. Linking to it again by command starts it
+  again, in the mode you chose, until the next restart.
+- `link_allowlist` applies: with it set, the startup link must be on it.
+- Link only to a node whose owner is happy to have yours there all the time.
+- **The node is rarely idle** with such a link, and updates and saving
+  settings need an idle node. Disconnect it first; a restart brings it back.
+  Automatic updates wait for as long as the link is up.
+
+The web UI's status page and `/status.json` (`startup_link`) show it.
 
 ### The static node table
 
@@ -387,6 +413,19 @@ the default port, and then offers to save your answers to
 `firmware/secrets.toml` with mode 600. Without a terminal (in a script) it
 fails with a message naming the missing keys rather than waiting.
 
+The prompts are tested on a pseudo-terminal on macOS and, in CI, on Linux
+(`conformance/tests/selftest/test_provision_prompts.py`):
+- Hidden answers are never echoed.
+- The default port is taken on Enter.
+- A saved file is mode 600 and reads back exactly, including a passphrase
+  with spaces, `#`, quotes and non-ASCII letters.
+- Declining the save writes nothing.
+- Ctrl+C at any prompt leaves no file and no temporary directory behind.
+- A file missing only the passphrase asks only for that.
+
+A real terminal app was not driven by hand, and shell history is
+untouched: the answers are typed at prompts, never on a command line.
+
 ## Provisioning
 
 ```sh
@@ -453,10 +492,28 @@ choose one of at least 8 characters.
 
 | Page | Login | What it does |
 |---|---|---|
-| Status (`/`) | no | Registration and the address AllStarLink saw, the node's LAN address and IAX2 port, links with their direction and mode and each link's jitter buffer (target delay; frames late, lost, concealed and dropped), and the node's counters. When the node started without some of its settings (disabled accounts, refused node lists) a notice says how many, with links to Settings and Accounts. While a firmware update or a Bluetooth onboarding window runs, a notice says the node is not taking new calls or links, and why. No secrets. It updates itself every few seconds while open |
+| Status (`/`) | no, except to control links | Registration and the address AllStarLink saw, the node's LAN address and IAX2 port, links with their direction and mode and each link's jitter buffer (target delay; frames late, lost, concealed and dropped), and the node's counters. When the node started without some of its settings (disabled accounts, refused node lists) a notice says how many, with links to Settings and Accounts. While a firmware update or a Bluetooth onboarding window runs, a notice says the node is not taking new calls or links, and why. No secrets. It updates itself every few seconds while open. Logged in, with the admin password changed, it also links a node (listen only or two-way), disconnects one, or disconnects all |
 | Settings | yes | The settings in the table above except client accounts (the Accounts page), `web_admin_password` (the Password page), `ota_url`, `ota_allow_older`, `button_gpio`, `volume`, `ble_boot_window` and the earlier test-client keys; plus automatic updates. Secrets (Wi-Fi passphrase, node password) are write-only: the page shows only whether each is set; leave a field empty to keep it. Also config export and import, and Restart |
 | Password | yes | Change the admin password |
 | Firmware | yes | The running version and app slot, the update in progress, install from a file (with progress), fetch the latest release, automatic updates on or off, and the unsigned-image override. While the admin password is the default only the version and state are shown. See [Updates](updates.md#the-web-uis-firmware-page) |
+
+### Links and status for programs
+
+An AI agent or a script controls a node with `nodectl`
+(`firmware/tools/nodectl.py`, plain Python, no packages; see
+[Controlling a node](agent-control.md)). It uses these requests, under the
+same rules as the pages (local network only, login, CSRF token):
+
+| Request | Login | What it does |
+|---|---|---|
+| `GET /status.json` | no | The status page's facts: `node`, `registration` (`registered`, `pending`, `failed`, `no-password`, ...), `links` (each with `name`, `kind`, `mode`, `receiving`, `sending`), `connecting`, `default_password`, `restart_needed` and more |
+| `POST /links.json` | yes, and the default admin password changed | Form fields `csrf` (from any page after login), `action` (`monitor`, `transceive`, `disconnect` or `disconnect-all`) and `node` (4 to 6 digits). Answers `{"ok": true, "message": "..."}`, or `"ok": false` with the node's reason and status 400, 403, 409 or 503 |
+
+A link command does what `*2`, `*3`, `*1` and `*76` do, so `link_allowlist`
+applies. `ok` means the node accepted it; the link is up when it appears in
+`links`.
+
+### Saving and restarting
 
 **Settings take effect after a restart.** The node reads its settings when
 it starts, so after saving the page says so and offers **Restart now**
@@ -536,8 +593,8 @@ carries `ota_auto_update`, the automatic-update setting, which is not an NVS
 key here: the web UI sets it through the update service, which refuses it
 while the admin password is the default, and it applies at once (every
 other setting applies at the next restart). The node lists
-(`link_allowlist`, `inbound_allow`, `inbound_deny`) and `announce_mode` are
-checked with the same code the board uses at start
+(`link_allowlist`, `inbound_allow`, `inbound_deny`), the startup link and
+`announce_mode` are checked with the same code the board uses at start
 (`asterism-device-config`, `Audience::parse`).
 
 ```json
@@ -620,7 +677,7 @@ profile, the pairing rules and their limits are in
   `link_allowlist`, `nodes`, `dns_domain`, `allow_same_nat`,
   `ble_boot_window`, and on the generic build `status_led_gpio` and
   `button_gpio`. The test client, client accounts, inbound lists,
-  announcement, web UI and update settings, `volume` and `echo_test` stay USB-only
+  startup link, announcement, web UI and update settings, `volume` and `echo_test` stay USB-only
   (or the web UI, for the settings it shows). `web_admin_password` follows
   the web UI's policy and is stored as [its salted
   record](#the-admin-password-record), never as text; it cannot be cleared
@@ -703,6 +760,7 @@ keys:
 | `lookup` | `"static"` | `"dns"` adds AllStarLink DNS after the `[nodes]` table |
 | `dns_domain` | `nodes.allstarlink.org` | Zone for `lookup = "dns"` |
 | `[nodes]` | empty | `<node> = "host:port"` (port defaults to 4569), consulted first |
+| `startup_link`, `startup_link_mode` | unset, `"monitor"` | [The startup link](#the-startup-link), as on the board |
 | `[asl_node] enforce_source_ip` | `true` | Reject inbound links whose source IP is not the node's |
 | `[asl_node] allow_same_nat` | `true` | The [same-NAT rule](#same-nat), with `public_ip` as this node's public address |
 | `[asl_node] public_ip` | unset | This node's public address (the host does not register with the real service, so it is a setting); without it the same-NAT rule never applies |
@@ -720,7 +778,7 @@ keys:
 
 On the host, the device settings in the web UI (Wi-Fi, node password, ...)
 are kept in memory and never applied: they exist so the pages can be tried
-in a browser and by the conformance harness (`WEB-01` to `WEB-03`) without a
+in a browser and by the conformance harness (`WEB-01` to `WEB-04`) without a
 board. The admin password is the default at every start, and Restart is not
 offered.
 

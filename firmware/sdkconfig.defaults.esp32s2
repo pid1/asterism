@@ -18,3 +18,8 @@ CONFIG_SPIRAM_USE_MALLOC=y
 # USB Serial/JTAG. esptool and espflash reset the chip into download mode
 # through this console, so flashing needs no button presses.
 CONFIG_ESP_CONSOLE_USB_CDC=y
+
+# The startup record (asterism-magtag/idf): retained RTC memory that the
+# bootloader and the application both see.
+CONFIG_BOOTLOADER_CUSTOM_RESERVE_RTC=y
+CONFIG_BOOTLOADER_CUSTOM_RESERVE_RTC_SIZE=0xA0

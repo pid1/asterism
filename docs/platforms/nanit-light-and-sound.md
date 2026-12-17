@@ -94,5 +94,29 @@ On one unit, 2026-12-11, firmware 0.1.0 built at commit 255badb, flashed with
   The link came up and went down cleanly, no audio arrived over it, and the
   laptop microphone recorded two bursts of CW at about 790 Hz from the
   speaker, the connect and the disconnect announcements.
+- **AUTH-00** (2026-12-12, a spare Nanit, hardened, built with
+  `--features no-auth` and installed as a signed update): from a Mac on the
+  LAN, `ASTERISM_DUT_AUTH=none conformance scenarios` passed TOK-02 and
+  AUTH-00. A node's and a client's NEW were both rejected after the token
+  check. As a control, the test client with its valid account was also
+  rejected, with no MD5 challenge, while the same node had accepted it on
+  a normal build.
+- **BR-03** (2026-12-12, scripted clients on a Mac on the LAN, every
+  client sending a tone at once; `scenarios/test_load.py`):
+  - **Short runs:** 60 s with 7 talkers stayed up. Per leg, 87–99.8 % of
+    frames arrived; the later legs lost the most, because the 8 KiB send
+    ring overflowed (`tx queue dropped` about 600 a minute).
+  - **10-minute runs** first reset the board after about 2.5 min (task
+    watchdog). The cause was the registration refresh's TLS handshake,
+    seconds of maths with no break, which kept a core's idle task from
+    running (#101). With that fixed, 5 talkers ran the full 10 minutes:
+    no reset, 99.89 % or more of every leg's frames, every PING answered,
+    and registration refreshing throughout. BR-03 still marks it failed
+    for one 160 ms gap (its limit is 100 ms).
+  - **7 talkers** saturate the Wi-Fi link: about 600 send errors a
+    minute, and after about 4 min the Wi-Fi task held core 0 past the
+    watchdog (#103). Five talkers at once is this board's tested limit;
+    one or two at a time, the normal case, is far inside it.
+  - **Node ticks** stayed on time throughout.
 - **Not yet checked:** the passkey on the clock, the top button, a
   transceive link to a node of our own.

@@ -22,6 +22,11 @@ auth = "iaxclient"
 # "dns" ([nodes] first, then <node>.nodes.allstarlink.org TXT records).
 lookup = "static"
 
+# A node to link to at start, and again whenever that link is lost. Listens
+# only unless the mode is "transceive".
+# startup_link = "654321"
+# startup_link_mode = "monitor"
+
 # Static node table: node number = "host:port" (port defaults to 4569).
 # 654321 is a made-up example; list only nodes you may link to.
 [nodes]

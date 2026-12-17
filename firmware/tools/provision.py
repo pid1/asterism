@@ -108,6 +108,8 @@ KEYS: dict[str, tuple[str, str, bool]] = {
     "test_client_secret": ("test_secret", "string", True),
     "test_may_command": ("test_may_cmd", "u8", False),
     "link_allowlist": ("link_allow", "string", False),
+    "startup_link": ("startup_link", "string", False),
+    "startup_link_mode": ("startup_mode", "string", False),
     "inbound_allow": ("in_allow", "string", False),
     "inbound_deny": ("in_deny", "string", False),
     "echo_test": ("echo_test", "u8", False),
@@ -774,6 +776,16 @@ def validate(values: dict[str, str]) -> list[str]:
             nodes = split_list(values[k])
             if not nodes or not all(n.isascii() and n.isdigit() and 1 <= len(n) <= 10 for n in nodes):
                 errs.append(f"{k} must be comma-separated node numbers")
+    if "startup_link" in values:
+        s = values["startup_link"].strip()
+        if not (s.isascii() and s.isdigit() and 1 <= len(s) <= 10):
+            errs.append("startup_link must be one node number")
+        elif s == node:
+            errs.append("startup_link is this node's own number")
+        elif "link_allowlist" in values and s not in split_list(values["link_allowlist"]):
+            errs.append("startup_link is not in link_allowlist")
+    if "startup_link_mode" in values and values["startup_link_mode"] not in ("monitor", "transceive"):
+        errs.append("startup_link_mode must be monitor or transceive")
     if "ota_url" in values:
         u = values["ota_url"].strip()
         if not (u.startswith("http://") or u.startswith("https://")) or len(u) > 500 or " " in u:

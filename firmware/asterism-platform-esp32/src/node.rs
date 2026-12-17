@@ -12,7 +12,7 @@
 use std::io;
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::Ordering;
-use std::sync::mpsc::{SyncSender, TrySendError};
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -31,6 +31,7 @@ use asterism_plugin_auth_asl_public as asl_public;
 use asterism_plugin_auth_iaxclient::CommandPolicy;
 use esp_idf_svc::hal::cpu::Core;
 
+use crate::control::{Answer, Command, CONTROL_LEG};
 use crate::events::describe;
 use crate::lookup::DeviceLookup;
 use crate::sender::{self as udp_sender, Sender};
@@ -123,6 +124,8 @@ pub struct NodeSetup {
     /// Unusable access settings found at start (logged already), for the
     /// status snapshot.
     pub config_problems: u32,
+    /// The node to link to by itself.
+    pub startup_link: Option<asterism_device_config::StartupLink>,
     /// This node's public address as the registration server saw it (for
     /// noting same-NAT links in the log).
     pub own_public: Arc<OwnPublicIp>,
@@ -132,6 +135,8 @@ pub struct NodeSetup {
     /// a receive-only local leg whose mixed frames (linked audio and
     /// announcements) are offered here, never waiting.
     pub speaker: Option<SyncSender<Pcm>>,
+    /// Link commands from the web UI ([`crate::control`]).
+    pub commands: Receiver<Command>,
 }
 
 /// Inbound node links waiting for their lookup, at most.
@@ -323,9 +328,29 @@ struct Runner {
     pending_node_auth: Vec<PendingNodeAuth>,
     command_policy: CommandPolicy,
     own_public: Arc<OwnPublicIp>,
+    commands: Receiver<Command>,
+    /// The web UI's command in progress: its digits and where its answer
+    /// goes. A lookup can take a few seconds.
+    answering: Option<(String, SyncSender<Answer>)>,
 }
 
 impl Runner {
+    /// Starts a waiting web UI command, if any. One per tick at most, and
+    /// no cheaper or dearer than the same command sent as DTMF.
+    fn poll_commands(&mut self, now_ms: u64) {
+        let Ok(c) = self.commands.try_recv() else {
+            return;
+        };
+        self.answering = Some((c.command.digits(), c.answer));
+        let mut out = Queued {
+            sender: &mut self.sender,
+            stats: &mut self.stats,
+        };
+        self.node
+            .run_command(now_ms, CONTROL_LEG, c.command, &mut out);
+        self.sender.flush();
+    }
+
     fn say(&mut self, line: String) {
         self.log_msg(LogMsg::Line(line));
     }
@@ -402,6 +427,22 @@ impl Runner {
                     .and_then(|m| m.strip_suffix(" not found"));
                 if node.is_some_and(|n| !self.lookup.allowed(n)) {
                     line.push_str(" (not in link_allowlist)");
+                }
+            }
+            if let Event::DtmfCommand {
+                leg: CONTROL_LEG,
+                digits,
+                result,
+            } = &e
+            {
+                if self.answering.as_ref().is_some_and(|(d, _)| d == digits) {
+                    if let Some((_, answer)) = self.answering.take() {
+                        // Nobody waits any more if the web UI timed out.
+                        let _ = answer.try_send(match result {
+                            Ok(m) => Ok(m.clone()),
+                            Err(m) => Err(format!("{m}{line}")),
+                        });
+                    }
                 }
             }
             match &e {
@@ -631,6 +672,9 @@ fn run(setup: NodeSetup, socket: Arc<UdpSocket>, sender: Sender) -> io::Result<(
     };
     node.set_lookup(Box::new(setup.lookup.clone()));
     node.set_config_problems(setup.config_problems);
+    if let Some(s) = setup.startup_link {
+        node.set_startup_link(&s.node, s.role);
+    }
     if let Some((config, voice)) = setup.announcer {
         node.set_announcer(config, voice);
     }
@@ -651,6 +695,8 @@ fn run(setup: NodeSetup, socket: Arc<UdpSocket>, sender: Sender) -> io::Result<(
         pending_node_auth: Vec::new(),
         command_policy: setup.command_policy,
         own_public: setup.own_public,
+        commands: setup.commands,
+        answering: None,
     };
     let wdt = sys::watchdog_subscribe();
     r.say(format!(
@@ -707,6 +753,7 @@ fn run(setup: NodeSetup, socket: Arc<UdpSocket>, sender: Sender) -> io::Result<(
                 }
                 u32::try_from(r.node.active_calls()).unwrap_or(u32::MAX)
             });
+            r.poll_commands(now_ms);
             r.drain_events();
             if r.lookup.take_done() > 0 || !r.pending_node_auth.is_empty() {
                 r.retry_node_auth(now_ms);
