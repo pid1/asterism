@@ -6,9 +6,11 @@
 //! 0xFF (no SSD1680 on the bus), so it has the IL0373 of the original
 //! board (Good Display GDEW029T5 panel).
 //!
-//! Black and white only, with the controller's OTP waveform for that mode
-//! (panel setting 0x1F) and a full refresh every time: the four-grey
-//! waveforms CircuitPython loads are not needed for the status screen.
+//! Black and white only. Full refreshes use the controller's OTP waveform
+//! for that mode (panel setting 0x1F); partial refreshes (about 0.33 s
+//! against 2.8 s) load a short waveform into the LUT registers (0x3F),
+//! see [`partial_lut`]. The four-grey waveforms CircuitPython loads are
+//! not needed for the status screen.
 //! Every update runs the whole sequence: hardware reset, power settings,
 //! power on, both images, refresh, power off, deep sleep. The images are
 //! copied through a 64-byte internal-RAM buffer, as in the E290's driver
@@ -41,8 +43,31 @@ mod cmd {
     pub const DTM1: u8 = 0x10;
     pub const REFRESH: u8 = 0x12;
     pub const DTM2: u8 = 0x13;
+    pub const LUT_VCOM: u8 = 0x20;
+    pub const LUT_WW: u8 = 0x21;
+    pub const LUT_BW: u8 = 0x22;
+    pub const LUT_WB: u8 = 0x23;
+    pub const LUT_BB: u8 = 0x24;
+    pub const PLL: u8 = 0x30;
     pub const CDI: u8 = 0x50;
+    pub const VCM_DC: u8 = 0x82;
     pub const RESOLUTION: u8 = 0x61;
+}
+
+/// Partial refresh: the waveforms are loaded into the LUT registers
+/// (panel setting bit REG_EN) instead of read from the OTP. Each LUT is
+/// groups of six bytes: the levels of phases A to D (two bits each, 00
+/// ground/VCOM DC, 01 VDH, 10 VDL, 11 floating), the four phase lengths in
+/// frames and a repeat count. One group of 32 frames: pixels that change
+/// are driven (one way for black to white, the other for white to black);
+/// pixels that stay are left at ground.
+const LUT_FRAMES: u8 = 0x20;
+fn partial_lut(level: u8) -> [u8; 44] {
+    let mut l = [0u8; 44];
+    l[0] = level;
+    l[1] = LUT_FRAMES;
+    l[5] = 1;
+    l
 }
 
 pub struct Panel {
@@ -71,7 +96,7 @@ impl Panel {
         }
     }
 
-    fn init(&mut self) -> anyhow::Result<()> {
+    fn init(&mut self, partial: bool) -> anyhow::Result<()> {
         self.rst.set_low()?;
         sleep(Duration::from_millis(10));
         self.rst.set_high()?;
@@ -82,12 +107,24 @@ impl Panel {
         self.command(cmd::BOOSTER, &[0x17, 0x17, 0x17])?;
         self.command(cmd::POWER_ON, &[])?;
         self.wait_busy()?;
-        // 128 x 296, LUT from OTP, black/white mode, scan up, shift right,
-        // booster on, no soft reset.
-        self.command(cmd::PANEL_SETTING, &[0x1f])?;
-        // Border white; data: 1 = white.
-        self.command(cmd::CDI, &[0x97])?;
+        // 128 x 296, LUT from OTP (full) or from the registers (partial),
+        // black/white mode, scan up, shift right, booster on, no soft
+        // reset.
+        self.command(cmd::PANEL_SETTING, &[if partial { 0x3f } else { 0x1f }])?;
+        // Border white (full) or floating (partial, so it does not flash);
+        // data: 1 = white.
+        self.command(cmd::CDI, &[if partial { 0x17 } else { 0x97 }])?;
         self.command(cmd::RESOLUTION, &[0x80, 0x01, 0x28])?;
+        if partial {
+            // 100 Hz frame rate; VCOM DC -1.0 V.
+            self.command(cmd::PLL, &[0x3a])?;
+            self.command(cmd::VCM_DC, &[0x12])?;
+            self.command(cmd::LUT_VCOM, &partial_lut(0x00))?;
+            self.command(cmd::LUT_WW, &partial_lut(0x00)[..42])?;
+            self.command(cmd::LUT_BW, &partial_lut(0x80)[..42])?;
+            self.command(cmd::LUT_WB, &partial_lut(0x40)[..42])?;
+            self.command(cmd::LUT_BB, &partial_lut(0x00)[..42])?;
+        }
         Ok(())
     }
 
@@ -122,6 +159,8 @@ impl Panel {
 
 impl EPaper for Panel {
     const NAME: &'static str = "IL0373, SPI 4 MHz";
+    /// Seen to update the glass cleanly on 2026-12-17 (issue #98).
+    const PARTIAL: bool = true;
 
     fn render(&self, frame: &Framebuffer, out: &mut [u8]) {
         to_panel_turned(frame, out, ROTATE_180);
@@ -129,13 +168,14 @@ impl EPaper for Panel {
 
     fn update(
         &mut self,
-        _kind: RefreshKind,
+        kind: RefreshKind,
         new: &[u8],
         previous: Option<&[u8]>,
     ) -> anyhow::Result<Timing> {
         anyhow::ensure!(new.len() == RAM_BYTES, "panel image is {} bytes", new.len());
+        let partial = kind == RefreshKind::Partial && previous.is_some();
         let start = Instant::now();
-        self.init()?;
+        self.init(partial)?;
         let init = start.elapsed();
         let t = Instant::now();
         self.command(cmd::DTM1, previous.unwrap_or(new))?;

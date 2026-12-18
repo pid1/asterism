@@ -140,13 +140,15 @@ Refresh policy (`RefreshPolicy`, unit-tested):
   3.3 s; while pairing is pending the E290 sends the display only the
   passkey screen, so no status change can replace it). Until then the panel
   keeps the last frame, and the next refresh shows the newest status;
-- **every refresh is full** (about 3.3 s on the E290, with the black and
-  white flash). Partial refreshes are not used: on the E290 the controller
-  runs its partial waveform but the glass does not change (seen on
-  2026-12-02: the running status never appeared). They stay off until a partial refresh is seen to work by eye;
-  `RefreshPolicy::with_partial` keeps the rules for that case (a full
-  refresh after 30 partials or 30 minutes, and on its own after 30 minutes
-  if partials are on the panel, to clear ghosting).
+- **partial refreshes between full ones** on a panel whose partial refresh
+  has been seen to work by eye (the E290 and the MagTag since 2026-12-17,
+  issue #98: about 0.5 s and 0.33 s, against 3.3 s and 2.8 s for a full
+  refresh with its black and white flash): a full refresh after 30
+  partials or 30 minutes, and on its own after 30 minutes if partials are
+  on the panel, to clear ghosting. A panel without a verified partial
+  refresh gets full refreshes only (`RefreshPolicy::new`). The test-only
+  `partial-demo` feature puts a counter in place of the callsign that
+  changes every 6 s, to check partial refreshes and ghosting by eye.
 
 The last-heard leg is taken from the snapshots the platform passes in (the
 E290 passes one a second), so a keyup shorter than that can be missed.
