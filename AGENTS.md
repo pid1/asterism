@@ -22,7 +22,8 @@ checks behavior against a real ASL3 reference peer (`reference/asl3`).
 | Path | What it is |
 |---|---|
 | `Cargo.toml` | Host workspace: `crates/*`, built with the pinned stable toolchain |
-| `crates/asterism-core` | Platform-agnostic core: IAX2, call tokens, μ-law, traits |
+| `crates/asterism-core` | Platform-agnostic core: IAX2, call tokens, μ-law, traits (`codec::Codec` for codec plugins) |
+| `crates/asterism-plugin-codec-adpcm` | ADPCM codec plugin (IAX2 format 0x20, bit-exact with ASL3), offered after μ-law; in `asterism-host` behind the `codec-adpcm` feature (on by default), not in firmware yet |
 | `crates/asterism-txqueue` | Lock-free single-producer single-consumer datagram ring: the ESP32 node thread queues what the core sends and the `udp-send` thread sends it (host-tested) |
 | `crates/asterism-device-config` | Device access settings (inbound node lists, client accounts) as stored in NVS: decoding and validation, host-tested |
 | `firmware/` | Separate Cargo workspace for ESP32 boards (Xtensa `esp` toolchain, ESP-IDF via embuild) |

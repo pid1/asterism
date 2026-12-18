@@ -11,6 +11,9 @@ Sources (clean room, no implementation code read):
   (https://downloads.asterisk.org/pub/security/IAX2-security.pdf), section 3.2:
   "Frame Type: CALLTOKEN 0x28 (40)" (an IAX subclass) and "IE: CALLTOKEN 0x36".
 * ITU-T G.711 for mu-law.
+* Dialogic's published description of its ADPCM algorithm for the ADPCM
+  format (0x20), with the details ASL3 uses observed on the reference VM
+  (see crates/asterism-plugin-codec-adpcm and reference/asl3/FINDINGS.md).
 
 Everything here is pure functions and dataclasses; no I/O.
 """
@@ -630,6 +633,66 @@ def ulaw_decode(data: bytes) -> list[int]:
 
 
 ULAW_SILENCE = 0xFF  # encodes linear 0
+
+
+# --------------------------------------------------------------------------
+# ADPCM (format 0x20), as ASL3 sends it: Dialogic ADPCM, 12-bit, 49 steps,
+# two samples per octet with the earlier in the high nibble, state carried
+# across frames from (0, 0) at the start of the call.
+# --------------------------------------------------------------------------
+
+ADPCM_STEPS: tuple[int, ...] = tuple(math.floor(16 * 1.1**n) for n in range(49))
+_ADPCM_INDEX_ADJUST = (-1, -1, -1, -1, 2, 4, 6, 8)
+
+
+class AdpcmState:
+    """One direction's predictor (12-bit) and step index."""
+
+    def __init__(self) -> None:
+        self.pred = 0
+        self.index = 0
+
+    def _apply(self, code: int) -> int:
+        step = ADPCM_STEPS[self.index]
+        mag = code & 7
+        d = step >> 3
+        if mag & 4:
+            d += step
+        if mag & 2:
+            d += (step + 1) >> 1  # ASL3 rounds the half step up
+        if mag & 1:
+            d += step >> 2
+        self.pred = max(-2047, min(2047, self.pred - d if code & 8 else self.pred + d))
+        self.index = max(0, min(48, self.index + _ADPCM_INDEX_ADJUST[mag]))
+        return self.pred << 4
+
+    def decode(self, data: bytes) -> list[int]:
+        out: list[int] = []
+        for b in data:
+            out.append(self._apply(b >> 4))
+            out.append(self._apply(b & 15))
+        return out
+
+    def _code(self, sample: int) -> int:
+        step = ADPCM_STEPS[self.index]
+        diff = (int(sample) >> 4) - self.pred
+        code = 0
+        if diff < 0:
+            code, diff = 8, -diff
+        if diff >= step:
+            code |= 4
+            diff -= step
+        if diff >= step >> 1:
+            code |= 2
+            diff -= step >> 1
+        if diff >= step >> 2:
+            code |= 1
+        self._apply(code)
+        return code
+
+    def encode(self, samples: Iterable[int]) -> bytes:
+        s = [max(-32768, min(32767, int(v))) for v in samples]
+        return bytes(self._code(s[i]) << 4 | self._code(s[i + 1]) for i in range(0, len(s) - 1, 2))
 
 
 # --------------------------------------------------------------------------

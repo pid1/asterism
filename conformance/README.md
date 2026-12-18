@@ -158,7 +158,8 @@ HANGUP, answers unknown-call frames with INVAL.
 | DTMF: single RFC DTMF frame, or DTMF_BEGIN (0x0C) / DTMF_END (0x01) | Implemented; the values match an ASL3 capture |
 | JSON-lines trace, pcap | Implemented. The pcap was checked with tshark (IAX2 dissected, 0 malformed) |
 | HTTP registration: a local mock of the service (`regmock.py`), never the real one | Implemented (REG-01, REG-02) |
-| IPv6, trunking (meta trunk frames), encryption, RSA, IAX2 REGREQ registration, transfers, codecs other than μ-law | Planned / not implemented |
+| ADPCM (format 0x20) encode and decode, bit-exact with ASL3 (`iax2.AdpcmState`), for decoding a DUT's pcap (COD-01) | Implemented; the scripted peer itself still calls and answers in μ-law only |
+| IPv6, trunking (meta trunk frames), encryption, RSA, IAX2 REGREQ registration, transfers, codecs other than μ-law in the scripted peer | Planned / not implemented |
 
 ### Scenarios
 

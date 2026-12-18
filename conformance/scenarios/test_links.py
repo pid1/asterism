@@ -20,12 +20,15 @@ import pytest
 from asterism_conformance.dut import DUT_NODE, LINK_CLIENT, LINK_CLIENT_NOCMD, read_pcap
 from asterism_conformance.iax2 import (
     IE,
+    AdpcmState,
     FrameType,
     FullFrame,
     IaxSubclass,
     InfoElements,
     MiniFrame,
     decode_frame,
+    dominant_frequency,
+    tone_fraction,
     ulaw_decode,
 )
 from asterism_conformance.peer import CallOptions, ScriptedPeer, ServerConfig
@@ -850,3 +853,148 @@ async def test_REL_02_mini_frame_timestamp_wrap(make_dut, make_peer, details):
 def _gaps(rx) -> list[tuple[int, int]]:
     ts = sorted({t for t, _ in rx})
     return [(a, b) for a, b in zip(ts, ts[1:]) if b - a > 40]
+
+
+# ---------------------------------------------------------------------------
+# COD: codecs other than mu-law
+# ---------------------------------------------------------------------------
+
+
+def _fmt(f: FullFrame, ie: int) -> int | None:
+    v = f.ies.get(ie)
+    return int.from_bytes(v, "big") if v and len(v) == 4 else None
+
+
+def _tone_of(pcm: list[int]) -> dict:
+    """Dominant frequency, its share of the energy and the RMS of the
+    frames louder than ASL3's digital silence (RMS 500)."""
+    loud = []
+    for i in range(0, len(pcm) - 159, 160):
+        f = pcm[i:i + 160]
+        if (sum(v * v for v in f) / 160) ** 0.5 > 500:
+            loud += f
+    if len(loud) < 1600:
+        return {"loud_samples": len(loud)}
+    mid = loud[400:-400] if len(loud) > 2400 else loud
+    return {"loud_samples": len(loud), "dominant_hz": dominant_frequency(mid),
+            "fraction_1k": round(tone_fraction(mid, 1000), 3),
+            "rms": round((sum(v * v for v in mid) / len(mid)) ** 0.5)}
+
+
+def _voice_on(pkts, src, dst, call: int) -> list[tuple[int | None, bytes]]:
+    """(format of a full VOICE frame or None for a mini frame, payload) on one
+    call, in pcap order, retransmissions left out."""
+    out = []
+    for _, s, d, f in pkts:
+        if s != src or d != dst:
+            continue
+        if isinstance(f, MiniFrame) and f.src_call == call:
+            out.append((None, f.payload))
+        elif (isinstance(f, FullFrame) and f.src_call == call and f.frametype == FrameType.VOICE
+              and not f.retransmit):
+            out.append((f.subclass, f.payload))
+    return out
+
+
+@pytest.mark.scenario("COD-01")
+async def test_COD_01_adpcm_with_asl3(make_dut, make_peer, asl3, details):
+    """ASL3 limited to ADPCM (format 0x20) links to the DUT, and the DUT to
+    it: both calls use 0x20 (the DUT still names mu-law as its FORMAT), and a
+    1 kHz tone crosses each way: ASL3 -> a mu-law client on the DUT, and the
+    client -> ASL3 (decoded from the DUT's pcap with the harness's ADPCM)."""
+    tone = await asl3.write_test_tone()
+    await asl3.adpcm_only()
+    try:
+        dut = make_dut(nodes=asl3_table())
+        peer = await make_peer()
+        call = await client_call(peer, dut)
+        asl3_addr = _asl3_addr()
+
+        # 1. ASL3 1998 links in, offering ADPCM only.
+        t_in = time.time()
+        await asl3.fun("1998", "*31997")
+        leg = await wait_leg(dut, "1998", 8.0, outbound=False)
+        assert leg is not None, f"ASL3's link did not come up: {await dut.status()}"
+        assert await wait_quiet(dut, [leg["leg"]]), "ASL3 kept transmitting for 60 s"
+        n0 = len(call.rx_audio)
+        await asl3.playback("1998", tone)
+        await wait_burst(dut, leg["leg"])
+        await asyncio.sleep(0.5)
+        heard_in = _tone_of([s for _, p in call.rx_audio[n0:] for s in ulaw_decode(p)])
+        details["inbound_client_heard"] = heard_in
+        # The client talks: the DUT encodes it for ASL3.
+        t_talk = time.time()
+        await call.send_tone(1000, 2.0)
+        await asyncio.sleep(0.5)
+        await flushed(dut)
+        pkts = dut_packets(dut, t_in - 0.5)
+        new = next(f for _, s, d, f in pkts if s == asl3_addr and isinstance(f, FullFrame)
+                   and f.is_iax(IaxSubclass.NEW) and not f.retransmit and IE.CALLTOKEN in f.ies
+                   and f.ies.get(IE.CALLTOKEN))
+        accept = next(f for _, s, d, f in pkts if s == dut.addr and d == asl3_addr
+                      and isinstance(f, FullFrame) and f.is_iax(IaxSubclass.ACCEPT))
+        from_asl3 = _voice_on(pkts, asl3_addr, dut.addr, new.src_call)
+        to_asl3 = _voice_on(pkts, dut.addr, asl3_addr, leg["leg"])
+        st = AdpcmState()
+        decoded = [st.decode(p) for _, p in to_asl3]  # state runs from the call's start
+        talk_from = [t for t, s, d, f in pkts if s == dut.addr and d == asl3_addr
+                     and ((isinstance(f, MiniFrame) and f.src_call == leg["leg"])
+                          or (isinstance(f, FullFrame) and f.src_call == leg["leg"]
+                              and f.frametype == FrameType.VOICE and not f.retransmit))]
+        talk_pcm = [s for t, x in zip(talk_from, decoded) if t >= t_talk for s in x]
+        details["inbound"] = {
+            "asl3_new_capability": _fmt(new, IE.CAPABILITY), "asl3_new_format": _fmt(new, IE.FORMAT),
+            "dut_accept_format": _fmt(accept, IE.FORMAT),
+            "asl3_voice_formats": sorted({f for f, _ in from_asl3 if f is not None}),
+            "asl3_payload_sizes": sorted({len(p) for _, p in from_asl3}),
+            "dut_voice_formats": sorted({f for f, _ in to_asl3 if f is not None}),
+            "dut_payload_sizes": sorted({len(p) for _, p in to_asl3}),
+            "client_tone_at_asl3": _tone_of(talk_pcm),
+        }
+        d = details["inbound"]
+        assert d["asl3_new_capability"] == 0x20, "ASL3 was not limited to ADPCM"
+        assert d["dut_accept_format"] == 0x20
+        assert d["asl3_voice_formats"] == [0x20] and d["asl3_payload_sizes"] == [80]
+        assert d["dut_voice_formats"] == [0x20] and d["dut_payload_sizes"] == [80]
+        assert abs(heard_in.get("dominant_hz", 0) - 1000) <= 20 and heard_in["fraction_1k"] > 0.8, \
+            "ASL3's ADPCM tone did not reach the client as 1 kHz"
+        ct = d["client_tone_at_asl3"]
+        assert abs(ct.get("dominant_hz", 0) - 1000) <= 20 and ct["fraction_1k"] > 0.8, \
+            "the client's tone did not reach ASL3 as 1 kHz ADPCM"
+
+        await asl3.fun("1998", "*11997")
+        assert await wait_gone(dut, "1998", 8.0)
+
+        # 2. The DUT links out to 1998: it offers mu-law and ADPCM, ASL3 picks ADPCM.
+        t_out = time.time()
+        dut.cmd("connect 1998")
+        leg = await wait_leg(dut, "1998", 6.0, outbound=True)
+        assert leg is not None, f"link to ASL3 not up: {await dut.status()}"
+        assert await wait_quiet(dut, [leg["leg"]]), "ASL3 kept transmitting for 60 s"
+        n0 = len(call.rx_audio)
+        await asl3.playback("1998", tone)
+        await wait_burst(dut, leg["leg"])
+        await asyncio.sleep(0.5)
+        heard_out = _tone_of([s for _, p in call.rx_audio[n0:] for s in ulaw_decode(p)])
+        await flushed(dut)
+        pkts = dut_packets(dut, t_out - 0.5)
+        news = [f for _, s, d, f in pkts if s == dut.addr and d == asl3_addr and isinstance(f, FullFrame)
+                and f.is_iax(IaxSubclass.NEW)]
+        accept = next(f for _, s, d, f in pkts if s == asl3_addr and isinstance(f, FullFrame)
+                      and f.is_iax(IaxSubclass.ACCEPT) and f.dst_call == leg["leg"])
+        from_asl3 = _voice_on(pkts, asl3_addr, dut.addr, accept.src_call)
+        details["outbound"] = {
+            "dut_new_format": _fmt(news[-1], IE.FORMAT), "dut_new_capability": _fmt(news[-1], IE.CAPABILITY),
+            "asl3_accept_format": _fmt(accept, IE.FORMAT),
+            "asl3_voice_formats": sorted({f for f, _ in from_asl3 if f is not None}),
+            "client_heard": heard_out,
+        }
+        d = details["outbound"]
+        assert d["dut_new_format"] == 0x04, "the DUT must still prefer mu-law"
+        assert d["dut_new_capability"] == 0x24
+        assert d["asl3_accept_format"] == 0x20 and d["asl3_voice_formats"] == [0x20]
+        assert abs(heard_out.get("dominant_hz", 0) - 1000) <= 20 and heard_out["fraction_1k"] > 0.8
+        dut.cmd("disconnect 1998")
+        await wait_gone(dut, "1998", 8.0)
+    finally:
+        await asl3.restore_codecs()

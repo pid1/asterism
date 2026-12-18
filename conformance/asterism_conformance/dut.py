@@ -303,6 +303,53 @@ class Asl3:
     async def playback(self, node: str, sound: str = "rpt/goodafternoon") -> None:
         await self.rx(f"rpt playback {node} {sound}")
 
+    # ADPCM only (COD-01): comment out every active `allow = ulaw` and
+    # `allow = gsm` in iax.conf ([general], [radio] and the client
+    # templates), leaving `allow = adpcm`. `restore_codecs` undoes it; `up`
+    # also starts again from the packaged file.
+    _ADPCM_ON = r"s/^allow = (ulaw|gsm)/;adpcm-only allow = \1/"
+    _ADPCM_OFF = r"s/^;adpcm-only allow = /allow = /"
+    TONE_SOUND = "asl3ref-tone1k"
+
+    def _iax_conf_sync(self, expr: str, timeout: float = 30) -> None:
+        cmd = (f"sudo sed -i -E {shlex.quote(expr)} /etc/asterisk/iax.conf"
+               " && sudo asterisk -rx 'iax2 reload' >/dev/null")
+        out = subprocess.run([self.ssh, cmd], capture_output=True, text=True, timeout=timeout)
+        assert out.returncode == 0, f"iax.conf edit failed: {out.stderr.strip()[:200]}"
+
+    async def adpcm_only(self) -> None:
+        """Limits ASL3's IAX2 codecs to ADPCM (format 0x20)."""
+        await asyncio.to_thread(self._iax_conf_sync, self._ADPCM_ON)
+
+    def _restore_sync(self, timeout: float = 30) -> None:
+        cmd = ("if sudo grep -q '^;adpcm-only' /etc/asterisk/iax.conf; then "
+               f"sudo sed -i -E {shlex.quote(self._ADPCM_OFF)} /etc/asterisk/iax.conf"
+               " && sudo asterisk -rx 'iax2 reload' >/dev/null; fi")
+        out = subprocess.run([self.ssh, cmd], capture_output=True, text=True, timeout=timeout)
+        assert out.returncode == 0, f"iax.conf restore failed: {out.stderr.strip()[:200]}"
+
+    async def restore_codecs(self) -> None:
+        """Undoes :meth:`adpcm_only`; does nothing (no reload) when it was
+        not applied. The ``asl3`` fixture runs it before every scenario."""
+        await asyncio.to_thread(self._restore_sync)
+
+    def _write_tone_sync(self, timeout: float = 30) -> None:
+        # 1 kHz, peak 8000, 3 s, as raw 8 kHz 16-bit (.sln), from integers.
+        script = (
+            "import struct; t = [0, 5657, 8000, 5657, 0, -5657, -8000, -5657]; "
+            f"open('/usr/share/asterisk/sounds/en/{self.TONE_SOUND}.sln', 'wb')"
+            ".write(struct.pack('<24000h', *[t[i % 8] for i in range(24000)]))"
+        )
+        out = subprocess.run([self.ssh, f"sudo python3 -c {shlex.quote(script)}"],
+                             capture_output=True, text=True, timeout=timeout)
+        assert out.returncode == 0, f"writing the test tone failed: {out.stderr.strip()[:200]}"
+
+    async def write_test_tone(self) -> str:
+        """Installs a 3 s 1 kHz test tone in the VM; returns its sound name
+        for :meth:`playback`."""
+        await asyncio.to_thread(self._write_tone_sync)
+        return self.TONE_SOUND
+
     def node_state_sync(self, timeout: float = 20) -> dict[str, dict[str, str]]:
         """``rpt show variables`` for 1998 and 1999 in one SSH round trip:
         {"1998": {"RPT_TXKEYED": "0", "RPT_NUMLINKS": "0", ...}, ...}."""

@@ -115,6 +115,31 @@ def test_tone_detection():
     assert iax2.tone_fraction(s, 1400) < 0.05
 
 
+# ADPCM vectors from ASL3's own codec (reference/asl3/adpcm-vectors.py; the
+# same values as crates/asterism-plugin-codec-adpcm/tests/asl3_vectors.rs).
+ASL3_ADPCM_TONE_FRAME = bytes.fromhex(
+    "0777de914319cc914309bc914319db924319db915219bd914219bc91432adb92"
+    "4319db915219bd914219bc91432adb924319db915219bd914309bc914319db92"
+    "4319db915219bd914219bc91432adb92"
+)
+ASL3_ADPCM_TONE_DECODED = [32, 512, 1520, 3712, 272, -5696, -8144, -5936,
+                           128, 5840, 8048, 6032, 512, -6160, -8848, -6400]
+
+
+def test_adpcm_matches_asl3_vectors():
+    tone = [0, 5657, 8000, 5657, 0, -5657, -8000, -5657]
+    assert iax2.ADPCM_STEPS[0] == 16 and iax2.ADPCM_STEPS[-1] == 1552
+    assert iax2.AdpcmState().encode(tone[i % 8] for i in range(160)) == ASL3_ADPCM_TONE_FRAME
+    assert iax2.AdpcmState().decode(ASL3_ADPCM_TONE_FRAME)[:16] == ASL3_ADPCM_TONE_DECODED
+
+
+def test_adpcm_round_trip_keeps_a_tone():
+    s = iax2.tone_samples(1000, 3200)
+    back = iax2.AdpcmState().decode(iax2.AdpcmState().encode(s))
+    assert abs(iax2.dominant_frequency(back[800:]) - 1000) <= 10
+    assert iax2.tone_fraction(back[800:], 1000) > 0.9
+
+
 def test_pcap_roundtrip(tmp_path):
     p = tmp_path / "x.pcap"
     w = PcapWriter(p)

@@ -80,7 +80,9 @@ pub(super) struct Outbound {
 
 /// IEs of our NEW, in ASL3's wire order minus the IEs ASL3 does not need
 /// (CODEC_PREFS, CALLINGPRES/TON/TNS, IE 57, LANGUAGE, ADSICPE, DATETIME).
-fn link_new_ies(target: &str, me: &str, token: &[u8]) -> Vec<u8> {
+/// FORMAT is always μ-law (the preference); CAPABILITY is `capability`
+/// (μ-law plus any installed codecs, [`Node::capability`]).
+fn link_new_ies(target: &str, me: &str, token: &[u8], capability: u32) -> Vec<u8> {
     let ulaw = format::ULAW;
     ie::encode_to_vec(&[
         Ie::Version(2),
@@ -89,8 +91,8 @@ fn link_new_ies(target: &str, me: &str, token: &[u8]) -> Vec<u8> {
         Ie::Username(LINK_USERNAME),
         Ie::Format(ulaw),
         Ie::Format2(u64::from(ulaw)),
-        Ie::Capability(ulaw),
-        Ie::Capability2(u64::from(ulaw)),
+        Ie::Capability(capability),
+        Ie::Capability2(u64::from(capability)),
         Ie::CallToken(token),
     ])
     .unwrap_or_default()
@@ -129,7 +131,12 @@ impl<A: Auth> Node<A> {
         }
         let local = self.alloc_call_number();
         let mut call = Call::new_outbound(now_ms, local, target.addr);
-        let ies = link_new_ies(target.node, &self.config.node_number, &[]);
+        let ies = link_new_ies(
+            target.node,
+            &self.config.node_number,
+            &[],
+            self.capability(),
+        );
         call.send_new(now_ms, &ies, out);
         let mut leg = Leg::new_inbound(
             call,
@@ -289,6 +296,7 @@ impl<A: Auth> Node<A> {
         out: &mut dyn Transmit,
     ) {
         let me = self.config.node_number.clone();
+        let capability = self.capability();
         let leg = &mut self.legs[i];
         let (Some(o), CallState::Outgoing) = (leg.outbound.as_mut(), leg.call.state) else {
             return;
@@ -299,7 +307,7 @@ impl<A: Auth> Node<A> {
             leg.call.kill(DownReason::Rejected { code: 0 });
             return;
         }
-        let ies = link_new_ies(&o.node, &me, token);
+        let ies = link_new_ies(&o.node, &me, token, capability);
         leg.call.restart_for_token();
         leg.call.send_new(now_ms, &ies, out);
     }
@@ -318,13 +326,15 @@ impl<A: Auth> Node<A> {
                 let fmt = ie::find(f.payload, ie::id::FORMAT)
                     .and_then(|r| <[u8; 4]>::try_from(r.data).ok())
                     .map(u32::from_be_bytes);
-                if fmt.is_some_and(|v| v != format::ULAW) {
+                // No FORMAT: μ-law, as before codecs were negotiated.
+                if !self.set_leg_format(i, fmt.unwrap_or(format::ULAW)) {
+                    let leg = &mut self.legs[i];
                     leg.call.down_reason = Some(DownReason::Rejected { code: 58 });
                     leg.call
                         .send_final(now_ms, IaxSubclass::Hangup, &hangup_ies(), out);
                     return;
                 }
-                leg.call.state = CallState::Accepted;
+                self.legs[i].call.state = CallState::Accepted;
             }
             (FrameKind::Iax(IaxSubclass::AuthReq), CallState::Outgoing) => {
                 // Node links have no secret ([radio] in ASL3's iax.conf).

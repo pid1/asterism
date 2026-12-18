@@ -16,6 +16,8 @@
 //! - [`ie`]: information elements (RFC 5456 section 8.6).
 //! - [`format`]: media format bitmask values (RFC 5456 section 8.7).
 //! - [`ulaw`]: G.711 μ-law sample conversion.
+//! - [`codec`]: the [`codec::Codec`] trait for voice codec plugins besides
+//!   μ-law, and how the node negotiates them.
 //! - [`token`]: stateless call tokens.
 //! - [`auth`]: MD5 challenge/response (RFC 5456 sections 8.6.14, 8.6.15).
 //! - [`call`]: one call's sequence numbers, timestamps and reliability layer.
@@ -44,6 +46,7 @@ pub mod announce;
 pub mod auth;
 pub mod bridge;
 pub mod call;
+pub mod codec;
 mod error;
 pub mod format;
 pub mod frame;

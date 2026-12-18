@@ -1,0 +1,9 @@
+1797558492.047242882	capture start (tcpdump -i lo 'udp port 4569')
+1797558492.125829607	iax.conf: ADPCM only ([general], [radio] and the client templates: allow = adpcm), iax2 reload
+1797558492.194081878	1998: rpt fun 1998 *31999 (connect transceive 1998 -> 1999)
+1797558497.409748804	rpt nodes 1998 = T1999
+1797558512.511742098	1998: rpt playback 1998 asl3ref-tone1k (1 kHz sine, peak 8000, 3 s)
+1797558520.653957888	1998: rpt playback 1998 asl3ref-twotone (440 + 1330 Hz, peak 5000 each, 3 s)
+1797558528.834998908	1998: rpt fun 1998 *11999 (disconnect)
+1797558533.010933387	originate IAX2/asterism-test@127.0.0.1/adpcmtone (callee plays asl3ref-tone1k then asl3ref-twotone on the IAX2 channel, no app_rpt)
+1797558545.178387253	capture stop

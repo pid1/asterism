@@ -13,6 +13,7 @@ build for `wasm32v1-none` too (no CI check covers that).
 | `asterism-plugin-reg-asl-http` | (none; the platform does the HTTPS POST) | HTTPS node registration without the I/O: the request body, the reply parser and the retry schedule |
 | `asterism-plugin-display-status` | (none; a status snapshot in, a framebuffer out) | The status screen for a 296 × 128 1-bit panel and the e-ink refresh policy |
 | `asterism-plugin-announce` | `announce::Voice` | Announcement audio: speech from a phrase bank, tones and CW without one |
+| `asterism-plugin-codec-adpcm` | `codec::Codec` | The ADPCM ASL3 sends as IAX2 format 0x20 (Dialogic ADPCM), bit-exact with ASL3, for peers that cannot do μ-law. In `asterism-host` (cargo feature `codec-adpcm`, on by default); not yet in any firmware build |
 | `asterism-plugin-webui` | (none; an HTTP request in, a response out, through its own `Backend` trait) | The LAN web UI without the HTTP server: LAN-only and Host checks, sessions, CSRF, admin password hashing, settings schema, export and import, HTML pages |
 | `asterism-plugin-ota` | (none; bytes in, a verdict out) | Updates without the I/O: the signed manifest, Ed25519 verification, versions, the update session, the post-boot self-test and the auto-update schedule. See [Updates](updates.md) |
 
@@ -211,6 +212,39 @@ Tools:
 | `… --example phrasebank -- synth <dir>` | Writes synthetic clips (a tone per phrase, not speech), for trying the tools without voice audio |
 | `… --example phrasebank -- info <bank>` | Checks a bank and lists its clips |
 | `build-phrases --from-asl <dir>` | Builds a bank from a copy of your own ASL3 node's sound files (`firmware/tools/build_phrases.py`) |
+
+## codec-adpcm: ADPCM for peers without μ-law
+
+μ-law is built into the core and is always the node's preference. A codec
+plugin implements `codec::Codec` (the IAX2 format bit, the bytes in a 20 ms
+frame, and per-leg encoder and decoder state) and is installed with
+`Node::add_codec`; the node then offers it after μ-law:
+
+- an inbound NEW is answered with μ-law if its CAPABILITY or FORMAT includes
+  μ-law, else with the first installed codec it offers, else REJECTed
+  ("Unable to negotiate codec", cause 58);
+- an outbound link's NEW names μ-law as FORMAT and lists μ-law and every
+  installed codec in CAPABILITY; the node uses whatever the ACCEPT names if
+  it has it, and hangs up otherwise;
+- a leg in another codec is decoded on arrival into the same μ-law jitter
+  buffer as every other leg (so playout and concealment are the same), and
+  the bridge's mix is encoded for it per frame. Voice frames in any format
+  but the leg's own are acknowledged and dropped.
+
+`asterism-plugin-codec-adpcm` is IAX2 format 0x20 as ASL3 sends it, the
+Dialogic ("OKI", `.vox`) ADPCM: 12-bit, 49 steps, 80 bytes per 20 ms, the
+earlier sample in the high nibble, state carried across frames. The variant
+and its rounding were established from the ASL3 reference VM as a black
+box (a capture and its own codec through `file convert`), not from another
+implementation's source; the facts are in
+[reference/asl3/FINDINGS.md](../reference/asl3/FINDINGS.md#adpcm-iax2-format-0x20).
+Its tests reproduce ASL3's encoder and decoder bit for bit, and conformance
+scenario COD-01 links the DUT with ASL3 limited to ADPCM both ways and
+checks a 1 kHz tone each way.
+
+`asterism-host` installs it (feature `codec-adpcm`, on by default; build
+with `--no-default-features --features announce` to leave it out). The
+firmware builds do not install it yet.
 
 ## auth-asl-node: inbound node links
 
