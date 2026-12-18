@@ -406,7 +406,9 @@ startup recorder adds only a few hundred bytes), so `harden build
 --secure-boot --board magtag` stops with "does not fit this board with
 Secure Boot; nothing was signed". Making room would mean moving the
 partition table, which changes the flash layout every MagTag tool relies
-on; that has not been done. The MagTag's Secure Boot eFuse steps do pass
+on, and existing MagTags could only move to it by a full USB reflash. The
+owner's decision of 2026-12-18: **the MagTag does not get Secure Boot**; it
+keeps flash encryption with encrypted settings and signed updates. The MagTag's Secure Boot eFuse steps do pass
 `harden simulate`, so the plan for it is checked as far as it goes. Flash
 encryption alone (without `--secure-boot`) is unchanged on the MagTag.
 
