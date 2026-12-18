@@ -225,11 +225,16 @@ State honestly what was tested, and whether it ran on real hardware.
 The owner's rule (2026-12-01): a node is mains-powered infrastructure, so
 **no power saving of any kind** runs on any board: no Wi-Fi modem sleep, no
 power management, light sleep or tickless idle, no dynamic frequency
-scaling, nothing that powers down the radio or baseband.
+scaling, nothing that powers down the radio or baseband. Boards run at full
+capacity (2026-12-18): the CPU at the chip's maximum clock (240 MHz on the
+ESP32-S3 and S2), and the code on the audio path built for speed. Power
+saving, if it ever comes, is its own task started by the owner.
 
 ❌ **Don't:** enable `CONFIG_PM_ENABLE`, tickless idle, Wi-Fi power save
-(`esp_wifi_set_ps` with anything but `WIFI_PS_NONE`) or any sleep option, or
-leave such a setting to an ESP-IDF default.
+(`esp_wifi_set_ps` with anything but `WIFI_PS_NONE`) or any sleep option,
+run the CPU below its maximum, or leave such a setting to an ESP-IDF default.
+Don't trade speed for size unless the board's flash or RAM cannot fit the
+faster build (the MagTag's ESP-IDF C code stays at `-Os` for that reason).
 
 ✅ **Do:** pin every such option in `firmware/sdkconfig.defaults` (or the
 board's own overlay) and check the effective `sdkconfig`; turn Wi-Fi power

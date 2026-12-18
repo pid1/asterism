@@ -23,3 +23,10 @@ CONFIG_ESP_CONSOLE_USB_CDC=y
 # bootloader and the application both see.
 CONFIG_BOOTLOADER_CUSTOM_RESERVE_RTC=y
 CONFIG_BOOTLOADER_CUSTOM_RESERVE_RTC_SIZE=0xA0
+
+# ESP-IDF's C code stays at -Os (its release default) on the S2, not the -O2
+# the S3 boards use (sdkconfig.defaults): the MagTag's 4 MB flash has
+# 1.94 MiB app slots, and -O2 costs about 59 KB of them (2026-12-18: 1,986,192
+# bytes with -O2, 1,927,568 with -Os).
+CONFIG_COMPILER_OPTIMIZATION_PERF=n
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y

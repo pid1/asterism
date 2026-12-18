@@ -419,7 +419,7 @@ Earlier figures, for the record: with client calls only, 230 KiB of internal
 heap used at peak by the old count (two clients, 5 minutes); with node links
 and DNS, 197 KiB (link and client, 10 minutes); static about 131 KB.
 
-The CPU runs at a fixed 160 MHz.
+The CPU runs at a fixed 240 MHz, the chip's maximum (160 MHz before 2026-12-18).
 
 ### Power saving: off
 

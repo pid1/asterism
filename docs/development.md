@@ -258,7 +258,11 @@ No power saving of any kind runs on a board (AGENTS.md, rule 9):
 `firmware/sdkconfig.defaults` pins power management off (no automatic light
 sleep, no dynamic frequency scaling), no tickless idle, nothing powered down
 in light sleep, no Wi-Fi power management while disconnected, and a fixed
-160 MHz CPU. Wi-Fi modem sleep is a run-time setting: the platform turns it
+CPU clock at the chip's maximum, 240 MHz. Boards run at full capacity: the
+crates on the 20 ms audio path build at `opt-level = 3` (the rest of the
+image at `"s"`, so the MagTag's 1.94 MiB app slots still fit), and ESP-IDF's
+own C code at `-O2` on the ESP32-S3 boards (`-Os` on the MagTag, whose flash
+is too small for it). Wi-Fi modem sleep is a run-time setting: the platform turns it
 off when Wi-Fi starts, checks it every 10 s, switches it off again with a
 warning if anything turned it on, and the status line shows it (`Wi-Fi power
 save off`). The one exception, by the maintainer's decision of 2026-11-30,
