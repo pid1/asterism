@@ -20,9 +20,10 @@ unattended a board that holds credentials you care about without erasing it
 first (`espflash erase-flash`; on the MagTag, `esptool --chip esp32s2
 erase-flash` in download mode).
 
-Hardening (flash encryption and encrypted NVS) is opt-in and
-irreversible, and so far verified on hardware in development mode on one
-Nanit: see [Security](security.md#hardening) for
+Hardening (flash encryption and encrypted NVS, and optionally Secure Boot
+v2) is opt-in and irreversible. Flash encryption is so far verified on
+hardware in development mode on one Nanit; Secure Boot has not run on any
+board yet. See [Security](security.md#hardening) for
 exactly what each mode protects. When `firmware/hardening.local/nvs-keys.bin`
 exists, `provision` asks the board whether flash encryption is on
 (`esptool get-security-info`, read-only) and encrypts the settings with
@@ -781,6 +782,8 @@ checked against ESP-IDF's CA bundle.
 
 - **Onboarding from Pocket Shack** (a native app, for iPhone users) over the
   Bluetooth profile above.
-- **Secure Boot** (hardening covers flash encryption and encrypted NVS,
-  opt-in; published images stay unhardened by design).
+- **Secure Boot on hardware**: `harden --secure-boot` builds, signs and
+  simulates it ([Security](security.md#secure-boot-v2)), but it has not been
+  run on a board, and the MagTag's bootloader does not fit with it.
+  Published images stay unhardened by design.
 - **HTTPS** for the web UI on boards with the resources for it.

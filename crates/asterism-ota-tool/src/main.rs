@@ -4,14 +4,16 @@
 //! asterism-ota-tool keygen  --private KEY.pem --public KEY.pub.pem
 //! asterism-ota-tool sign    --key KEY.pem --board B --version V --image APP.bin
 //!                           --manifest OUT.manifest --package OUT-ota.bin [--slot-size N]
+//!                           [--secure-boot-digest DIGEST.bin]...
 //! asterism-ota-tool body    --public KEY.pub.pem --board B --version V --image APP.bin --out BODY
-//!                           [--slot-size N]
+//!                           [--slot-size N] [--secure-boot-digest DIGEST.bin]...
 //! asterism-ota-tool attach  --public KEY.pub.pem --body BODY --signature SIG --image APP.bin
 //!                           --manifest OUT.manifest --package OUT-ota.bin
+//!                           [--secure-boot-digest DIGEST.bin]...
 //! asterism-ota-tool verify  --public KEY.pub.pem --board B --running V --package P [--chip esp32s3|esp32s2]
 //!                           [--source upload|fetch|unattended|local] [--allow-older]
 //!                           [--allow-unsigned] [--default-password] [--not-logged-in]
-//!                           [--slot-size N] [--out-image FILE]
+//!                           [--slot-size N] [--out-image FILE] [--secure-boot-digest DIGEST.bin]...
 //! asterism-ota-tool inspect --package P
 //! asterism-ota-tool check-key --image APP.bin --expect KEY.pub.pem [--forbid OTHER.pub.pem]...
 //! ```
@@ -22,6 +24,18 @@
 //! `verify` runs exactly the session a board runs (same crate, same
 //! checks) against a file, so it is the test harness for packages before a
 //! board has a web UI. Private keys are never printed.
+//!
+//! Secure Boot: a board id ending in `-hardened-sb` (`harden build
+//! --secure-boot`) runs only images signed with its owner's Secure Boot
+//! key, and ESP-IDF on the board refuses any other update. For such a
+//! board `sign`, `body`, `attach` and `verify` need `--secure-boot-digest`
+//! (the key digest the board has in eFuse, 32 bytes, as `harden keys`
+//! writes it to `firmware/hardening.local/secure-boot-key-digest.bin`) and
+//! refuse an image without a valid Secure Boot v2 signature by that key
+//! (`asterism_plugin_ota::secure_boot`), or one not padded the way
+//! `harden build` pads it. So an update for such a board carries both
+//! signatures: Secure Boot over the image, Ed25519 over the manifest
+//! that holds the signed image's SHA-256.
 //!
 //! The app slot an image must fit defaults to the chip's: 3 MB on the
 //! ESP32-S3 boards (firmware/partitions.csv), 1984 KiB on the ESP32-S2
@@ -35,6 +49,7 @@ use std::process::ExitCode;
 
 use asterism_plugin_ota::image::{CHIP_ID_ESP32S2, CHIP_ID_ESP32S3};
 use asterism_plugin_ota::manifest::{self, public_key_for, Manifest};
+use asterism_plugin_ota::secure_boot;
 use asterism_plugin_ota::{
     pem, Gate, Options, Policy, Session, Signed, Sink, SinkError, Source, Version,
 };
@@ -176,6 +191,7 @@ fn image_and_version(a: &Args) -> Res<(Vec<u8>, Version, String)> {
             "--image says it is version {own}, not --version {version}: sign each build only as its own version"
         ));
     }
+    secure_boot_check(a, &board, &image).map_err(|e| format!("--image: {e}"))?;
     let slot = slot_size(a, chip)?;
     if image.len() as u64 > u64::from(slot) {
         return Err(format!(
@@ -184,6 +200,50 @@ fn image_and_version(a: &Args) -> Res<(Vec<u8>, Version, String)> {
         ));
     }
     Ok((image, version, board))
+}
+
+/// The Secure Boot key digests given with `--secure-boot-digest`.
+fn secure_boot_digests(a: &Args) -> Res<Vec<secure_boot::KeyDigest>> {
+    a.all("--secure-boot-digest")
+        .iter()
+        .map(|p| {
+            read(p)?.try_into().map_err(|_| {
+                format!("{p}: a Secure Boot key digest is 32 bytes (`espsecure digest_sbv2_public_key`)")
+            })
+        })
+        .collect()
+}
+
+/// For a Secure Boot board (or whenever `--secure-boot-digest` is given):
+/// the image must carry a Secure Boot v2 signature by a trusted key, as
+/// ESP-IDF checks on the board, and be padded as `harden build` pads it.
+fn secure_boot_check(a: &Args, board: &str, image: &[u8]) -> Res<()> {
+    let trusted = secure_boot_digests(a)?;
+    if trusted.is_empty() {
+        if asterism_plugin_ota::needs_secure_boot(board) {
+            return Err(format!(
+                "board {board} has Secure Boot: give its key digest with --secure-boot-digest \
+                 (firmware/hardening.local/secure-boot-key-digest.bin)"
+            ));
+        }
+        return Ok(());
+    }
+    let block = secure_boot::verify(image, &trusted).map_err(|e| e.to_string())?;
+    if !secure_boot::padded(image) {
+        return Err(
+            "the signed image does not end on a 64 KiB boundary: build it with \
+                    `harden build --secure-boot`, which pads it (elf2image --secure-pad-v2)"
+                .into(),
+        );
+    }
+    println!(
+        "Secure Boot: signature block {block} verifies with trusted key digest {}",
+        hex(&secure_boot::block_key_digest(
+            &image[image.len() - secure_boot::SECTOR + block * secure_boot::BLOCK_LEN..]
+                [..secure_boot::BLOCK_LEN]
+        ))
+    );
+    Ok(())
 }
 
 fn unsigned_manifest(a: &Args, signer: &[u8; 32]) -> Res<(Manifest, Vec<u8>)> {
@@ -286,8 +346,9 @@ fn cmd_verify(a: &Args) -> Res<()> {
         Some(other) => return Err(format!("--chip must be esp32s3 or esp32s2, not {other}")),
     };
     let slot_size = slot_size(a, chip_id)?;
+    let policy_board = a.get("--board")?.to_string();
     let policy = Policy {
-        board: a.get("--board")?.into(),
+        board: policy_board.clone(),
         chip_id,
         running: Version::parse(a.get("--running")?).map_err(|e| format!("--running: {e}"))?,
         public_key: public_key(a.get("--public")?)?,
@@ -304,13 +365,22 @@ fn cmd_verify(a: &Args) -> Res<()> {
         admin_password_is_default: a.has("--default-password"),
     };
     let data = read(a.get("--package")?)?;
-    let mut sink = FileSink(a.opt("--out-image").map(|_| Vec::new()), 0);
+    let secure_boot = asterism_plugin_ota::needs_secure_boot(&policy_board)
+        || a.opt("--secure-boot-digest").is_some();
+    let keep_image = secure_boot || a.opt("--out-image").is_some();
+    let mut sink = FileSink(keep_image.then(Vec::new), 0);
     let mut s = Session::new(policy, gate).map_err(|e| format!("refused: {e}"))?;
     // Feed in 4 KiB pieces, as a board's slot writer does.
     for c in data.chunks(4096) {
         s.feed(c, &mut sink).map_err(|e| format!("refused: {e}"))?;
     }
     let v = s.finish().map_err(|e| format!("refused: {e}"))?;
+    // What ESP-IDF's esp_ota_end checks on a Secure Boot board, after the
+    // session's checks and before the slot can be selected.
+    if secure_boot {
+        let image = sink.0.as_deref().unwrap_or_default();
+        secure_boot_check(a, &policy_board, image).map_err(|e| format!("refused: {e}"))?;
+    }
     let signed = match v.accepted.signed {
         Signed::OwnKey => "signed with this board's key".to_string(),
         Signed::NotOwnKey { key_id, .. } => format!(
@@ -466,6 +536,199 @@ mod tests {
         assert!(contains(b"abcdef", b"cde"));
         assert!(!contains(b"abcdef", b"cdf"));
         assert!(!contains(b"ab", b"abc"));
+    }
+
+    /// Secure Boot boards: the fixtures of asterism-plugin-ota's
+    /// tests/secure_boot.rs (an image signed with a throwaway RSA-3072 key
+    /// whose private half was deleted) and the public development update key.
+    mod secure_boot_boards {
+        use super::super::*;
+        use std::path::PathBuf;
+
+        fn data(name: &str) -> PathBuf {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../asterism-plugin-ota/tests/data/secure-boot")
+                .join(name)
+        }
+
+        fn dev_key(ext: &str) -> String {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("../../firmware/keys/ota-dev-DO-NOT-USE.{ext}"))
+                .display()
+                .to_string()
+        }
+
+        /// make_fixtures.py's `image()`.
+        fn image() -> Vec<u8> {
+            let mut b = vec![0u8; 0x10000];
+            b[0] = 0xE9;
+            b[1] = 1;
+            b[12] = 9;
+            b[32..36].copy_from_slice(&0xABCD_5432u32.to_le_bytes());
+            b[48..53].copy_from_slice(b"1.2.3");
+            for (i, x) in b.iter_mut().enumerate().skip(80) {
+                *x = (i % 251) as u8;
+            }
+            b
+        }
+
+        struct Tmp(PathBuf);
+        impl Tmp {
+            fn new(tag: &str) -> Tmp {
+                let mut r = [0u8; 8];
+                getrandom::fill(&mut r).unwrap();
+                let d = std::env::temp_dir().join(format!("asterism-ota-tool-{tag}-{}", hex(&r)));
+                fs::create_dir(&d).unwrap();
+                Tmp(d)
+            }
+            fn file(&self, name: &str, data: &[u8]) -> String {
+                let p = self.0.join(name);
+                fs::write(&p, data).unwrap();
+                p.display().to_string()
+            }
+            fn path(&self, name: &str) -> String {
+                self.0.join(name).display().to_string()
+            }
+        }
+        impl Drop for Tmp {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+
+        fn args(v: &[&str]) -> Args {
+            Args::parse(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap()
+        }
+
+        fn sign(t: &Tmp, board: &str, image: &str, digest: Option<&str>) -> Res<()> {
+            let (m, p) = (t.path("out.manifest"), t.path("out-ota.bin"));
+            let key = dev_key("pem");
+            let mut v = vec![
+                "--key",
+                &key,
+                "--board",
+                board,
+                "--version",
+                "1.2.3",
+                "--image",
+                image,
+                "--manifest",
+                &m,
+                "--package",
+                &p,
+            ];
+            if let Some(d) = digest {
+                v.extend(["--secure-boot-digest", d]);
+            }
+            cmd_sign(&args(&v))
+        }
+
+        fn verify(t: &Tmp, board: &str, digest: Option<&str>) -> Res<()> {
+            let (p, pubkey) = (t.path("out-ota.bin"), dev_key("pub.pem"));
+            let mut v = vec![
+                "--public",
+                &pubkey,
+                "--board",
+                board,
+                "--running",
+                "1.0.0",
+                "--package",
+                &p,
+            ];
+            if let Some(d) = digest {
+                v.extend(["--secure-boot-digest", d]);
+            }
+            cmd_verify(&args(&v))
+        }
+
+        fn signed_image(t: &Tmp) -> String {
+            let mut img = image();
+            img.extend_from_slice(&read(&data("key-a.sig").display().to_string()).unwrap());
+            t.file("signed.bin", &img)
+        }
+
+        #[test]
+        fn signs_and_verifies_a_doubly_signed_image() {
+            let t = Tmp::new("sb-ok");
+            let a = data("key-a.digest").display().to_string();
+            let img = signed_image(&t);
+            sign(&t, "e290-hardened-sb", &img, Some(&a)).unwrap();
+            verify(&t, "e290-hardened-sb", Some(&a)).unwrap();
+        }
+
+        #[test]
+        fn needs_the_digest_for_a_secure_boot_board() {
+            let t = Tmp::new("sb-nodigest");
+            let img = signed_image(&t);
+            let e = sign(&t, "e290-hardened-sb", &img, None).unwrap_err();
+            assert!(e.contains("--secure-boot-digest"), "{e}");
+        }
+
+        #[test]
+        fn refuses_an_image_without_a_secure_boot_signature() {
+            let t = Tmp::new("sb-unsigned");
+            let a = data("key-a.digest").display().to_string();
+            let mut bare = image();
+            bare.extend_from_slice(&[0xFF; 4096]);
+            let img = t.file("bare.bin", &bare);
+            let e = sign(&t, "e290-hardened-sb", &img, Some(&a)).unwrap_err();
+            assert!(e.contains("no Secure Boot v2 signature"), "{e}");
+            // Signed for a board without Secure Boot, then offered to one
+            // with it: the board (ESP-IDF) would refuse it after writing.
+            sign(&t, "e290-hardened", &img, None).unwrap();
+            let e = verify(&t, "e290-hardened-sb", Some(&a)).unwrap_err();
+            assert!(e.starts_with("refused:"), "{e}");
+        }
+
+        #[test]
+        fn refuses_another_secure_boot_key() {
+            let t = Tmp::new("sb-otherkey");
+            let b = data("key-b.digest").display().to_string();
+            let img = signed_image(&t);
+            let e = sign(&t, "e290-hardened-sb", &img, Some(&b)).unwrap_err();
+            assert!(e.contains("does not trust"), "{e}");
+        }
+
+        #[test]
+        fn verify_needs_the_digest_and_checks_it() {
+            let t = Tmp::new("sb-verify");
+            let a = data("key-a.digest").display().to_string();
+            let b = data("key-b.digest").display().to_string();
+            let img = signed_image(&t);
+            sign(&t, "nanit-hardened-sb", &img, Some(&a)).unwrap();
+            assert!(verify(&t, "nanit-hardened-sb", None)
+                .unwrap_err()
+                .contains("--secure-boot-digest"));
+            assert!(verify(&t, "nanit-hardened-sb", Some(&b))
+                .unwrap_err()
+                .contains("does not trust"));
+            verify(&t, "nanit-hardened-sb", Some(&a)).unwrap();
+        }
+
+        #[test]
+        fn refuses_an_unpadded_image() {
+            // Validly signed with the trusted key, but the signed part ends
+            // at 60 KiB, not on a 64 KiB boundary: not what `harden build
+            // --secure-boot` makes, and its last mapped page would hold
+            // bytes the signature does not cover.
+            let t = Tmp::new("sb-pad");
+            let a = data("key-a.digest").display().to_string();
+            let mut img = image()[..0xF000].to_vec();
+            img.extend_from_slice(&read(&data("key-a-short.sig").display().to_string()).unwrap());
+            assert!(secure_boot::verify(&img, &[read(&a).unwrap().try_into().unwrap()]).is_ok());
+            let img = t.file("short.bin", &img);
+            let e = sign(&t, "e290-hardened-sb", &img, Some(&a)).unwrap_err();
+            assert!(e.contains("64 KiB"), "{e}");
+        }
+
+        #[test]
+        fn rejects_a_malformed_digest_file() {
+            let t = Tmp::new("sb-digestfile");
+            let bad = t.file("bad.digest", &[0u8; 31]);
+            let img = signed_image(&t);
+            let e = sign(&t, "e290-hardened-sb", &img, Some(&bad)).unwrap_err();
+            assert!(e.contains("32 bytes"), "{e}");
+        }
     }
 
     #[test]
