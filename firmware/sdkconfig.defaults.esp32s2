@@ -30,3 +30,14 @@ CONFIG_BOOTLOADER_CUSTOM_RESERVE_RTC_SIZE=0xA0
 # bytes with -O2, 1,927,568 with -Os).
 CONFIG_COMPILER_OPTIMIZATION_PERF=n
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+
+# Internal RAM is far tighter than on the S3 boards (about 53 KiB at the
+# low-water mark), so the MagTag keeps Wi-Fi's and lwIP's hot paths in
+# flash and the smaller Wi-Fi buffer counts the S3 boards gave up for #103.
+CONFIG_ESP_WIFI_IRAM_OPT=n
+CONFIG_ESP_WIFI_RX_IRAM_OPT=n
+CONFIG_LWIP_IRAM_OPTIMIZATION=n
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=10
+CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=10
+CONFIG_ESP_WIFI_RX_BA_WIN=6
+CONFIG_ESP_WIFI_TX_BA_WIN=6

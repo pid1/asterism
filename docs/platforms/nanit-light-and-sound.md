@@ -118,8 +118,9 @@ On one unit, 2026-12-11, firmware 0.1.0 built at commit 255badb, flashed with
     for one 160 ms gap (its limit is 100 ms).
   - **7 talkers** saturate the Wi-Fi link: about 600 send errors a
     minute, and after about 4 min the Wi-Fi task held core 0 past the
-    watchdog (#103). Five talkers at once is this board's tested limit;
-    one or two at a time, the normal case, is far inside it.
+    watchdog (#103). Since 2026-12-18 the S3 boards keep Wi-Fi's hot
+    paths in IRAM with 16 RX and 16 TX buffers, with which an E290 passed
+    8 talkers for 10 minutes; not yet rerun on a Nanit.
   - **Node ticks** stayed on time throughout.
 - **Not yet checked:** the passkey on the clock, the top button's 3 s Bluetooth press, a
   transceive link to a node of our own.

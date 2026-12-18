@@ -56,16 +56,16 @@ CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
 # Wi-Fi and lwIP allocate their dynamic buffers from PSRAM when they can
 # (falling back to internal RAM), which frees internal RAM for the node.
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
-# That option also forces static Wi-Fi TX buffers and raises ESP-IDF's
-# defaults (16 static RX, 16 static TX, RX block-ack window 16); static
-# buffers (about 1.6 KB each) live in internal RAM and would cost more than
-# PSRAM saves. Keep 10 static RX buffers and window 6 as without PSRAM, and
-# 10 static TX buffers: the node sends at most a few 200-byte datagrams per
-# 20 ms tick, and a failed send is counted as a send error in the status
-# line.
-CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=10
-CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=10
-CONFIG_ESP_WIFI_RX_BA_WIN=6
+# That option also forces static Wi-Fi TX buffers. Static buffers (about
+# 1.6 KB each) live in internal RAM. ESP-IDF's PSRAM defaults, pinned: 16
+# static RX, 16 static TX, block-ack windows of 16. With 10 of each and
+# windows of 6, eight legs all talking at once (BR-03) overran them: send
+# errors, then the Wi-Fi task held core 0 past the task watchdog (#103).
+# The MagTag keeps the smaller figures (sdkconfig.defaults.esp32s2).
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=16
+CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=16
+CONFIG_ESP_WIFI_RX_BA_WIN=16
+CONFIG_ESP_WIFI_TX_BA_WIN=16
 
 # More room in each UDP socket's receive queue (default 6) for audio bursts.
 CONFIG_LWIP_UDP_RECVMBOX_SIZE=32
@@ -101,12 +101,13 @@ CONFIG_COMPILER_OPTIMIZATION_PERF=y
 # On the ESP32-S3, IRAM code and DRAM data come out of the same 512 KiB of
 # SRAM as the internal heap, so code moved from IRAM to flash is heap gained.
 #
-# Wi-Fi's hot paths run from flash instead of IRAM. ESP-IDF keeps them in
-# IRAM for throughput; the node moves at most a few hundred 200-byte
-# datagrams a second, and the 10-minute link soak showed no change in tick
-# lateness.
-CONFIG_ESP_WIFI_IRAM_OPT=n
-CONFIG_ESP_WIFI_RX_IRAM_OPT=n
+# Wi-Fi's and lwIP's hot paths run from IRAM, for throughput (full capacity,
+# AGENTS.md rule 9). From flash they were slow enough that eight legs all
+# talking at once kept the Wi-Fi task busy past the task watchdog (#103).
+# The MagTag keeps them in flash (sdkconfig.defaults.esp32s2).
+CONFIG_ESP_WIFI_IRAM_OPT=y
+CONFIG_ESP_WIFI_RX_IRAM_OPT=y
+CONFIG_LWIP_IRAM_OPTIMIZATION=y
 # FreeRTOS and heap functions from flash: about 16 KiB out of IRAM.
 # ESP-IDF keeps what interrupt handlers call (the FromISR API) in IRAM; the
 # rest cannot run while the flash cache is off, which only flash writes do,
