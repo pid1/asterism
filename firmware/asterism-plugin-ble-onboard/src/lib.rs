@@ -430,6 +430,12 @@ impl Onboard {
         self.open.clone()
     }
 
+    /// The name the board advertises in a window (`Asterism-` and the last
+    /// two bytes of its Bluetooth address), for its screen to show.
+    pub fn advertised_name(&self) -> String {
+        nimble::advertised_name()
+    }
+
     /// Blocks while a window is open (so a restart does not cut a client
     /// off while it reads why Wi-Fi failed).
     pub fn wait_while_open(&self) {
