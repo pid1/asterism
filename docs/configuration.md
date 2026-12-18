@@ -62,7 +62,8 @@ printed by the firmware, by `provision` or by `build-firmware`.
 | `ota_url` | `ota_url` | no | One-shot update: after it starts, the board fetches this `http://` or `https://` URL once, installs the package only if it is signed with the board's key, for this board and not older, clears the setting and restarts into the update when no call is up. See [Updates](updates.md#ota_url-over-usb) |
 | `ota_allow_older` | `ota_older` (u8) | no | With `ota_url`: `true` also installs an older version. Default `false` |
 | `button_gpio` | `button_gpio` (u8) | no | Generic ESP32-S3 build only: the GPIO of a button to ground (read with the internal pull-up) that opens a [Bluetooth onboarding](#bluetooth-onboarding) window. 0 (BOOT on most boards) or any GPIO allowed for `status_led_gpio`, not the LED's. Unset: no button. The E290 uses its own (GPIO21), the Nanit its top button (GPIO0); the MagTag has no Bluetooth |
-| `volume` | `volume` (u8) | no | Nanit Light & Sound and Adafruit MagTag builds only: speaker volume, 0 (mute) to 100, default 70 (the MagTag's B and C buttons change and save it) |
+| `volume` | `volume` (u8) | no | Nanit Light & Sound and Adafruit MagTag builds only: speaker volume, 0 (mute) to 100, default 70 (the MagTag's B and C buttons and the Nanit's volume buttons change and save it) |
+| `brightness` | `brightness` (u8) | no | Nanit Light & Sound build only: lamp brightness, 0 (off) to 7 (full, the default). Its brightness buttons change and save it |
 | `ble_boot_window` | `ble_boot_window` (u8) | no | Default `false`. `true` opens a 5-minute Bluetooth onboarding window after every power-on, for boards without a usable button. Not on the MagTag (no Bluetooth) |
 
 NVS keys are limited to 15 characters, hence the shorter names for the
@@ -458,7 +459,7 @@ choose one of at least 8 characters.
 | Page | Login | What it does |
 |---|---|---|
 | Status (`/`) | no, except to control links | Registration and the address AllStarLink saw, the node's LAN address and IAX2 port, links with their direction and mode and each link's jitter buffer (target delay; frames late, lost, concealed and dropped), and the node's counters. When the node started without some of its settings (disabled accounts, refused node lists) a notice says how many, with links to Settings and Accounts. While a firmware update or a Bluetooth onboarding window runs, a notice says the node is not taking new calls or links, and why. No secrets. It updates itself every few seconds while open. Logged in, with the admin password changed, it also links a node (listen only or two-way), disconnects one, or disconnects all |
-| Settings | yes | The settings in the table above except client accounts (the Accounts page), `web_admin_password` (the Password page), `ota_url`, `ota_allow_older`, `button_gpio`, `volume`, `ble_boot_window` and the earlier test-client keys; plus automatic updates. Secrets (Wi-Fi passphrase, node password) are write-only: the page shows only whether each is set; leave a field empty to keep it. Also config export and import, and Restart |
+| Settings | yes | The settings in the table above except client accounts (the Accounts page), `web_admin_password` (the Password page), `ota_url`, `ota_allow_older`, `button_gpio`, `volume`, `brightness`, `ble_boot_window` and the earlier test-client keys; plus automatic updates. Secrets (Wi-Fi passphrase, node password) are write-only: the page shows only whether each is set; leave a field empty to keep it. Also config export and import, and Restart |
 | Password | yes | Change the admin password |
 | Firmware | yes | The running version and app slot, the update in progress, install from a file (with progress), fetch the latest release, automatic updates on or off, and the unsigned-image override. While the admin password is the default only the version and state are shown. See [Updates](updates.md#the-web-uis-firmware-page) |
 
@@ -642,7 +643,7 @@ profile, the pairing rules and their limits are in
   `link_allowlist`, `nodes`, `dns_domain`, `allow_same_nat`,
   `ble_boot_window`, and on the generic build `status_led_gpio` and
   `button_gpio`. The test client, client accounts, inbound lists,
-  startup link, announcement, web UI and update settings, `volume` and `echo_test` stay USB-only
+  startup link, announcement, web UI and update settings, `volume`, `brightness` and `echo_test` stay USB-only
   (or the web UI, for the settings it shows). `web_admin_password` follows
   the web UI's policy and is stored as [its salted
   record](#the-admin-password-record), never as text; it cannot be cleared
