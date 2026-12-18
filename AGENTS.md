@@ -24,6 +24,7 @@ checks behavior against a real ASL3 reference peer (`reference/asl3`).
 | `Cargo.toml` | Host workspace: `crates/*`, built with the pinned stable toolchain |
 | `crates/asterism-core` | Platform-agnostic core: IAX2, call tokens, μ-law, traits (`codec::Codec` for codec plugins) |
 | `crates/asterism-plugin-codec-adpcm` | ADPCM codec plugin (IAX2 format 0x20, bit-exact with ASL3), offered after μ-law; in `asterism-host` behind the `codec-adpcm` feature (on by default), not in firmware yet |
+| `crates/asterism-plugin-codec-gsm` | GSM 06.10 full-rate codec plugin (IAX2 format 0x2), a port of libgsm (its notice kept), bit-exact with libgsm and ASL3, offered after μ-law and ADPCM; in `asterism-host` behind the `codec-gsm` feature (on by default), not in firmware yet (the E290's test-only `codec-bench` feature times it) |
 | `crates/asterism-txqueue` | Lock-free single-producer single-consumer datagram ring: the ESP32 node thread queues what the core sends and the `udp-send` thread sends it (host-tested) |
 | `crates/asterism-device-config` | Device access settings (inbound node lists, client accounts) as stored in NVS: decoding and validation, host-tested |
 | `firmware/` | Separate Cargo workspace for ESP32 boards (Xtensa `esp` toolchain, ESP-IDF via embuild) |
@@ -63,7 +64,7 @@ All commands run inside `devenv shell` (or as `devenv shell -- <command>`).
 | Command | Description |
 |---------|-------------|
 | `check` | `cargo fmt --check` + `cargo clippy -D warnings` (host), `cargo fmt --check` (firmware, fuzz), one version for both workspaces (`firmware/tools/version.py`) |
-| `check-firmware` | `cargo clippy -D warnings` for `firmware/`, with and without the E290's `display` feature, and the MagTag for the ESP32-S2 |
+| `check-firmware` | `cargo clippy -D warnings` for `firmware/`, with and without the E290's `display` feature, with its `codec-bench` feature, and the MagTag for the ESP32-S2 |
 | `tests` | `cargo test --workspace` (host). `devenv test` runs `check` and `tests` |
 | `conformance` | pytest in `conformance/` |
 | `conformance-suite` | Every DUT scenario against a fresh `asterism-host`, the running ASL3 VM (`reference/asl3/up`) and the local registration mock; unexpected skips fail. CI's `links` job (`.github/workflows/links.yml`, also run weekly against the latest ASL3) |

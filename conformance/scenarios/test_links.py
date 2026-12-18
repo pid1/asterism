@@ -23,6 +23,7 @@ from asterism_conformance.iax2 import (
     AdpcmState,
     FrameType,
     FullFrame,
+    GsmDecoder,
     IaxSubclass,
     InfoElements,
     MiniFrame,
@@ -896,21 +897,26 @@ def _voice_on(pkts, src, dst, call: int) -> list[tuple[int | None, bytes]]:
     return out
 
 
-@pytest.mark.scenario("COD-01")
-async def test_COD_01_adpcm_with_asl3(make_dut, make_peer, asl3, details):
-    """ASL3 limited to ADPCM (format 0x20) links to the DUT, and the DUT to
-    it: both calls use 0x20 (the DUT still names mu-law as its FORMAT), and a
-    1 kHz tone crosses each way: ASL3 -> a mu-law client on the DUT, and the
-    client -> ASL3 (decoded from the DUT's pcap with the harness's ADPCM)."""
+# The DUT (asterism-host, default features) offers mu-law, then ADPCM, then GSM.
+DUT_CAPABILITY = 0x04 | 0x20 | 0x02
+
+
+async def _codec_with_asl3(make_dut, make_peer, asl3, details, codec: str, fmt: int,
+                           frame_bytes: int, decoder) -> None:
+    """ASL3 limited to one codec links to the DUT, and the DUT to it: both
+    calls use ``fmt`` (the DUT still names mu-law as its FORMAT), and a 1 kHz
+    tone crosses each way: ASL3 -> a mu-law client on the DUT, and the client
+    -> ASL3 (decoded from the DUT's pcap with ``decoder()``, the harness's
+    own bit-exact decoder, state carried from the start of the call)."""
     tone = await asl3.write_test_tone()
-    await asl3.adpcm_only()
+    await asl3.codec_only(codec)
     try:
         dut = make_dut(nodes=asl3_table())
         peer = await make_peer()
         call = await client_call(peer, dut)
         asl3_addr = _asl3_addr()
 
-        # 1. ASL3 1998 links in, offering ADPCM only.
+        # 1. ASL3 1998 links in, offering ``codec`` only.
         t_in = time.time()
         await asl3.fun("1998", "*31997")
         leg = await wait_leg(dut, "1998", 8.0, outbound=False)
@@ -935,7 +941,7 @@ async def test_COD_01_adpcm_with_asl3(make_dut, make_peer, asl3, details):
                       and isinstance(f, FullFrame) and f.is_iax(IaxSubclass.ACCEPT))
         from_asl3 = _voice_on(pkts, asl3_addr, dut.addr, new.src_call)
         to_asl3 = _voice_on(pkts, dut.addr, asl3_addr, leg["leg"])
-        st = AdpcmState()
+        st = decoder()
         decoded = [st.decode(p) for _, p in to_asl3]  # state runs from the call's start
         talk_from = [t for t, s, d, f in pkts if s == dut.addr and d == asl3_addr
                      and ((isinstance(f, MiniFrame) and f.src_call == leg["leg"])
@@ -952,20 +958,20 @@ async def test_COD_01_adpcm_with_asl3(make_dut, make_peer, asl3, details):
             "client_tone_at_asl3": _tone_of(talk_pcm),
         }
         d = details["inbound"]
-        assert d["asl3_new_capability"] == 0x20, "ASL3 was not limited to ADPCM"
-        assert d["dut_accept_format"] == 0x20
-        assert d["asl3_voice_formats"] == [0x20] and d["asl3_payload_sizes"] == [80]
-        assert d["dut_voice_formats"] == [0x20] and d["dut_payload_sizes"] == [80]
+        assert d["asl3_new_capability"] == fmt, f"ASL3 was not limited to {codec}"
+        assert d["dut_accept_format"] == fmt
+        assert d["asl3_voice_formats"] == [fmt] and d["asl3_payload_sizes"] == [frame_bytes]
+        assert d["dut_voice_formats"] == [fmt] and d["dut_payload_sizes"] == [frame_bytes]
         assert abs(heard_in.get("dominant_hz", 0) - 1000) <= 20 and heard_in["fraction_1k"] > 0.8, \
-            "ASL3's ADPCM tone did not reach the client as 1 kHz"
+            f"ASL3's {codec} tone did not reach the client as 1 kHz"
         ct = d["client_tone_at_asl3"]
         assert abs(ct.get("dominant_hz", 0) - 1000) <= 20 and ct["fraction_1k"] > 0.8, \
-            "the client's tone did not reach ASL3 as 1 kHz ADPCM"
+            f"the client's tone did not reach ASL3 as 1 kHz {codec}"
 
         await asl3.fun("1998", "*11997")
         assert await wait_gone(dut, "1998", 8.0)
 
-        # 2. The DUT links out to 1998: it offers mu-law and ADPCM, ASL3 picks ADPCM.
+        # 2. The DUT links out to 1998: it offers mu-law and its codecs, ASL3 picks ``codec``.
         t_out = time.time()
         dut.cmd("connect 1998")
         leg = await wait_leg(dut, "1998", 6.0, outbound=True)
@@ -991,10 +997,24 @@ async def test_COD_01_adpcm_with_asl3(make_dut, make_peer, asl3, details):
         }
         d = details["outbound"]
         assert d["dut_new_format"] == 0x04, "the DUT must still prefer mu-law"
-        assert d["dut_new_capability"] == 0x24
-        assert d["asl3_accept_format"] == 0x20 and d["asl3_voice_formats"] == [0x20]
+        assert d["dut_new_capability"] == DUT_CAPABILITY
+        assert d["asl3_accept_format"] == fmt and d["asl3_voice_formats"] == [fmt]
         assert abs(heard_out.get("dominant_hz", 0) - 1000) <= 20 and heard_out["fraction_1k"] > 0.8
         dut.cmd("disconnect 1998")
         await wait_gone(dut, "1998", 8.0)
     finally:
         await asl3.restore_codecs()
+
+
+@pytest.mark.scenario("COD-01")
+async def test_COD_01_adpcm_with_asl3(make_dut, make_peer, asl3, details):
+    """ASL3 limited to ADPCM (format 0x20, 80-byte frames) both ways; see
+    :func:`_codec_with_asl3`."""
+    await _codec_with_asl3(make_dut, make_peer, asl3, details, "adpcm", 0x20, 80, AdpcmState)
+
+
+@pytest.mark.scenario("COD-02")
+async def test_COD_02_gsm_with_asl3(make_dut, make_peer, asl3, details):
+    """ASL3 limited to GSM (format 0x2, 33-byte frames) both ways; see
+    :func:`_codec_with_asl3`."""
+    await _codec_with_asl3(make_dut, make_peer, asl3, details, "gsm", 0x02, 33, GsmDecoder)

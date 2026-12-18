@@ -86,6 +86,7 @@ dependencies = [
  "anyhow",
  "asterism-platform-esp32",
  "asterism-plugin-ble-onboard",
+ "asterism-plugin-codec-gsm",
  "asterism-plugin-display-e290",
  "asterism-plugin-display-status",
  "asterism-plugin-ota-esp32",
@@ -204,6 +205,13 @@ dependencies = [
  "asterism-plugin-webui-esp32",
  "esp-idf-svc",
  "log",
+]
+
+[[package]]
+name = "asterism-plugin-codec-gsm"
+version = "0.1.0"
+dependencies = [
+ "asterism-core",
 ]
 
 [[package]]

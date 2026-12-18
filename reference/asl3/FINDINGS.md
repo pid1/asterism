@@ -10,6 +10,7 @@ All facts observed 2026-11-30 in conformance/captures/asl3/ (frame numbers = tsh
 | asl3-srcip-check.pcap (+ .asterisk-log.txt) | user `radio` calls claiming a node number that does / doesn't match the source IP |
 | asl3-outbound-to-dut-1997.pcap | 1998 *3 1997 (10.0.2.2:4570), nothing listening |
 | asl3-adpcm-1998-1999.pcap (+ .vectors.txt) | iax.conf limited to ADPCM: 1998 *3 1999 with two test signals played on 1998; then an IAX2 call that plays them on the channel itself; then ASL3's codec through `file convert` (2026-12-17, see "ADPCM" below) |
+| asl3-gsm-1998-1999.pcap (+ .vectors.txt) | the same with iax.conf limited to GSM; then libgsm and ASL3's `file convert`, and the wire checked against them (2026-12-18, see "GSM" below) |
 
 On lo both legs use 127.0.0.1:4569; distinguish by call numbers.
 
@@ -130,6 +131,31 @@ no codec source was read.
   any app_rpt playback does; no drift.
 - Silence encodes as 0x08 bytes (codes 0 and 8 alternating).
 
+## GSM (IAX2 format 0x2)
+
+Observed 2026-12-18 on ASL3 3.19.0 / Asterisk 22.10.1+asl3-3.10.9 (arm64) with
+every active `allow = ulaw` and `allow = adpcm` in iax.conf commented out
+(`reference/asl3/capture gsm`; the pcap itself is not kept, only its
+summary, markers and vectors).
+
+- The codec: ASL3's `codec_gsm.so` (package asl3-asterisk-modules) links
+  `libgsm.so.1`, Debian's libgsm1 1.0.22. `gsm-vectors.py` calls that
+  library directly (ctypes, default options) and through `file convert`:
+  the outputs are identical on every vector.
+- Negotiation: with only GSM allowed, ASL3's NEW has FORMAT = CAPABILITY =
+  0x2 and the ACCEPT names 0x2.
+- Framing: one full VOICE frame (subclass 0x2) then mini frames, every 20 ms,
+  each payload one 33-byte frame starting with the 0xD signature nibble.
+- The wire equals the codec: on the IAX2 call that plays the 1 kHz tone on
+  the channel, the first 150 payloads equal `file convert` of the tone frame
+  for frame (the encoder starts from its reset state at the start of the
+  call); the vectors file ends with that check.
+- Through app_rpt (1998 -> 1999 link) the 1 kHz tone decodes to 1 kHz (over
+  99 % of the energy) at about 0.72 of its level (peak 8000 -> about 5730),
+  as for ADPCM. Silence on the link is the frame
+  `d820a2e15a5000492492…` (all LARs 0, lag 40, gain 0, every pulse at code 4),
+  which is libgsm's encoding of digital silence.
+
 ## Not verified
 
-CONTROL KEY form; DNS-lookup source-IP path; GSM; meaning of CODEC_PREFS "DGC" and IE 57; one run showed ANSWER ~500 ms after ACCEPT for the 192.0.2.1 mismatch call (srcip 724-726), not reproduced with debug on.
+CONTROL KEY form; DNS-lookup source-IP path; meaning of CODEC_PREFS "DGC" and IE 57; one run showed ANSWER ~500 ms after ACCEPT for the 192.0.2.1 mismatch call (srcip 724-726), not reproduced with debug on.

@@ -28,6 +28,10 @@ display = ["dep:asterism-plugin-display-e290", "dep:asterism-plugin-display-stat
 frame-log = ["display", "asterism-plugin-display-e290/frame-log"]
 # Test only: partial refreshes with a counter on the screen (issue #98).
 partial-demo = ["display", "asterism-plugin-display-e290/partial-demo"]
+# Test only: time the GSM 06.10 codec at boot and log the CPU cost per
+# 20 ms frame (issue #19; docs/plugins.md, "codec-gsm"). The node does not
+# use GSM in firmware yet.
+codec-bench = ["dep:asterism-plugin-codec-gsm"]
 
 [dependencies]
 esp-idf-svc = { workspace = true, features = ["std", "binstart"] }
@@ -37,6 +41,7 @@ asterism-plugin-ota-esp32.workspace = true
 asterism-plugin-webui-esp32.workspace = true
 asterism-plugin-display-e290 = { workspace = true, optional = true }
 asterism-plugin-display-status = { workspace = true, optional = true }
+asterism-plugin-codec-gsm = { workspace = true, optional = true }
 log.workspace = true
 anyhow.workspace = true
 

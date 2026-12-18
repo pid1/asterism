@@ -62,6 +62,7 @@ dependencies = [
  "asterism-plugin-auth-asl-public",
  "asterism-plugin-auth-iaxclient",
  "asterism-plugin-codec-adpcm",
+ "asterism-plugin-codec-gsm",
  "asterism-plugin-lookup-asl-dns",
  "asterism-plugin-ota",
  "asterism-plugin-reg-asl-http",
@@ -102,6 +103,13 @@ dependencies = [
 
 [[package]]
 name = "asterism-plugin-codec-adpcm"
+version = "0.1.0"
+dependencies = [
+ "asterism-core",
+]
+
+[[package]]
+name = "asterism-plugin-codec-gsm"
 version = "0.1.0"
 dependencies = [
  "asterism-core",

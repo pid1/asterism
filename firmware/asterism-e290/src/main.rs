@@ -44,6 +44,8 @@ fn main() -> anyhow::Result<()> {
     // First: notes whether this image is a new, unconfirmed update.
     let boot = BootCheck::start();
     sysinfo::log_boot_report();
+    #[cfg(feature = "codec-bench")]
+    codec_bench();
 
     let peripherals = Peripherals::take()?;
     #[cfg(feature = "display")]
@@ -138,4 +140,37 @@ fn idle(led: &mut PinDriver<'_, esp_idf_svc::hal::gpio::Output>, why: &str) -> !
             info!("idle: {why}");
         }
     }
+}
+
+/// Test only (`codec-bench`): times the GSM 06.10 codec on this CPU at
+/// boot, before Wi-Fi and the node start, and logs the cost per 20 ms frame
+/// and what eight legs (each encoding and decoding one frame per tick)
+/// would take. 1000 frames in batches of 50, sleeping 10 ms between
+/// batches so the idle task (and its watchdog) runs.
+#[cfg(feature = "codec-bench")]
+fn codec_bench() {
+    use asterism_plugin_codec_gsm::timing::Bench;
+    let t0 = std::time::Instant::now();
+    let now = || u64::try_from(t0.elapsed().as_micros()).unwrap_or(u64::MAX);
+    let mut b = Bench::new();
+    for _ in 0..20 {
+        b.run(50, now);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let r = b.report();
+    info!(
+        "codec-bench gsm: {} frames, encode min/mean/max {}/{}/{} us, decode {}/{}/{} us",
+        r.frames,
+        r.encode.min_us,
+        r.encode.mean_us,
+        r.encode.max_us,
+        r.decode.min_us,
+        r.decode.mean_us,
+        r.decode.max_us
+    );
+    info!(
+        "codec-bench gsm: 8 legs encode + decode = {}% of the 20 ms tick at the mean, {}% at the slowest",
+        r.tick_percent(8, false),
+        r.tick_percent(8, true)
+    );
 }

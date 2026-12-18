@@ -33,6 +33,7 @@ asterism-device-config = { path = "../crates/asterism-device-config" }
 asterism-plugin-announce = { path = "../crates/asterism-plugin-announce" }
 asterism-maintenance = { path = "../crates/asterism-maintenance" }
 asterism-plugin-auth-asl-node = { path = "../crates/asterism-plugin-auth-asl-node" }
+asterism-plugin-codec-gsm = { path = "../crates/asterism-plugin-codec-gsm" }
 asterism-plugin-auth-asl-public = { path = "../crates/asterism-plugin-auth-asl-public" }
 asterism-plugin-auth-iaxclient = { path = "../crates/asterism-plugin-auth-iaxclient" }
 asterism-plugin-display-status = { path = "../crates/asterism-plugin-display-status" }
