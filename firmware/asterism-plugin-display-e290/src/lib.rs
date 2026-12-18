@@ -49,6 +49,9 @@ pub use crate::ssd1680::Timing;
 pub trait EPaper: Send + 'static {
     /// Controller and bus, for the log.
     const NAME: &'static str;
+    /// The panel's partial refresh has been seen to change the glass, so
+    /// the display thread may use it between full refreshes (issue #98).
+    const PARTIAL: bool = false;
     /// Renders `frame` into a panel image (`out` is [`ssd1680::RAM_BYTES`]
     /// long). The default is the E290's orientation.
     fn render(&self, frame: &asterism_plugin_display_status::Framebuffer, out: &mut [u8]) {
@@ -65,6 +68,8 @@ pub trait EPaper: Send + 'static {
 
 impl EPaper for Panel {
     const NAME: &'static str = "SSD1680, SPI 4 MHz";
+    /// Seen to update the glass cleanly on 2026-12-17 (issue #98).
+    const PARTIAL: bool = true;
     fn update(
         &mut self,
         kind: RefreshKind,
@@ -181,7 +186,14 @@ fn run<P: EPaper>(mut panel: P, rx: Receiver<Status>) {
     if !sys::prefer_psram_for_this_thread() {
         warn!("display: frames stay in internal RAM (no PSRAM thread slot left)");
     }
-    let mut display = StatusDisplay::new();
+    let mut display = if P::PARTIAL || cfg!(feature = "partial-demo") {
+        StatusDisplay::with_partial()
+    } else {
+        StatusDisplay::new()
+    };
+    // `partial-demo`: a counter in place of the callsign, one step every
+    // few seconds, so each partial refresh can be checked by eye.
+    let demo_start = sys::now_ms();
     let mut latest: Option<Status> = None;
     // The panel images, in the controller's layout: what to show, and what
     // the panel shows now (for a partial refresh). Allocated here, so in
@@ -199,6 +211,11 @@ fn run<P: EPaper>(mut panel: P, rx: Receiver<Status>) {
         // Only the newest status matters.
         while let Ok(s) = rx.try_recv() {
             latest = Some(s);
+        }
+        if cfg!(feature = "partial-demo") {
+            if let Some(s) = latest.as_mut() {
+                s.callsign = Some(format!("P{}", (sys::now_ms() - demo_start) / 6_000));
+            }
         }
         let Some(status) = &latest else { continue };
         let Some((kind, frame)) = display.update(sys::now_ms(), status) else {

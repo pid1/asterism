@@ -9,9 +9,12 @@
 //!
 //! Every update runs the whole sequence: hardware reset (the only way out
 //! of deep sleep), software reset, initial settings, both RAMs written,
-//! display update, deep sleep. Partial updates use display mode 2, which
+//! display update, deep sleep. Full updates use display mode 1 from the
+//! OTP with RAM 0x26 bypassed. Partial updates use display mode 2, which
 //! drives each pixel from its old value (RAM 0x26) to its new one (RAM
-//! 0x24); full updates use display mode 1 with RAM 0x26 bypassed.
+//! 0x24), with the waveform in [`PARTIAL_LUT`] written to the LUT
+//! register: the OTP's own mode-2 waveform ran (240 ms of BUSY) but
+//! changed nothing on this panel (2026-12-02).
 //!
 //! The panel images may live in PSRAM (the display thread allocates
 //! there). SPI runs without DMA, and the SPI driver's interrupt handler is
@@ -66,6 +69,11 @@ mod cmd {
     pub const WRITE_BW: u8 = 0x24;
     pub const WRITE_RED: u8 = 0x26;
     pub const BORDER: u8 = 0x3C;
+    pub const GATE_VOLTAGE: u8 = 0x03;
+    pub const SOURCE_VOLTAGE: u8 = 0x04;
+    pub const VCOM: u8 = 0x2C;
+    pub const WRITE_LUT: u8 = 0x32;
+    pub const END_OPTION: u8 = 0x3F;
     pub const RAM_X_RANGE: u8 = 0x44;
     pub const RAM_Y_RANGE: u8 = 0x45;
     pub const RAM_X_COUNTER: u8 = 0x4E;
@@ -76,7 +84,48 @@ mod cmd {
 /// temperature and the OTP waveform for the mode, display, analog and
 /// clock off.
 const SEQUENCE_FULL: u8 = 0xF7; // display mode 1
-const SEQUENCE_PARTIAL: u8 = 0xFF; // display mode 2
+/// Display mode 2 with the LUT register as loaded, not the OTP's: clock
+/// and analog on, display, analog and clock off (no temperature or LUT
+/// load, which would overwrite [`PARTIAL_LUT`]).
+const SEQUENCE_PARTIAL: u8 = 0xCF;
+
+/// The partial-update waveform, in the SSD1680's LUT register layout
+/// (command 0x32, datasheet section 6.7): for each of LUT0 to LUT4, twelve
+/// bytes (one per group, two bits per phase A to D: 00 VSS, 01 VSH1, 10
+/// VSL, 11 VSH2), then twelve groups of seven bytes (phase lengths A, B,
+/// SR AB, C, D, SR CD, repeat), six frame-rate bytes and three XON bytes.
+/// LUT0 to LUT3 are selected by the pixel's (old, new) bits in RAM 0x26
+/// and 0x24, a set bit white: LUT1 (black to white) drives VSL for 11
+/// frames, LUT2 (white to black) VSH1 for 11; pixels that stay as they
+/// are get one frame of their own colour, against fading.
+const PARTIAL_LUT: [u8; 153] = {
+    let mut l = [0u8; 153];
+    // VS bytes: LUT n, group g at n * 12 + g.
+    l[1] = 0x40; // LUT0 black to black: group 1, VSH1
+    l[12] = 0x80; // LUT1 black to white: groups 0 and 1, VSL
+    l[13] = 0x80;
+    l[24] = 0x40; // LUT2 white to black: groups 0 and 1, VSH1
+    l[25] = 0x40;
+    l[37] = 0x80; // LUT3 white to white: group 1, VSL
+                  // Timing: group g at 60 + g * 7; phase A lengths in frames.
+    l[60] = 10;
+    l[67] = 1;
+    // Frame rate for every pair of groups (0x22: datasheet's 50 Hz).
+    let mut i = 144;
+    while i < 150 {
+        l[i] = 0x22;
+        i += 1;
+    }
+    l
+};
+/// Settings that go with [`PARTIAL_LUT`], written after it: gate voltage
+/// (command 0x03), source voltages VSH1, VSH2 and VSL (0x04), VCOM (0x2C)
+/// and the end option (0x3F). Codes as in the datasheet's tables; seen to
+/// drive this panel cleanly (2026-12-17).
+const PARTIAL_GATE: u8 = 0x17;
+const PARTIAL_SOURCE: [u8; 3] = [0x41, 0xB0, 0x32];
+const PARTIAL_VCOM: u8 = 0x36;
+const PARTIAL_EOPT: u8 = 0x22;
 
 /// The panel and its control lines.
 pub struct Panel {
@@ -146,6 +195,15 @@ impl Panel {
         } else {
             0x00 // normal: RAM 0x26 holds the old image
         };
+        if sequence == SEQUENCE_PARTIAL {
+            self.command(cmd::WRITE_LUT, &PARTIAL_LUT)?;
+            self.command(cmd::END_OPTION, &[PARTIAL_EOPT])?;
+            self.command(cmd::GATE_VOLTAGE, &[PARTIAL_GATE])?;
+            self.command(cmd::SOURCE_VOLTAGE, &PARTIAL_SOURCE)?;
+            self.command(cmd::VCOM, &[PARTIAL_VCOM])?;
+            // Border: VCOM level, so it does not flash.
+            self.command(cmd::BORDER, &[0x80])?;
+        }
         // Byte 2: S8 to S167 are the source outputs in use.
         self.command(cmd::UPDATE_CONTROL_1, &[red_ram, 0x80])?;
         let t = Instant::now();

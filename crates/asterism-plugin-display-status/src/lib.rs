@@ -189,6 +189,16 @@ impl StatusDisplay {
         Self::default()
     }
 
+    /// The same, with partial refreshes between full ones
+    /// ([`RefreshPolicy::with_partial`]): only for a panel whose partial
+    /// refresh has been seen to change the glass.
+    pub fn with_partial() -> Self {
+        StatusDisplay {
+            policy: RefreshPolicy::with_partial(),
+            ..Self::default()
+        }
+    }
+
     /// The name of the leg most recently seen talking.
     pub fn last_heard(&self) -> Option<&str> {
         self.last_heard.as_deref()

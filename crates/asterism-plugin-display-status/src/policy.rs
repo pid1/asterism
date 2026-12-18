@@ -17,14 +17,13 @@
 //!   for no interval at all. Meanwhile the panel keeps showing the last
 //!   frame; the newest one is shown at the next refresh;
 //! - the first refresh is full (the panel's contents are unknown);
-//! - **every refresh is full** ([`RefreshPolicy::new`]): on the Heltec
-//!   E290's panel the partial sequence (display mode 2 from the
-//!   controller's OTP) runs its 240 ms waveform but changes nothing on the
-//!   glass, as the owner saw on 2026-12-02 (the running status never
-//!   appeared).
-//!   Partial refreshes stay off until one is seen to work by eye;
+//! - [`RefreshPolicy::new`]: **every refresh is full**, for a panel whose
+//!   partial refresh has not been seen to work by eye. (The E290's partial
+//!   sequence from the controller's OTP ran but changed nothing on the
+//!   glass, 2026-12-02; its driver now loads its own partial waveform.)
 //! - with partial refreshes on ([`RefreshPolicy::with_partial`], for a
-//!   panel where they are verified): a full refresh instead of the next
+//!   panel where they are verified: the E290 and the MagTag since
+//!   2026-12-17, issue #98): a full refresh instead of the next
 //!   partial after [`PARTIALS_PER_FULL`] partials, or once
 //!   [`FULL_EVERY_MS`] has passed since the last full one; and a full
 //!   refresh on its own once [`FULL_EVERY_MS`] has passed with partials on

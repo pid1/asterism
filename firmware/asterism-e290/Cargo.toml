@@ -26,6 +26,8 @@ no-auth = ["asterism-platform-esp32/no-auth"]
 display = ["dep:asterism-plugin-display-e290", "dep:asterism-plugin-display-status"]
 # With `display`: log each frame's checksum at info level for bring-up checks.
 frame-log = ["display", "asterism-plugin-display-e290/frame-log"]
+# Test only: partial refreshes with a counter on the screen (issue #98).
+partial-demo = ["display", "asterism-plugin-display-e290/partial-demo"]
 
 [dependencies]
 esp-idf-svc = { workspace = true, features = ["std", "binstart"] }
