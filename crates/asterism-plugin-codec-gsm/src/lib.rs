@@ -79,10 +79,10 @@
 //! ## CPU cost
 //!
 //! [`timing::run`] measures encode and decode time per frame on a target.
-//! Measured on the Heltec Vision Master E290 (ESP32-S3): *not yet
-//! recorded*; see `docs/plugins.md` ("codec-gsm") for how to measure it.
-//! Eight legs each encoding and decoding one frame must fit the 20 ms tick
-//! with room for everything else.
+//! At 240 MHz, encode plus decode takes about 1.4 ms per frame on the
+//! ESP32-S3 (E290) and 1.7 ms on the ESP32-S2 (MagTag): eight legs take
+//! 57% and 67% of the 20 ms tick. Figures and how to measure them are in
+//! `docs/plugins.md` ("codec-gsm").
 
 #![no_std]
 #![forbid(unsafe_code)]

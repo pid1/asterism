@@ -20,8 +20,8 @@ announce = ["dep:asterism-plugin-announce"]
 # only leaves plugins out; it never adds a bypass.
 no-auth = []
 # Codec plugins (issues #18, #19): offered after μ-law, used only with peers
-# that cannot do μ-law. Off by default on boards until their CPU cost is
-# recorded (docs/plugins.md).
+# that cannot do μ-law. The board crates turn them on by default (CPU cost
+# per board in docs/plugins.md).
 codec-adpcm = ["dep:asterism-plugin-codec-adpcm"]
 codec-gsm = ["dep:asterism-plugin-codec-gsm"]
 # Test only: time the GSM 06.10 codec at boot and log its CPU cost per
