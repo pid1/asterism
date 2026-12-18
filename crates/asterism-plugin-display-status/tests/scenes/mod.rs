@@ -183,6 +183,18 @@ pub fn all() -> Vec<Scene> {
             last_heard: None,
         },
         Scene {
+            name: "bluetooth-setup",
+            caption: "A Bluetooth setup window is open: the name to look for",
+            status: Status {
+                callsign: Some("N0CALL".into()),
+                node_number: Some("123456".into()),
+                state: State::Bluetooth {
+                    name: "Asterism-1A2B".into(),
+                },
+            },
+            last_heard: None,
+        },
+        Scene {
             name: "no-callsign",
             caption: "No callsign configured, long address",
             status: Status {

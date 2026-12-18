@@ -281,6 +281,25 @@ pub fn render(status: &Status, last_heard: Option<&str>) -> Framebuffer {
             message(&mut fb, y, Some(sym_none), "No Wi-Fi", "Reconnecting");
         }
         State::Passkey(p) => passkey(&mut fb, &p.text()),
+        State::Bluetooth { name } => {
+            let y = header(&mut fb, status);
+            message(
+                &mut fb,
+                y,
+                None,
+                "Bluetooth setup",
+                &format!("Connect to {}", printable(name)),
+            );
+            let b = BOTTOM - descent(SMALL);
+            text_fit(
+                &mut fb,
+                "New calls wait until setup ends",
+                MARGIN,
+                b,
+                SMALL,
+                RIGHT - MARGIN,
+            );
+        }
         State::Online {
             registration,
             address,

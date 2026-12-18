@@ -9,6 +9,7 @@
 //! | Not set up | `SEtUP` scrolling | amber |
 //! | Joining Wi-Fi | `JOIn` | off |
 //! | No Wi-Fi | `no nEt` scrolling | amber |
+//! | Bluetooth setup window open | `bLE` | blue |
 //! | Bluetooth pairing | `PAIr` and the six-digit passkey, scrolling | blue |
 //! | Online, no links | `On` (`LAn` unregistered, `rEG` registering, `rEG-` failed) | off |
 //! | Online, links up | `L` and the count, e.g. `L  2` | off |
@@ -25,12 +26,12 @@
 //! | Button | Does | Clock for 1.5 s |
 //! |---|---|---|
 //! | Top, short press | mute or unmute the speaker (while no Bluetooth setup window is open; in one, it admits the client) | `OFF`, or the volume when unmuting |
-//! | Top, held 3 s | opens a Bluetooth setup window (the onboarding plugin) | `PAIr` and the passkey |
+//! | Top, held 3 s | opens a Bluetooth setup window (the onboarding plugin) | `bLE` (blue) until the window closes; `PAIr` and the passkey while pairing |
 //! | Volume up, down | volume in steps of 10, 0 to 100; saved as `volume` 3 s after the last press | `u 70`, lamp blue (as the MagTag's blue volume bar; purple at 0) |
 //! | Brightness up, down | the lamp's brightness, 0 (lamp off) to 7 (full, the default); saved as `brightness` 3 s after the last press | `br 3`, lamp white at the new level |
 //!
-//! At brightness 0 the lamp still shows the pairing blue and a button's
-//! colour, at the lowest level. The clock keeps its own fixed brightness.
+//! At brightness 0 the lamp still shows the setup and pairing blue and a
+//! button's colour, at the lowest level. The clock keeps its own fixed brightness.
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -194,6 +195,12 @@ fn run(
     loop {
         let phase = *s.phase.lock().unwrap();
         let passkey = *s.passkey.lock().unwrap();
+        let window_open = s
+            .window
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|w| w.load(Ordering::Relaxed));
 
         // Buttons.
         let now_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -277,11 +284,12 @@ fn run(
         });
         // At 0 the lamp is off but for a passkey or a readout, which show
         // at the lowest level.
-        let lamp_level = if brightness == 0 && (passkey.is_some() || readout.is_some()) {
-            1
-        } else {
-            brightness
-        };
+        let lamp_level =
+            if brightness == 0 && (passkey.is_some() || readout.is_some() || window_open) {
+                1
+            } else {
+                brightness
+            };
         let playing = speaker
             .as_ref()
             .is_some_and(|sp| sp.playing.load(Ordering::Relaxed));
@@ -323,6 +331,9 @@ fn run(
         } else if let Some((text, _)) = &readout {
             clock.text(text);
             once = None;
+        } else if window_open && phase != Phase::NotSetUp {
+            clock.text("bLE");
+            once = None;
         } else if once.as_ref().is_some_and(|(_, end)| Instant::now() < *end) {
             // A one-off scroll is running; it ends on `base` by itself.
         } else {
@@ -363,6 +374,8 @@ fn run(
             Colour::Blue
         } else if readout.is_some() {
             readout_colour
+        } else if window_open && phase != Phase::NotSetUp {
+            Colour::Blue
         } else if let Some((c, _)) = flash {
             c
         } else if playing {

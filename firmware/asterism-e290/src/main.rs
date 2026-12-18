@@ -76,6 +76,7 @@ fn main() -> anyhow::Result<()> {
         &sys_loop,
         cfg.check().is_ok(),
     )?;
+    screen.attach_window(onboard.window_flag(), onboard.advertised_name());
     if let Err(problem) = cfg.check() {
         // A board that cannot run has a Bluetooth setup window open.
         let why = format!("{problem}; or set up over Bluetooth (setup window open)");

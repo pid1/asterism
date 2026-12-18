@@ -2,15 +2,17 @@
 //! it every call here does nothing. A display that fails to start is
 //! logged and left off: the node runs without it.
 //!
-//! While Bluetooth pairing is in progress the screen shows the passkey
-//! instead of the status ([`Screen::passkey_sink`]); afterwards the status
-//! comes back.
+//! While a Bluetooth setup window is open the screen says so, with the
+//! name the board advertises ([`Screen::attach_window`]); while pairing is
+//! in progress it shows the passkey instead ([`Screen::passkey_sink`]);
+//! afterwards the status comes back.
 
 use asterism_platform_esp32::config::DeviceConfig;
 use asterism_platform_esp32::StatusFeed;
 
 #[cfg(feature = "display")]
 mod imp {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
 
     use asterism_plugin_display_e290::{status, status_without_node, Display, State, Status};
@@ -25,6 +27,32 @@ mod imp {
         passkey: Option<Passkey>,
         /// The last status, to show again after pairing.
         last: Option<Status>,
+        /// The onboarding window's "open" flag and the advertised name.
+        window: Option<(Arc<AtomicBool>, String)>,
+    }
+
+    impl Shown {
+        /// What goes on the glass for `status`: the passkey while pairing,
+        /// else the setup screen while a window is open (a board that is not
+        /// set up keeps its own screen, which says to set it up), else
+        /// `status`.
+        fn choose(&self, status: &Status) -> Status {
+            if let Some(p) = self.passkey {
+                return passkey_status(p);
+            }
+            match &self.window {
+                Some((open, name))
+                    if open.load(Ordering::Relaxed) && status.state != State::NotProvisioned =>
+                {
+                    Status {
+                        callsign: status.callsign.clone(),
+                        node_number: status.node_number.clone(),
+                        state: State::Bluetooth { name: name.clone() },
+                    }
+                }
+                _ => status.clone(),
+            }
+        }
     }
 
     pub struct Screen {
@@ -55,16 +83,20 @@ mod imp {
             }
         }
 
-        /// Shows `status`, unless a passkey is on screen (then it is kept
-        /// for afterwards).
+        /// Shows `status`, unless a passkey or the setup screen is up
+        /// (then it is kept for afterwards).
         fn show(&self, status: Status) {
             let Some(d) = &self.display else { return };
             let mut s = self.shown.lock().unwrap_or_else(|e| e.into_inner());
-            match s.passkey {
-                Some(p) => d.show(passkey_status(p)),
-                None => d.show(status.clone()),
-            }
+            d.show(s.choose(&status));
             s.last = Some(status);
+        }
+
+        /// Hands over the onboarding window's "open" flag and the name the
+        /// board advertises, so an open window shows on the glass.
+        pub fn attach_window(&self, open: Arc<AtomicBool>, name: String) {
+            let mut s = self.shown.lock().unwrap_or_else(|e| e.into_inner());
+            s.window = Some((open, name));
         }
 
         /// What the onboarding plugin calls to show or clear a passkey;
@@ -76,10 +108,10 @@ mod imp {
             Some(Box::new(move |p: Option<u32>| {
                 let mut s = shown.lock().unwrap_or_else(|e| e.into_inner());
                 s.passkey = p.map(Passkey::new);
-                match (s.passkey, &s.last) {
-                    (Some(p), _) => d.show(passkey_status(p)),
-                    (None, Some(last)) => d.show(last.clone()),
-                    (None, None) => {}
+                if let Some(last) = &s.last {
+                    d.show(s.choose(last));
+                } else if let Some(p) = s.passkey {
+                    d.show(passkey_status(p));
                 }
             }))
         }
@@ -130,6 +162,7 @@ mod imp {
         pub fn passkey_sink(&self) -> Option<asterism_plugin_ble_onboard::PasskeySink> {
             None
         }
+        pub fn attach_window(&self, _: std::sync::Arc<std::sync::atomic::AtomicBool>, _: String) {}
         pub fn starting(&self, _: &DeviceConfig) {}
         pub fn not_provisioned(&self, _: &DeviceConfig) {}
         pub fn no_wifi(&self, _: &DeviceConfig) {}
