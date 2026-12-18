@@ -42,6 +42,10 @@ def provision():
     ({"volume": "101"}, False),
     ({"volume": "-1"}, False),
     ({"volume": "loud"}, False),
+    ({"brightness": "0"}, True),
+    ({"brightness": "7"}, True),
+    ({"brightness": "8"}, False),
+    ({"brightness": "dim"}, False),
 ])
 def test_announce_keys(provision, values, ok):
     errs = provision.validate({**BASE, **values})

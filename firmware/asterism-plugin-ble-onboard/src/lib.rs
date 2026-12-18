@@ -423,6 +423,13 @@ impl Onboard {
         self.open.load(Ordering::Relaxed)
     }
 
+    /// The flag behind [`Onboard::window_open`], for a thread of the
+    /// board's own (the Nanit's top button mutes only while no window is
+    /// open, since a short press in one admits the client).
+    pub fn window_flag(&self) -> Arc<AtomicBool> {
+        self.open.clone()
+    }
+
     /// Blocks while a window is open (so a restart does not cut a client
     /// off while it reads why Wi-Fi failed).
     pub fn wait_while_open(&self) {

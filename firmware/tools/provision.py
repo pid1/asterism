@@ -130,6 +130,8 @@ KEYS: dict[str, tuple[str, str, bool]] = {
     "ble_boot_window": ("ble_boot_window", "u8", False),
     # Speaker volume, 0 to 100, on boards with a speaker (Nanit, MagTag).
     "volume": ("volume", "u8", False),
+    # Lamp brightness, 0 (off) to 7 (full), on the Nanit.
+    "brightness": ("brightness", "u8", False),
 }
 # The web UI's admin password. `web_admin_password` in secrets.toml is never
 # written as text: provision stores the same salted record the firmware's web
@@ -806,6 +808,10 @@ def validate(values: dict[str, str]) -> list[str]:
         v = values["volume"].strip()
         if not (v.isascii() and v.isdigit() and int(v) <= 100):
             errs.append("volume must be 0 to 100")
+    if "brightness" in values:
+        v = values["brightness"].strip()
+        if not (v.isascii() and v.isdigit() and int(v) <= 7):
+            errs.append("brightness must be 0 to 7")
     if "announce_mode" in values and values["announce_mode"] not in ("local", "all"):
         errs.append("announce_mode must be local or all")
     for k in BOOL_KEYS:
