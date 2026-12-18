@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Capture real ASL3 IAX2 traffic inside the reference VM and decode it.
-#   reference/asl3/capture <scenario>...     (scenarios: link client pyclient spoof dut all)
+#   reference/asl3/capture <scenario>...     (scenarios: link client pyclient spoof dut all; adpcm)
 #   reference/asl3/capture summarize <file.pcap> [markers.txt]
 # Output: conformance/captures/asl3/<scenario>.pcap, .summary.txt, .markers.txt
 # Only private nodes 1997-1999 are used; the VM has no outbound internet.
@@ -187,6 +187,58 @@ scenario_dut() {
   stop_cap
 }
 
+# ADPCM on the wire (issue #18). Switches the VM's iax.conf to ADPCM only
+# (every active `allow = ulaw` / `allow = gsm` commented out, `iax2 reload`)
+# and writes two test signals (raw 8 kHz 16-bit .sln, 3 s each: a 1 kHz
+# sine, peak 8000; 440 Hz + 1330 Hz, peak 5000 each). Captured:
+#  1. node link 1998 -> 1999 while 1998 plays both (app_rpt's audio path);
+#  2. an IAX2 call from the test client user to a runtime-only extension
+#     `adpcmtone` in [iax-client] that plays both on the channel itself:
+#     the payloads are Asterisk's ADPCM encoder output for the known signal.
+# Then runs adpcm-vectors.py in the VM (ASL3's codec through `file convert`)
+# into <name>.vectors.txt, removes the extension and puts the codecs back
+# (`up` also restores the packaged files). Not part of `all`.
+ADPCM_SED_ON="s/^allow = (ulaw|gsm)/;adpcm-only allow = \\1/"
+ADPCM_SED_OFF="s/^;adpcm-only allow = /allow = /"
+scenario_adpcm() {
+  vm_ssh "sudo python3 - <<'PY'
+import math, struct
+def write(name, f):
+    with open('/usr/share/asterisk/sounds/en/' + name + '.sln', 'wb') as o:
+        o.write(b''.join(struct.pack('<h', int(round(f(i)))) for i in range(3 * 8000)))
+write('asl3ref-tone1k', lambda i: 8000 * math.sin(2 * math.pi * 1000 * i / 8000))
+write('asl3ref-twotone', lambda i: 5000 * math.sin(2 * math.pi * 440 * i / 8000)
+      + 5000 * math.sin(2 * math.pi * 1330 * i / 8000))
+PY"
+  vm_ssh "sudo sed -i -E '$ADPCM_SED_ON' /etc/asterisk/iax.conf"
+  ast "iax2 reload" >/dev/null
+  ast "dialplan add extension adpcmtone,1,Answer() into iax-client" >/dev/null
+  ast "dialplan add extension adpcmtone,2,Playback(asl3ref-tone1k&asl3ref-twotone) into iax-client" >/dev/null
+  ast "dialplan add extension adpcmtone,3,Hangup() into iax-client" >/dev/null
+  sleep 2
+  start_cap asl3-adpcm-1998-1999 lo 'udp port 4569'
+  mark "iax.conf: ADPCM only ([general], [radio] and the client templates: allow = adpcm), iax2 reload"
+  mark "1998: rpt fun 1998 *31999 (connect transceive 1998 -> 1999)"; ast "rpt fun 1998 *31999" >/dev/null
+  sleep 5; mark "rpt nodes 1998 = $(ast 'rpt nodes 1998' | grep -v '^\s*$' | grep -v CONNECTED | tr -d '\n')"
+  sleep 15
+  mark "1998: rpt playback 1998 asl3ref-tone1k (1 kHz sine, peak 8000, 3 s)"; ast "rpt playback 1998 asl3ref-tone1k" >/dev/null
+  sleep 8
+  mark "1998: rpt playback 1998 asl3ref-twotone (440 + 1330 Hz, peak 5000 each, 3 s)"; ast "rpt playback 1998 asl3ref-twotone" >/dev/null
+  sleep 8
+  mark "1998: rpt fun 1998 *11999 (disconnect)"; ast "rpt fun 1998 *11999" >/dev/null
+  sleep 4
+  mark "originate IAX2/asterism-test@127.0.0.1/adpcmtone (callee plays asl3ref-tone1k then asl3ref-twotone on the IAX2 channel, no app_rpt)"
+  ast "channel originate IAX2/asterism-test:asterism-test-only-secret-0001@127.0.0.1/adpcmtone application Wait 10" >/dev/null
+  sleep 12
+  stop_cap
+  vm_ssh "sudo python3 -" < "$ASL3_DIR/adpcm-vectors.py" > "$OUT/asl3-adpcm-1998-1999.vectors.txt" \
+    || echo "   adpcm-vectors.py failed" >&2
+  echo "   -> $OUT/asl3-adpcm-1998-1999.vectors.txt"
+  ast "dialplan remove extension adpcmtone@iax-client" >/dev/null
+  vm_ssh "sudo sed -i -E '$ADPCM_SED_OFF' /etc/asterisk/iax.conf"
+  ast "iax2 reload" >/dev/null
+}
+
 case "${1:-}" in
   summarize) shift; summarize "$@"; exit 0 ;;
   ""|-h|--help) sed -n 2,6p "$0"; exit 0 ;;
@@ -195,7 +247,7 @@ is_running || { echo "VM not running; run reference/asl3/up" >&2; exit 1; }
 for s in "$@"; do
   case "$s" in
     all) scenario_link; scenario_client; scenario_pyclient; scenario_spoof; scenario_dut ;;
-    link|client|spoof|dut|pyclient) "scenario_$s" ;;
+    link|client|spoof|dut|pyclient|adpcm) "scenario_$s" ;;
     *) echo "unknown scenario: $s" >&2; exit 2 ;;
   esac
 done

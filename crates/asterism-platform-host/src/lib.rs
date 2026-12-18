@@ -671,7 +671,7 @@ pub fn describe(e: &Event) -> String {
         Event::CallRejected { from, reason } => {
             let why = match reason {
                 CallRejectReason::LegLimit => "bridge full",
-                CallRejectReason::Codec => "no ulaw",
+                CallRejectReason::Codec => "no common codec",
                 CallRejectReason::Maintenance => "maintenance",
             };
             format!("call rejected from {from}: {why}")
@@ -824,6 +824,7 @@ impl Host {
         let mut node = Node::new(node_cfg, auth, TokenKey::new(key), node_seed);
         node.set_lookup(Box::new(lookup.clone()));
         announce::install(&mut node, &cfg.announce, opts.log);
+        install_codecs(&mut node);
         if let Some(s) = cfg
             .startup()
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?
@@ -1348,6 +1349,15 @@ impl Host {
         }
         Ok(())
     }
+}
+
+/// Installs the codec plugins built in (cargo features): offered after
+/// μ-law, used only with peers that cannot do μ-law.
+fn install_codecs<A: asterism_core::Auth>(node: &mut Node<A>) {
+    #[cfg(feature = "codec-adpcm")]
+    node.add_codec(Box::new(asterism_plugin_codec_adpcm::Adpcm));
+    #[cfg(not(feature = "codec-adpcm"))]
+    let _ = node;
 }
 
 #[cfg(test)]

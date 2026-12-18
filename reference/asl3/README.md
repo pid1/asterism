@@ -37,6 +37,7 @@ reference/asl3/versions    # installed asl3*/dahdi* packages; --check compares w
 reference/asl3/ssh sudo asterisk -rx 'rpt nodes 1998'   # run any command in the VM
 reference/asl3/ssh         # interactive shell
 reference/asl3/capture all # re-record the captures in conformance/captures/asl3/
+reference/asl3/capture adpcm   # ADPCM on the wire and ASL3 codec vectors (not part of `all`)
 reference/asl3/down        # power off (disk kept; next `up` takes ~20 s)
 reference/asl3/down --purge   # also delete the VM disk, EFI vars and cloud-init seed
 ```
@@ -154,6 +155,7 @@ answers, plays "connected to node ...", then runs `Rpt(<node>,P,<name>-P)`
 | `guest/user-data.in` | cloud-init: only creates user `asl` with the generated SSH key |
 | `guest/provision.sh` | runs in the VM as root: installs ASL3, keeps a pristine copy of `/etc/asterisk` in `/etc/asterisk-shipped`, applies our edits and snippets, firewall, safety checks |
 | `snippets/` | stanzas this project wrote, installed into `/etc/asterisk/custom/` |
+| `adpcm-vectors.py` | runs in the VM (`capture adpcm` pipes it over SSH): ADPCM known-answer vectors from ASL3's own codec through `file convert` |
 | `FINDINGS.md` | protocol facts observed in the captures |
 | `.cache/` | VM image, overlay disk, SSH key, logs, `shipped-config/` (git-ignored) |
 
@@ -170,7 +172,17 @@ What provisioning changes, starting each time from the pristine packaged files:
 | `custom/extensions.conf` | ours (`snippets/extensions-asl3ref.conf`): test-only `[asl3ref-test]` context, reachable only from the local CLI |
 
 `provision.sh` checks that each edit applied and stops if the packaged files
-have changed shape. `reference/asl3/ssh sudo diff -r /etc/asterisk-shipped
+have changed shape.
+
+Two things change the running VM for a while and put it back afterwards
+(`up` also undoes both, since it starts again from the packaged files):
+`capture adpcm` and conformance scenario COD-01 limit iax.conf to ADPCM by
+commenting out every active `allow = ulaw` and `allow = gsm` line (marked
+`;adpcm-only`) and run `iax2 reload`; the `asl3` fixture restores any such
+line before every scenario. `capture adpcm` also adds a runtime-only
+`adpcmtone` extension to `[iax-client]` (removed afterwards; lost on any
+restart) and loads `res_convert` for `file convert`. Both write test tones
+(`asl3ref-tone1k.sln`, `asl3ref-twotone.sln`) to the VM's sounds directory. `reference/asl3/ssh sudo diff -r /etc/asterisk-shipped
 /etc/asterisk` shows every change.
 
 ## Safety

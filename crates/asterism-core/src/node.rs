@@ -303,7 +303,8 @@ pub const Q850_TEMPORARY_FAILURE: u8 = 41;
 pub const CAUSE_MAINTENANCE: &str = "Maintenance in progress, try again later";
 /// Q.850 cause 34, no circuit/channel available (bridge full).
 pub const Q850_NO_CIRCUIT: u8 = 34;
-/// Q.850 cause 58, bearer capability not presently available (no μ-law).
+/// Q.850 cause 58, bearer capability not presently available (no μ-law,
+/// and no installed codec the caller offers).
 pub const Q850_BEARER_UNAVAILABLE: u8 = 58;
 
 // ---------------------------------------------------------------------------
@@ -384,7 +385,7 @@ pub enum AuthFailure {
 pub enum CallRejectReason {
     /// The bridge already has `max_legs` legs.
     LegLimit,
-    /// The caller does not offer μ-law.
+    /// The caller offers neither μ-law nor an installed codec plugin.
     Codec,
     /// The node is refusing new calls and links for maintenance (a
     /// firmware update or a Bluetooth onboarding window):
@@ -751,6 +752,8 @@ struct Leg {
     mode: LegMode,
     /// Set for links we placed.
     outbound: Option<links::Outbound>,
+    /// Negotiated voice format and codec state.
+    media: crate::codec::Media,
     may_command: bool,
     dtmf: dtmf::Collector,
     remote_links: Vec<String>,
@@ -783,6 +786,7 @@ impl Leg {
             tx: TxState::default(),
             mode: LegMode::LISTEN_ONLY,
             outbound: None,
+            media: crate::codec::Media::ulaw(),
             may_command: false,
             dtmf: dtmf::Collector::default(),
             remote_links: Vec::new(),
@@ -962,6 +966,7 @@ pub struct Node<A: Auth> {
     announcer: Option<crate::announce::Announcer>,
     refuse_new: bool,
     startup: Option<startup::StartupLink>,
+    codecs: Vec<alloc::boxed::Box<dyn crate::codec::Codec>>,
 }
 
 impl<A: Auth> core::fmt::Debug for Node<A> {
@@ -1004,7 +1009,59 @@ impl<A: Auth> Node<A> {
             announcer: None,
             refuse_new: false,
             startup: None,
+            codecs: Vec::new(),
         }
+    }
+
+    /// Installs a voice codec plugin (see [`crate::codec`]): it is offered
+    /// after μ-law and used only with peers that cannot do μ-law. Codecs
+    /// are tried in the order installed. Returns false, and installs
+    /// nothing, for a codec whose format is not one 8 kHz audio bit other
+    /// than μ-law, whose frame size is out of range, or whose format is
+    /// already installed.
+    pub fn add_codec(&mut self, codec: alloc::boxed::Box<dyn crate::codec::Codec>) -> bool {
+        if !crate::codec::acceptable(codec.as_ref())
+            || self.codecs.iter().any(|c| c.format() == codec.format())
+        {
+            return false;
+        }
+        self.codecs.push(codec);
+        true
+    }
+
+    /// The formats this node offers: μ-law plus every installed codec.
+    pub fn capability(&self) -> u32 {
+        self.codecs
+            .iter()
+            .fold(format::ULAW, |acc, c| acc | c.format())
+    }
+
+    /// The format to answer a NEW offering `offered` with: μ-law if offered,
+    /// else the first installed codec offered.
+    fn pick_format(&self, offered: u64) -> Option<u32> {
+        if offered & u64::from(format::ULAW) != 0 {
+            return Some(format::ULAW);
+        }
+        self.codecs
+            .iter()
+            .map(|c| c.format())
+            .find(|f| offered & u64::from(*f) != 0)
+    }
+
+    /// Switches leg `i` to `fmt` (μ-law or an installed codec). Returns
+    /// false if `fmt` is neither.
+    fn set_leg_format(&mut self, i: usize, fmt: u32) -> bool {
+        let media = if fmt == format::ULAW {
+            crate::codec::Media::ulaw()
+        } else if let Some(c) = self.codecs.iter().find(|c| c.format() == fmt) {
+            crate::codec::Media::with(c.as_ref())
+        } else {
+            return false;
+        };
+        let leg = &mut self.legs[i];
+        leg.call.voice_format = fmt;
+        leg.media = media;
+        true
     }
 
     /// Sets the node lookup used by DTMF link commands (default: an empty
@@ -1160,7 +1217,7 @@ impl<A: Auth> Node<A> {
         };
         if leg.mode.receive {
             leg.key.last_voice_ms = Some(now_ms);
-            leg.jitter.push(ts, m.payload);
+            leg.media.push_rx(&mut leg.jitter, ts, m.payload);
         }
     }
 
@@ -1285,11 +1342,11 @@ impl<A: Auth> Node<A> {
             }
             FrameKind::Voice(fmt) => {
                 leg.call.send_ack(ts, out);
-                if leg.is_up() && fmt == format::ULAW {
+                if leg.is_up() && fmt == leg.media.format {
                     leg.call.note_full_voice(ts);
                     if leg.mode.receive {
                         leg.key.last_voice_ms = Some(now_ms);
-                        leg.jitter.push(ts, f.payload);
+                        leg.media.push_rx(&mut leg.jitter, ts, f.payload);
                     }
                 }
             }
@@ -1427,14 +1484,14 @@ impl<A: Auth> Node<A> {
                 &reject_ies(cause, code),
             );
         };
-        if n.formats & u64::from(format::ULAW) == 0 {
+        let Some(voice_format) = self.pick_format(n.formats) else {
             stateless_reject(out, "Unable to negotiate codec", Q850_BEARER_UNAVAILABLE);
             self.emit(Event::CallRejected {
                 from,
                 reason: CallRejectReason::Codec,
             });
             return;
-        }
+        };
         if self.refuse_new {
             stateless_reject(out, CAUSE_MAINTENANCE, Q850_TEMPORARY_FAILURE);
             self.emit(Event::CallRejected {
@@ -1472,6 +1529,7 @@ impl<A: Auth> Node<A> {
             self.config.jitter_target_ms,
         ));
         let i = self.legs.len() - 1;
+        self.set_leg_format(i, voice_format);
         self.apply_decision(now_ms, i, decision, out);
     }
 
@@ -1650,11 +1708,9 @@ impl<A: Auth> Node<A> {
             return;
         }
         let leg = &mut self.legs[i];
-        let ies = ie::encode_to_vec(&[
-            Ie::Format(format::ULAW),
-            Ie::Format2(u64::from(format::ULAW)),
-        ])
-        .unwrap_or_default();
+        let fmt = leg.media.format;
+        let ies =
+            ie::encode_to_vec(&[Ie::Format(fmt), Ie::Format2(u64::from(fmt))]).unwrap_or_default();
         leg.call
             .send_reliable(now_ms, FrameKind::Iax(IaxSubclass::Accept), &ies, out);
         leg.call.send_reliable(
@@ -1916,14 +1972,22 @@ impl<A: Auth> Node<A> {
                     leg.call.end_voice_burst();
                 }
                 TxAction::Start | TxAction::Audio if hears_ann => {
-                    leg.call.send_voice(now_ms, frame_ms, &ann, out);
+                    if leg.media.format == format::ULAW {
+                        leg.call.send_voice(now_ms, frame_ms, &ann, out);
+                    } else {
+                        let mut pcm = [0i16; FRAME_SAMPLES];
+                        ulaw::decode_slice(&ann, &mut pcm);
+                        let mut enc = [0u8; crate::codec::MAX_FRAME_BYTES];
+                        let n = leg.media.encode_tx(&pcm, &mut enc);
+                        leg.call.send_voice(now_ms, frame_ms, &enc[..n], out);
+                    }
                 }
                 TxAction::Start | TxAction::Audio => {
-                    let mut enc = [0u8; FRAME_SAMPLES];
-                    if let Some(pcm) = outputs.get(idx) {
-                        ulaw::encode_slice(pcm, &mut enc);
-                    }
-                    leg.call.send_voice(now_ms, frame_ms, &enc, out);
+                    let silence = [0i16; FRAME_SAMPLES];
+                    let pcm = outputs.get(idx).unwrap_or(&silence);
+                    let mut enc = [0u8; crate::codec::MAX_FRAME_BYTES];
+                    let n = leg.media.encode_tx(pcm, &mut enc);
+                    leg.call.send_voice(now_ms, frame_ms, &enc[..n], out);
                 }
             }
             idx += 1;

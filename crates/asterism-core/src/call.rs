@@ -180,6 +180,9 @@ pub struct Call {
     pub state: CallState,
     /// Why the call ended, once [`CallState::Dead`] or hanging up.
     pub down_reason: Option<DownReason>,
+    /// Media format of the full VOICE frames we send (μ-law unless the
+    /// node negotiated a plugin codec).
+    pub voice_format: u32,
     created_ms: u64,
     oseqno: u8,
     iseqno: u8,
@@ -206,6 +209,7 @@ impl Call {
             peer,
             state: CallState::AwaitingAuth,
             down_reason: None,
+            voice_format: format::ULAW,
             created_ms: now_ms,
             oseqno: 0,
             iseqno: 1,
@@ -535,7 +539,7 @@ impl Call {
 
     // ---- Voice ----
 
-    /// Sends one 20 ms μ-law frame of an outbound burst. `frame_ms` is the
+    /// Sends one 20 ms frame (in [`Call::voice_format`]) of an outbound burst. `frame_ms` is the
     /// bridge's frame clock (absolute ms); the timestamp is derived from it
     /// and never goes backwards. The first frame of a burst, and any frame
     /// whose timestamp changes the upper 16 bits, goes as a full VOICE frame;
@@ -561,7 +565,13 @@ impl Call {
             if self.last_full_ts.map_or(true, |l| ts > l) {
                 self.last_full_ts = Some(ts);
             }
-            self.send_reliable_ts(now_ms, FrameKind::Voice(format::ULAW), ts, payload, out);
+            self.send_reliable_ts(
+                now_ms,
+                FrameKind::Voice(self.voice_format),
+                ts,
+                payload,
+                out,
+            );
         } else {
             let m = MiniFrame {
                 src_call: self.local_call,

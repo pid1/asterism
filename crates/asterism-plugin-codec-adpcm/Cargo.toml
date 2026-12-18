@@ -1,0 +1,13 @@
+[package]
+name = "asterism-plugin-codec-adpcm"
+version.workspace = true
+description = "Asterism Codec plugin: the 4-bit ADPCM that AllStarLink sends as IAX2 format 0x20, bit-exact with ASL3"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.80"
+categories = ["multimedia::audio", "no-std", "embedded"]
+keywords = ["iax2", "allstarlink", "adpcm", "ham-radio", "no-std"]
+
+[dependencies]
+asterism-core = { path = "../asterism-core" }
