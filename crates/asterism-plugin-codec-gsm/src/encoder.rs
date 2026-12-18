@@ -65,16 +65,18 @@ impl Encoder {
         for k in 0..4 {
             let d: &[i16; 40] = so[k * 40..k * 40 + 40].try_into().unwrap_or(&[0; 40]);
             let at = 120 + k * 40;
-            let (nc, bc) = ltp_parameters(d, &self.dp0, at);
+            let hist: &[i16; 120] = self.dp0[at - 120..at].try_into().unwrap_or(&[0; 120]);
+            let (nc, bc) = ltp_parameters(d, hist);
             let mut dpp = [0i16; 40];
             let gain = QLB[bc as usize];
-            for i in 0..40 {
-                dpp[i] = mult_r(gain, self.dp0[at + i - nc as usize]);
-                e[5 + i] = sub(d[i], dpp[i]);
+            let past = &self.dp0[at - nc as usize..][..40];
+            for (((p, &x), &di), ei) in dpp.iter_mut().zip(past).zip(d).zip(&mut e[5..45]) {
+                *p = mult_r(gain, x);
+                *ei = sub(di, *p);
             }
             let r = rpe::encode(&mut e);
-            for i in 0..40 {
-                self.dp0[at + i] = add(e[5 + i], dpp[i]);
+            for ((o, &ei), &p) in self.dp0[at..at + 40].iter_mut().zip(&e[5..45]).zip(&dpp) {
+                *o = add(ei, p);
             }
             p.nc[k] = nc;
             p.bc[k] = bc;
@@ -185,13 +187,19 @@ fn autocorrelation(s: &mut [i16; FRAME_SAMPLES]) -> [i32; 9] {
             *v = mult_r(*v, f);
         }
     }
+    // acf[k] = sum over i of s[i] * s[i - k], with s zero before its start:
+    // eight leading zeros make every lag a full 160-term sum, computed three
+    // lags at a time (`xcorr3`). The terms and their order do not matter:
+    // the sums wrap, as libgsm's do, and wrapping addition is associative.
+    let mut sp = [0i16; FRAME_SAMPLES + 8];
+    sp[8..].copy_from_slice(s);
     let mut acf = [0i32; 9];
-    for (k, a) in acf.iter_mut().enumerate() {
-        let mut sum = 0i32;
-        for i in k..FRAME_SAMPLES {
-            sum = sum.wrapping_add(i32::from(s[i]) * i32::from(s[i - k]));
+    for (k0, a) in [0, 3, 6].into_iter().zip(acf.chunks_exact_mut(3)) {
+        // Lag k0 + j pairs s[i] with sp[8 + i - k0 - j] = x[2 - j + i].
+        let x = &sp[6 - k0..][..FRAME_SAMPLES + 2];
+        for (a, c) in a.iter_mut().zip(xcorr3(s, x)) {
+            *a = c << 1;
         }
-        *a = sum << 1;
     }
     if scalauto > 0 {
         for v in s.iter_mut() {
@@ -239,8 +247,8 @@ fn reflection_coefficients(l_acf: &[i32; 9]) -> [i16; 8] {
 }
 
 /// The LTP lag and coded gain for sub-frame `d` against the reconstructed
-/// residual history `dp[at - 120..at]` (4.2.11).
-fn ltp_parameters(d: &[i16; 40], dp: &[i16; 280], at: usize) -> (i16, i16) {
+/// residual history `hist`, the 120 samples before it (4.2.11).
+fn ltp_parameters(d: &[i16; 40], hist: &[i16; 120]) -> (i16, i16) {
     let dmax = d.iter().fold(0i16, |m, &v| m.max(abs(v)));
     let temp = if dmax == 0 {
         0
@@ -253,25 +261,30 @@ fn ltp_parameters(d: &[i16; 40], dp: &[i16; 280], at: usize) -> (i16, i16) {
         *w = v >> scal;
     }
 
-    // The lag with the largest cross-correlation, first wins.
+    // The lag with the largest cross-correlation, first wins: three lags
+    // at a time (`xcorr3`), the blocks in ascending lag order, so ties
+    // resolve as in libgsm. |wt| <= 2^9 (the scaling above) and
+    // |dp| <= 2^15, so the 40-term sums stay below 2^30 and cannot wrap;
+    // libgsm sums them unsaturated too.
     let mut l_max: i32 = 0;
     let mut nc: usize = 40;
-    for lambda in 40..=120 {
-        let past = &dp[at - lambda..at - lambda + 40];
-        let mut l: i32 = 0;
-        for (w, x) in wt.iter().zip(past.iter()) {
-            l = l.wrapping_add(i32::from(*w) * i32::from(*x));
-        }
-        if l > l_max {
-            nc = lambda;
-            l_max = l;
+    for b in 0..27 {
+        // Lags 40 + 3b + j, j = 0..3: lag lambda pairs wt[i] with
+        // hist[120 - lambda + i], so lag lambda + j with x[2 - j + i].
+        let lambda = 40 + 3 * b;
+        let x = &hist[118 - lambda..][..42];
+        for (j, l) in xcorr3(&wt, x).into_iter().enumerate() {
+            if l > l_max {
+                nc = lambda + j;
+                l_max = l;
+            }
         }
     }
     l_max <<= 1;
     l_max >>= 6 - scal;
 
     let mut l_power: i32 = 0;
-    for &x in &dp[at - nc..at - nc + 40] {
+    for &x in &hist[120 - nc..][..40] {
         let t = i32::from(x >> 3);
         l_power = l_power.wrapping_add(t * t);
     }
@@ -292,4 +305,50 @@ fn ltp_parameters(d: &[i16; 40], dp: &[i16; 280], at: usize) -> (i16, i16) {
         bc as i16
     };
     (nc as i16, bc)
+}
+
+/// Three cross-correlations at once: `c[j]` is the sum over `i` of
+/// `w[i] * x[2 - j + i]`, for `x` two samples longer than `w`.
+///
+/// Sliding a window of three samples of `x` (in registers) along `w` loads
+/// each sample of `w` and `x` once for three products, instead of twice per
+/// product, and gives the CPU three independent multiply-accumulate chains;
+/// on Xtensa, without SIMD, loads, address arithmetic and multiply latency
+/// are what such a loop costs. The body takes three samples a step, so the
+/// window comes back to the same registers without moves, and the slice
+/// patterns let LLVM step two pointers with immediate offsets. Three lags,
+/// not four: four sums, a four-sample window and the pointers do not fit
+/// the 14 general registers an Xtensa function has, and LLVM spills. The
+/// sums wrap, as libgsm's `longword` sums do, so their order does not
+/// matter.
+#[inline(always)]
+fn xcorr3(w: &[i16], x: &[i16]) -> [i32; 3] {
+    debug_assert_eq!(x.len(), w.len() + 2);
+    let (mut s0, mut s1, mut s2) = (0i32, 0i32, 0i32);
+    let (mut x0, mut x1) = (i32::from(x[0]), i32::from(x[1]));
+    let (mut w, mut x) = (w, &x[2..]);
+    while let ([w0, w1, w2, wr @ ..], [x2, x3, x4, xr @ ..]) = (w, x) {
+        let (w0, w1, w2) = (i32::from(*w0), i32::from(*w1), i32::from(*w2));
+        let (x2, x3, x4) = (i32::from(*x2), i32::from(*x3), i32::from(*x4));
+        s0 = s0.wrapping_add(w0 * x2);
+        s1 = s1.wrapping_add(w0 * x1);
+        s2 = s2.wrapping_add(w0 * x0);
+        s0 = s0.wrapping_add(w1 * x3);
+        s1 = s1.wrapping_add(w1 * x2);
+        s2 = s2.wrapping_add(w1 * x1);
+        s0 = s0.wrapping_add(w2 * x4);
+        s1 = s1.wrapping_add(w2 * x3);
+        s2 = s2.wrapping_add(w2 * x2);
+        (x0, x1) = (x3, x4);
+        (w, x) = (wr, xr);
+    }
+    // The last one or two samples when w.len() is not a multiple of three.
+    for (&wi, &x2) in w.iter().zip(x) {
+        let (wi, x2) = (i32::from(wi), i32::from(x2));
+        s0 = s0.wrapping_add(wi * x2);
+        s1 = s1.wrapping_add(wi * x1);
+        s2 = s2.wrapping_add(wi * x0);
+        (x0, x1) = (x1, x2);
+    }
+    [s0, s1, s2]
 }

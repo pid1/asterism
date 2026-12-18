@@ -72,31 +72,63 @@ fn larp_to_rp(larp: &mut [i16; 8]) {
     }
 }
 
+// The lattice filters below keep their 16-bit values widened to i32, so
+// the compiler need not re-sign-extend them before every multiply (on
+// Xtensa a `sext` per operand and per result). Every value stays in 16-bit
+// range, so this is the same arithmetic: `add_w` and `sub_w` saturate to 16
+// bits like `add` and `sub`, and `mult_r_w` is `mult_r`, whose result always fits 16 bits (its
+// first operand, a reflection coefficient, is never `i16::MIN`; see
+// `arith::mult`).
+
+/// [`add`] on 16-bit values held in i32.
+#[inline(always)]
+fn add_w(a: i32, b: i32) -> i32 {
+    (a + b).clamp(i32::from(i16::MIN), i32::from(i16::MAX))
+}
+
+/// [`sub`] on 16-bit values held in i32.
+#[inline(always)]
+fn sub_w(a: i32, b: i32) -> i32 {
+    (a - b).clamp(i32::from(i16::MIN), i32::from(i16::MAX))
+}
+
+/// [`mult_r`] on 16-bit values held in i32, `rp` not `i16::MIN`.
+#[inline(always)]
+fn mult_r_w(rp: i32, x: i32) -> i32 {
+    debug_assert!(rp != i32::from(i16::MIN));
+    (rp * x + 16384) >> 15
+}
+
 /// The short-term analysis lattice filter over `s`, in place (4.2.10).
 pub(crate) fn analysis_filter(u: &mut [i16; 8], rp: &[i16; 8], s: &mut [i16]) {
+    let rp = rp.map(i32::from);
+    let mut uw = u.map(i32::from);
     for x in s.iter_mut() {
-        let mut di = *x;
+        let mut di = i32::from(*x);
         let mut sav = di;
-        for i in 0..8 {
-            let ui = u[i];
-            let rpi = rp[i];
-            u[i] = sav;
-            sav = add(ui, mult_r(rpi, di));
-            di = add(di, mult_r(rpi, ui));
+        for (ui, &rpi) in uw.iter_mut().zip(&rp) {
+            let prev = *ui;
+            *ui = sav;
+            sav = add_w(prev, mult_r_w(rpi, di));
+            di = add_w(di, mult_r_w(rpi, prev));
         }
-        *x = di;
+        *x = di as i16;
     }
+    *u = uw.map(|v| v as i16);
 }
 
 /// The short-term synthesis lattice filter, `wt` in, `sr` out (4.3.4).
 pub(crate) fn synthesis_filter(v: &mut [i16; 9], rrp: &[i16; 8], wt: &[i16], sr: &mut [i16]) {
+    let rrp = rrp.map(i32::from);
+    let mut vw = v.map(i32::from);
     for (w, o) in wt.iter().zip(sr.iter_mut()) {
-        let mut sri = *w;
+        let mut sri = i32::from(*w);
         for i in (0..8).rev() {
-            sri = sub(sri, mult_r(rrp[i], v[i]));
-            v[i + 1] = add(v[i], mult_r(rrp[i], sri));
+            sri = sub_w(sri, mult_r_w(rrp[i], vw[i]));
+            vw[i + 1] = add_w(vw[i], mult_r_w(rrp[i], sri));
         }
-        v[0] = sri;
-        *o = sri;
+        vw[0] = sri;
+        *o = sri as i16;
     }
+    *v = vw.map(|x| x as i16);
 }

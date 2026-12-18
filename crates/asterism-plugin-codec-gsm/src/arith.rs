@@ -17,24 +17,34 @@ pub(crate) fn sub(a: i16, b: i16) -> i16 {
     a.saturating_sub(b)
 }
 
-/// `(a × b) >> 15`, with `MIN × MIN` saturated (`gsm_mult`).
+/// `(a × b) >> 15` (`gsm_mult`), for operands that are not both
+/// `i16::MIN`.
+///
+/// libgsm saturates `MIN × MIN` to `MAX`, the one product whose shifted
+/// value does not fit 16 bits; every other pair gives the same result
+/// without that test. No caller can pass `MIN` twice: at every call site
+/// one operand is a table constant (`QLB`, `DLB`, `NRFAC`, `FAC`, the LAR
+/// coding constants, the pre- and de-emphasis coefficients), a power of
+/// two below 2^15 (autocorrelation scaling) or a reflection coefficient,
+/// which is never `MIN` (`larp_to_rp` yields `-32767..=32767`, and the
+/// Schur recursion's `±div(..)` is at most 32767 in magnitude). Dropping
+/// the test removes a compare and two branches from every multiply, which
+/// matters most in the lattice filters on Xtensa. Debug builds (the
+/// tests) check the precondition.
 #[inline(always)]
 pub(crate) fn mult(a: i16, b: i16) -> i16 {
-    if a == i16::MIN && b == i16::MIN {
-        i16::MAX
-    } else {
-        ((i32::from(a) * i32::from(b)) >> 15) as i16
-    }
+    debug_assert!(a != i16::MIN || b != i16::MIN);
+    ((i32::from(a) * i32::from(b)) >> 15) as i16
 }
 
-/// `(a × b + 2^14) >> 15`, with `MIN × MIN` saturated (`gsm_mult_r`).
+/// `(a × b + 2^14) >> 15` (`gsm_mult_r`), for operands that are not both
+/// `i16::MIN`: see [`mult`] for why no caller passes `MIN` twice. For any
+/// other pair the rounded result is in `-32767..=32767` and the
+/// truncation is exact.
 #[inline(always)]
 pub(crate) fn mult_r(a: i16, b: i16) -> i16 {
-    if a == i16::MIN && b == i16::MIN {
-        i16::MAX
-    } else {
-        ((i32::from(a) * i32::from(b) + 16384) >> 15) as i16
-    }
+    debug_assert!(a != i16::MIN || b != i16::MIN);
+    ((i32::from(a) * i32::from(b) + 16384) >> 15) as i16
 }
 
 /// Absolute value with `|MIN|` saturated (`GSM_ABS`).
@@ -116,8 +126,11 @@ mod tests {
     fn saturation_edges() {
         assert_eq!(add(32767, 1), 32767);
         assert_eq!(sub(-32768, 1), -32768);
-        assert_eq!(mult(-32768, -32768), 32767);
-        assert_eq!(mult_r(-32768, -32768), 32767);
+        // libgsm saturates MIN × MIN; no caller passes it (see `mult`).
+        // The largest products that remain:
+        assert_eq!(mult(-32768, -32767), 32767);
+        assert_eq!(mult_r(-32768, -32767), 32767);
+        assert_eq!(mult_r(-32768, 32767), -32767);
         assert_eq!(mult_r(16384, 3), 2); // 1.5 rounds up
         assert_eq!(abs(-32768), 32767);
     }
