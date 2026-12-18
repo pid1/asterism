@@ -295,6 +295,16 @@ fit the tick with room to spare. Measured on the Heltec Vision Master E290
 yet measured.* For scale: on an Apple Silicon Mac (host, release build)
 encoding and decoding a frame takes about 6 µs.
 
+The inner loops are written for the boards' Xtensa cores (no SIMD, 14
+usable registers, and no saturating arithmetic LLVM emits): the short-term
+lattice filters run without branches on 16-bit values held in i32, and
+the LTP lag search and the autocorrelation compute three lags per pass
+over the samples (`xcorr3`). Each change is plain integer arithmetic
+that provably gives libgsm's result; the comments in `src/arith.rs`,
+`src/encoder.rs` and `src/short_term.rs` say why. On the host these
+forms are somewhat slower than ones LLVM vectorises, which does not
+matter at a few microseconds a frame.
+
 To measure on an E290 (the `codec-bench` feature is test only: it runs the
 timing at boot, before Wi-Fi and the node start, then boots normally). Add
 it to the features the board normally runs (for example
@@ -314,7 +324,9 @@ maximum over 1000 frames of a speech-like test signal,
 `timing::test_frame`), and the share of the 20 ms tick eight legs take at
 the mean and at the slowest frame. Flash a normal build afterwards
 (`flash e290 --no-provision`). On the host:
-`cargo run --release -p asterism-plugin-codec-gsm --example bench`.
+`cargo run --release -p asterism-plugin-codec-gsm --example bench`, which
+also times encoding and decoding alone in nanoseconds per frame (the
+per-frame microsecond clock is too coarse there).
 
 ## auth-asl-node: inbound node links
 
