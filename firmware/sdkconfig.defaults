@@ -85,8 +85,13 @@ CONFIG_ESP_PHY_MAC_BB_PD=n
 # - no Wi-Fi power management while the station is disconnected (it would
 #   slow reconnecting);
 CONFIG_ESP_WIFI_STA_DISCONNECTED_PM_ENABLE=n
-# - a fixed CPU frequency.
-CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_160=y
+# - a fixed CPU frequency, the chip's maximum (240 MHz on the ESP32-S3 and
+#   ESP32-S2): boards run at full capacity (AGENTS.md, rule 9).
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+# ESP-IDF's own C code (Wi-Fi glue, lwIP, mbedTLS, drivers) built for speed
+# (-O2) rather than for size (-Os, its release default). Not on the S2, whose
+# flash is too small (sdkconfig.defaults.esp32s2).
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
 # Wi-Fi modem sleep is a run-time setting, turned off by the platform
 # (`wifi::force_power_save_off`) and checked every 10 s; the status line shows
 # it (`Wi-Fi power save off`). The one deliberate exception is the e-ink
