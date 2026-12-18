@@ -164,10 +164,12 @@ network or the USB cable, so it is kept narrow:
   board, fits, and its image matches the manifest's SHA-256. A bad image is
   rolled back by itself after a failed self-test. Details:
   [Updates](updates.md).
-- **Not Secure Boot.** The signature is checked by the application before
-  it switches slots. No eFuses are burned, and anyone with the board and a
-  USB cable can still flash any firmware on a board that is not
-  [hardened](#hardening).
+- **Not Secure Boot, unless you add it.** The signature is checked by the
+  application before it switches slots. No eFuses are burned, and anyone
+  with the board and a USB cable can still flash any firmware on a board
+  that is not [hardened](#hardening). A board hardened with
+  [Secure Boot](#secure-boot-v2) also checks a second signature, by your
+  Secure Boot key, on every image it installs and boots.
 - **The development key is public.** A board you build yourself without
   setting `ASTERISM_OTA_PUBKEY_FILE` accepts updates signed with
   `firmware/keys/ota-dev-DO-NOT-USE.pem`, which anyone can use; it warns at
@@ -207,12 +209,13 @@ reports what it would do until you run `harden apply --execute` and type
 the board's MAC to confirm.
 
 ```sh
-harden --board B                         # the plan, both modes; touches nothing
-harden keys                              # flash encryption key + NVS keys, in firmware/hardening.local/
-ASTERISM_OTA_PUBKEY_FILE=~/asterism-ota.pub.pem harden build --mode release --board B
-harden simulate --mode release --board B # the eFuse steps on a virtual eFuse file
-harden apply --mode release --board B --port P [--secrets FILE]   # the exact commands (dry run)
-harden apply --mode release --board B --port P [--secrets FILE] --execute   # after a typed confirmation
+harden --board B [--secure-boot]         # the plan, both modes; touches nothing
+harden keys                              # flash encryption key, NVS keys, Secure Boot signing key,
+                                         # in firmware/hardening.local/
+ASTERISM_OTA_PUBKEY_FILE=~/asterism-ota.pub.pem harden build --mode release --board B [--secure-boot]
+harden simulate --mode release --board B [--secure-boot] # the eFuse steps on a virtual eFuse file
+harden apply --mode release --board B [--secure-boot] --port P [--secrets FILE]   # the exact commands (dry run)
+harden apply --mode release --board B [--secure-boot] --port P [--secrets FILE] --execute   # after a typed confirmation
 ```
 
 `--board` is `generic` (the default), `e290`, `nanit` or `magtag`; it picks
@@ -246,10 +249,10 @@ release images (another board id) and the public development key.
 Not protected in any mode: someone holding the board **and** your
 `hardening.local/` key files (keep them offline); audio and IAX2 (not
 encrypted, as on every AllStarLink node); attacks on a running board
-(fault injection, side channels); and firmware authenticity at boot: there
-is no Secure Boot, so flash encryption keeps code from being *replaced*
+(fault injection, side channels); and, without `--secure-boot`, firmware
+authenticity at boot: flash encryption keeps code from being *replaced*
 usefully (in release mode) but does not cryptographically verify it.
-Secure Boot v2 is not part of hardening yet.
+[Secure Boot v2](#secure-boot-v2) adds that check.
 
 **Verified on one Nanit (ESP32-S3), development mode, 2026-12-12:**
 `harden apply --execute` burned the key and flashed; the first boot
@@ -265,12 +268,162 @@ hardened build signed with the owner's key installed with `ota_url` into
 the other (encrypted) slot and passed its self-test; a normal Nanit package
 was refused (`built for board nanit, this board is nanit-hardened`).
 
-**Not yet verified on hardware:** release mode (Secure Download Mode, flash
+**Not yet verified on hardware:** Secure Boot (none of it, below), release mode (Secure Download Mode, flash
 that cannot be read back), any ESP32-S2 board (the MagTag's hardened build
 compiles and its bootloader fits in the S2's 0x7000 bytes from 0x1000, so
 it logs nothing: `sdkconfig.hardened.esp32s2`; its eFuse steps pass on
 virtual eFuses), and the E290 and generic builds on hardware. Try release
 mode first on a board you are prepared to lose.
+
+### Secure Boot v2
+
+**Opt-in on top of hardening, permanent, and not yet run on any board.**
+`--secure-boot` adds Secure Boot v2 to `plan`, `build`, `simulate` and
+`apply`. On its first boot such a board burns `SECURE_BOOT_EN`; from then
+on the chip's ROM runs only a bootloader signed with your Secure Boot key,
+and the bootloader only apps signed with it, for as long as the chip
+exists. There is no development mode for Secure Boot and no way to turn it
+off or change the key. **If you lose `secure-boot-signing-key.pem`, the
+board can never run new firmware again.**
+
+Why RSA-3072: it is the only Secure Boot v2 scheme the ESP32-S3 and ESP32-S2
+ROMs verify (ESP-IDF v5.5.5's `soc_caps.h` has `SOC_SECURE_BOOT_V2_RSA` and
+no `SOC_SECURE_BOOT_V2_ECC` for either chip; ECDSA Secure Boot v2 is for
+newer chips). Signatures are RSASSA-PSS with SHA-256, made with
+`espsecure sign_data --version 2`.
+
+What it adds:
+
+- `harden keys` also generates `secure-boot-signing-key.pem` (RSA-3072,
+  mode 600, in a private directory) with `secure-boot-public-key.pem` and
+  `secure-boot-key-digest.bin` (the SHA-256 that goes into eFuse) beside it.
+  Existing keys are never overwritten.
+- `harden build --secure-boot` adds `firmware/sdkconfig.hardened-secureboot`
+  to the hardened overlays (never `sdkconfig.defaults`: normal and
+  published builds burn no eFuses, and `build-firmware` still fails if
+  their configuration names Secure Boot). It builds into
+  `firmware/target/hardened-<mode>-secureboot/`, makes the app image the way
+  ESP-IDF's own Secure Boot build does (`esptool elf2image
+  --secure-pad-v2`, so the signed part ends on a 64 KiB boundary), signs the
+  bootloader and app with your key on this computer (no key path is ever
+  written into a build's configuration), and checks both with
+  `espsecure verify_signature` and your public key's digest. It refuses a
+  build whose configuration has any of ESP-IDF's options that weaken Secure
+  Boot (JTAG allowed, unused key slots left open, eFuse read protection
+  left changeable, and so on). The board id of such a build ends in
+  `-hardened-sb`.
+- `harden apply --secure-boot` checks, before it touches the board, that the
+  bootloader and app it will flash verify with your Secure Boot public key
+  (a bootloader signed with any other key would never boot again), and that
+  Secure Boot is off and `BLOCK_KEY1` is free. After the typed confirmation
+  it burns the flash encryption key as before, then the digest of your
+  Secure Boot **public** key into `BLOCK_KEY1` as `SECURE_BOOT_DIGEST0`
+  (`espefuse burn_key_digest`; the private key never leaves the computer
+  and never reaches espefuse), and flashes the signed images with their
+  headers as built (`--flash_size keep`: the signature covers them).
+- On the first boot the bootloader checks its own and the app's signatures
+  against that digest, then burns the Secure Boot eFuses, then the flash
+  encryption ones. `harden plan --secure-boot` lists every one, in order,
+  with what it makes permanent:
+
+  | Stage | ESP32-S3 | ESP32-S2 (MagTag) |
+  |---|---|---|
+  | `apply --execute` | `BLOCK_KEY0` flash encryption key; `BLOCK_KEY1` Secure Boot key digest (write-protected, readable), `KEY_PURPOSE_1` = `SECURE_BOOT_DIGEST0` | the same |
+  | First boot, Secure Boot | `SECURE_BOOT_KEY_REVOKE1`, `SECURE_BOOT_KEY_REVOKE2` (no other key can ever be added), `DIS_DIRECT_BOOT`, release mode: `ENABLE_SECURITY_DOWNLOAD`, then `DIS_USB_JTAG`, `DIS_PAD_JTAG`, `SOFT_DIS_JTAG` = 7, `SECURE_BOOT_EN` | `SECURE_BOOT_KEY_REVOKE1`, `SECURE_BOOT_KEY_REVOKE2`, `DIS_BOOT_REMAP`, `DIS_LEGACY_SPI_BOOT`, release mode: `ENABLE_SECURITY_DOWNLOAD`, then `HARD_DIS_JTAG`, `SOFT_DIS_JTAG`, `SECURE_BOOT_EN` |
+  | First boot, flash encryption | as without Secure Boot, less what is already burned | the same |
+  | Write protection | `RD_DIS` (no key block can be made unreadable later), and in release mode `SPI_BOOT_CRYPT_CNT` and `DIS_ICACHE` as before | the same |
+
+  The lists come from ESP-IDF v5.5.5's `secure_boot_v2/secure_boot.c` and
+  `esp32s3/` and `esp32s2/secure_boot_secure_features.c` with the
+  configuration in `sdkconfig.hardened-secureboot`.
+- `harden simulate --secure-boot` runs that whole sequence against a virtual
+  eFuse file, with a throwaway Secure Boot key that signs a stand-in image,
+  and checks the summary it ends with: every value the plan lists,
+  `BLOCK_KEY1` readable, write-protected and holding the digest that the
+  stand-in's signature block carries, the key purposes write-protected,
+  slot 0 not revoked, the flash encryption key unreadable. It passes for
+  both chips in both modes.
+
+**Updates** to a Secure Boot board carry two signatures: the app image is
+signed with your Secure Boot key (`harden build` does it), and the update
+package's manifest is signed with your Ed25519 update key over the signed
+image's SHA-256. ESP-IDF on the board refuses an image without a valid
+Secure Boot signature before it can boot it, after the Ed25519 checks;
+`asterism-ota-tool sign` and `verify` make the same check on your
+computer (see [Updates](updates.md#secure-boot-boards)). The bootloader is
+never updated over the network.
+
+**What it changes, by mode.** In release mode, only images signed with your
+Secure Boot key and encrypted with your flash encryption key run, and flash
+cannot be read over USB. In development mode the chip still encrypts
+whatever is flashed over USB, but an image not signed with your Secure Boot
+key does not boot, so someone holding the board can no longer simply run
+their own firmware to read the settings. ROM download mode stays fully
+open in development mode, and flash encryption can still be switched off
+once by burning more; it is still for a spare board.
+
+**Room for the bootloader.** A Secure Boot bootloader is padded to 4 KB and
+followed by a 4 KB signature sector, and has to end below the partition
+table at 0x8000, so the flash layout and `provision`'s offsets stay those of
+a normal build. With Secure Boot and flash encryption, the ESP32-S3's
+bootloader came to 0x9000 bytes at the warning log level, which does not
+fit; `sdkconfig.hardened-secureboot` therefore turns the bootloader's log
+off (as the MagTag's hardened build already does). The ESP32-S3 bootloader
+is then 24 800 bytes in release mode (24 688 in development mode), 28 672
+padded and 32 768 signed: it fits exactly, with about 3.8 KB to spare inside
+its last sector. **The cost:** a Secure Boot
+bootloader prints nothing, not even a failed signature check on the first
+boot.
+
+**Debugging a Secure Boot board's boot** (the owner's decision of
+2026-12-18: the log stays off in these builds). The bootloader's log cannot
+simply be turned back on at this flash layout: even at the error level
+(`CONFIG_BOOTLOADER_LOG_LEVEL_ERROR`) the ESP32-S3's bootloader is 0x9000
+bytes and the build stops with "Bootloader binary size 0x9000 bytes is too
+large" (measured 2026-12-18). What still works:
+
+- **The app's log.** Once the bootloader hands over, the app logs as usual
+  on the USB console (`monitor`), including its reset reason.
+- **The eFuses.** `espefuse --port P summary` and `esptool --port P
+  get-security-info` (read-only) show what the first boot burned: Secure
+  Boot, its key digest, and flash encryption.
+- **The same firmware without Secure Boot.** On an ESP32-S3, `harden
+  build` without `--secure-boot` (flash encryption only) builds the same
+  app with a bootloader that logs at the warning level
+  (`sdkconfig.hardened`); reproduce a boot problem there first, on a spare
+  board. (The MagTag's hardened bootloader logs nothing either, for room.)
+- **A debug layout (not tried).** Raising `CONFIG_PARTITION_TABLE_OFFSET`
+  (for example to 0xA000) would give the bootloader room to log, but every
+  offset `provision`, `flash` and `harden` use would move with it. It would
+  be for working out a boot problem on a board you then erase, never one
+  you keep.
+
+**The MagTag (ESP32-S2) does not fit.** Its bootloader starts at 0x1000,
+so a signed one has 0x7000 bytes: at most 0x6000 (24 576) before signing.
+With Secure Boot and flash encryption and no log at all it is 26 144 bytes
+(ESP-IDF's S2 Secure Boot code is larger than the S3's; the MagTag's own
+startup recorder adds only a few hundred bytes), so `harden build
+--secure-boot --board magtag` stops with "does not fit this board with
+Secure Boot; nothing was signed". Making room would mean moving the
+partition table, which changes the flash layout every MagTag tool relies
+on, and existing MagTags could only move to it by a full USB reflash. The
+owner's decision of 2026-12-18: **the MagTag does not get Secure Boot**; it
+keeps flash encryption with encrypted settings and signed updates. The MagTag's Secure Boot eFuse steps do pass
+`harden simulate`, so the plan for it is checked as far as it goes. Flash
+encryption alone (without `--secure-boot`) is unchanged on the MagTag.
+
+**Not yet verified on hardware:** all of Secure Boot. No board has had
+`harden apply --secure-boot --execute` run on it; the first boot's
+behaviour (that ESP-IDF's bootloader accepts the pre-burned digest, that
+the elf2image app boots, the order and set of eFuses actually burned), an
+update to a Secure Boot board, `provision` and USB recovery after it are all
+unverified. What has run: `harden build --secure-boot` for the generic
+build in both modes (the E290 and Nanit share its bootloader
+configuration but were not built with Secure Boot), the virtual-eFuse
+simulation for both chips in both
+modes, and the host checks of signed images (tests with images signed by
+`espsecure`). Try it first, in development mode, on a board you are
+prepared to lose.
 
 ## What is not protected yet
 

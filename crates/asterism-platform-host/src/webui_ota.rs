@@ -170,6 +170,7 @@ impl Updater for HostUpdater {
                 .map(|b| format!("{b:02x}"))
                 .collect(),
             development_key: false,
+            hardening: asterism_plugin_webui::update::Hardening::Off,
             unconfirmed: false,
             phase,
             last_result: last,

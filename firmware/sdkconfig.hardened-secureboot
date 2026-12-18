@@ -1,0 +1,28 @@
+# Hardened builds with Secure Boot v2 (`harden build --secure-boot`), on top
+# of sdkconfig.hardened and its mode file. Published images and normal
+# builds never use this file: they burn no eFuses. See docs/security.md,
+# "Secure Boot v2".
+#
+# A bootloader built with these settings BURNS THE SECURE BOOT eFUSES ON ITS
+# FIRST BOOT. From then on the chip runs only a bootloader and apps signed
+# with the owner's key, for good. That cannot be undone.
+
+CONFIG_SECURE_BOOT=y
+CONFIG_SECURE_BOOT_V2_ENABLED=y
+# RSA-3072 (RSASSA-PSS): the only Secure Boot v2 scheme the ESP32-S3 and
+# ESP32-S2 ROMs verify (no SOC_SECURE_BOOT_V2_ECC on either chip).
+CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME=y
+# `harden build` signs the bootloader and app itself with espsecure, so no
+# key path is ever written into a build's sdkconfig.
+# CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES is not set
+
+# Room. A Secure Boot bootloader is padded to a 4 KB sector and followed by
+# a 4 KB signature sector, and all of it must end below the partition table
+# at 0x8000 (the flash layout, and `provision`'s offsets, stay those of a
+# normal build). With Secure Boot and flash encryption the ESP32-S3's
+# bootloader is 0x9000 bytes at WARN before signing; without log strings it
+# has to fit in 0x7000 (0x6000 on the ESP32-S2, which starts at 0x1000).
+# The cost: the bootloader prints nothing, not even a Secure Boot or flash
+# encryption failure on the first boot. Even LOG_LEVEL_ERROR does not fit
+# (0x9000 bytes, 2026-12-18); docs/security.md says how to debug a boot.
+CONFIG_BOOTLOADER_LOG_LEVEL_NONE=y
