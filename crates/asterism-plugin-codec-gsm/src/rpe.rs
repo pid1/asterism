@@ -3,7 +3,7 @@
 //! both sides use (GSM 06.10 sections 4.2.13 to 4.2.17 and 4.3.1; ported
 //! from libgsm's `rpe.c`, notice in the crate docs).
 
-use crate::arith::{abs, add, asl, asr, mult, mult_r, sub};
+use crate::arith::{add, asl, asr, max_abs, mult, mult_r, sub};
 
 /// Inverse mantissa, 1/(1 + m/8) in Q15 (`gsm_NRFAC`).
 const NRFAC: [i16; 8] = [29128, 26215, 23832, 21846, 20165, 18725, 17476, 16384];
@@ -61,7 +61,7 @@ pub(crate) fn encode(e: &mut [i16; 50]) -> Rpe {
     }
 
     // APCM quantisation (4.2.15).
-    let xmax = xm.iter().fold(0i16, |m, &v| m.max(abs(v)));
+    let xmax = max_abs(&xm);
     let mut exp: i16 = 0;
     let mut temp = xmax >> 9;
     let mut itest = false;

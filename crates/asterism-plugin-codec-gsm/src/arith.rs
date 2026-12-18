@@ -53,6 +53,16 @@ pub(crate) fn abs(a: i16) -> i16 {
     a.saturating_abs()
 }
 
+/// The largest [`abs`] of `s`, 0 for an empty slice. Saturation is
+/// monotone, so the largest saturated magnitude is the saturated largest
+/// magnitude: this takes the maximum in i32 (a branch-free `abs` and `max`
+/// on Xtensa) and saturates once, instead of saturating every sample.
+#[inline(always)]
+pub(crate) fn max_abs(s: &[i16]) -> i16 {
+    let m = s.iter().fold(0i32, |m, &v| m.max(i32::from(v).abs()));
+    m.min(i32::from(i16::MAX)) as i16
+}
+
 /// The left shift that normalises `a` (`gsm_norm`): the number of
 /// redundant sign bits of a 32-bit value. `a` must not be 0.
 #[inline(always)]
@@ -133,6 +143,14 @@ mod tests {
         assert_eq!(mult_r(-32768, 32767), -32767);
         assert_eq!(mult_r(16384, 3), 2); // 1.5 rounds up
         assert_eq!(abs(-32768), 32767);
+    }
+
+    #[test]
+    fn max_abs_saturates_like_abs() {
+        assert_eq!(max_abs(&[]), 0);
+        assert_eq!(max_abs(&[3, -7, 5]), 7);
+        assert_eq!(max_abs(&[1, -32768, 2]), 32767);
+        assert_eq!(max_abs(&[32767, -32767]), 32767);
     }
 
     #[test]
