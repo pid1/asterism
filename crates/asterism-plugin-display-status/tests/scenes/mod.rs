@@ -31,6 +31,7 @@ fn online(registration: Registration, legs: Vec<Leg>) -> Status {
         state: State::Online {
             registration,
             address: "192.0.2.10".into(),
+            web_ui: true,
             legs,
         },
     }
@@ -82,6 +83,7 @@ pub fn all() -> Vec<Scene> {
         state: State::Online {
             registration: Registration::Registered,
             address: "192.0.2.10".into(),
+            web_ui: true,
             legs: vec![
                 leg("1999", Mode::Transceive, false),
                 leg(
@@ -189,6 +191,7 @@ pub fn all() -> Vec<Scene> {
                 state: State::Online {
                     registration: Registration::NotRegistered,
                     address: "198.51.100.255".into(),
+                    web_ui: true,
                     legs: vec![leg("1999", Mode::Monitor, false)],
                 },
             },

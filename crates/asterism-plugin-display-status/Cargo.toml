@@ -13,6 +13,7 @@ keywords = ["allstarlink", "e-ink", "ham-radio", "no-std"]
 asterism-core = { path = "../asterism-core" }
 embedded-graphics = "=0.8.2"
 profont = "=0.7.0"
+qrcodegen-no-heap = "=1.8.1"
 
 [dev-dependencies]
 # Host-only: writes the rendered scenes as PNG for the docs

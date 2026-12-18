@@ -117,6 +117,9 @@ pub enum State {
         registration: Registration,
         /// This node's address on the local network, as text.
         address: String,
+        /// The web UI is running: the screen shows a QR code of its
+        /// address (`HTTP://` and `address`).
+        web_ui: bool,
         /// Connected legs.
         legs: Vec<Leg>,
     },
@@ -251,6 +254,7 @@ mod tests {
             state: State::Online {
                 registration: Registration::Registered,
                 address: "192.0.2.10".into(),
+                web_ui: true,
                 legs,
             },
         }

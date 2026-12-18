@@ -226,6 +226,7 @@ dependencies = [
  "asterism-core",
  "embedded-graphics",
  "profont",
+ "qrcodegen-no-heap",
 ]
 
 [[package]]
@@ -1519,6 +1520,12 @@ checksum = "016681370a9dd6e7ddb4c1a959922fd59dc45e5ebaa5ff5b13090267898ced34"
 dependencies = [
  "embedded-graphics",
 ]
+
+[[package]]
+name = "qrcodegen-no-heap"
+version = "1.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d0e2c0bf8be8a1c4a4f48973dabf26943f05da2bfc2d3180aae62409dbba6f0c"
 
 [[package]]
 name = "quote"
