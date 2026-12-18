@@ -19,7 +19,7 @@
 //! - muted: the leftmost pixel magenta, over any of the above.
 
 use std::collections::BTreeSet;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -76,6 +76,8 @@ pub struct Identity {
 pub struct Status {
     phase: Arc<Mutex<Phase>>,
     feed: Arc<Mutex<Option<StatusFeed>>>,
+    /// The web UI is running: the screen shows a QR code of its address.
+    web_ui: Arc<AtomicBool>,
 }
 
 impl Status {
@@ -90,6 +92,7 @@ impl Status {
         let s = Status {
             phase: Arc::new(Mutex::new(Phase::Boot)),
             feed: Arc::new(Mutex::new(None)),
+            web_ui: Arc::new(AtomicBool::new(false)),
         };
         let shared = s.clone();
         let spawned = std::thread::Builder::new()
@@ -109,6 +112,11 @@ impl Status {
     pub fn attach(&self, feed: StatusFeed) {
         *self.feed.lock().unwrap_or_else(|e| e.into_inner()) = Some(feed);
         self.phase(Phase::Running);
+    }
+
+    /// Whether the web UI is running.
+    pub fn web_ui(&self, on: bool) {
+        self.web_ui.store(on, Ordering::Relaxed);
     }
 }
 
@@ -221,6 +229,7 @@ fn run(
                         id.callsign.as_deref(),
                         id.node_number.as_deref().unwrap_or_default(),
                         f,
+                        s.web_ui.load(Ordering::Relaxed),
                     ),
                     (_, p) => status_without_node(
                         id.callsign.as_deref(),

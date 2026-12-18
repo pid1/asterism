@@ -9,13 +9,15 @@
 //! Format, space-separated `key=value` fields (values contain no spaces):
 //!
 //! ```text
-//! callsign=N0CALL node=123456 state=online reg=registered address=192.0.2.10 legs=1998:T,1999:Rr heard=1999
+//! callsign=N0CALL node=123456 state=online reg=registered address=192.0.2.10 web=on legs=1998:T,1999:Rr heard=1999
 //! ```
 //!
 //! `-` means none. `state` is `starting`, `not-provisioned`, `no-wifi` or
 //! `online`; `reg` is `registered`, `not-registered` or `no-network`; each
 //! leg is `name:` then `T` (transceive) or `R` (monitor), then `r` if it is
-//! talking and `t` if we are sending to it.
+//! talking and `t` if we are sending to it. `web` is `on` while the web UI
+//! runs (the screen then shows its QR code); a line without it reads as
+//! `off`.
 //!
 //! A pairing screen is written `state=passkey` without its digits, so it
 //! cannot be rendered again from the line (and the device logs no
@@ -52,6 +54,7 @@ pub fn describe(status: &Status, last_heard: Option<&str>) -> String {
         State::Online {
             registration,
             address,
+            web_ui,
             legs,
         } => {
             let reg = match registration {
@@ -80,7 +83,8 @@ pub fn describe(status: &Status, last_heard: Option<&str>) -> String {
                 legs.join(",")
             };
             out.push_str(&format!(
-                " state=online reg={reg} address={address} legs={legs}"
+                " state=online reg={reg} address={address} web={} legs={legs}",
+                if *web_ui { "on" } else { "off" }
             ));
         }
     }
@@ -126,6 +130,7 @@ pub fn parse(line: &str) -> Option<(Status, Option<String>)> {
             State::Online {
                 registration,
                 address: field("address")?.to_string(),
+                web_ui: field("web") == Some("on"),
                 legs,
             }
         }
@@ -154,6 +159,7 @@ mod tests {
             state: State::Online {
                 registration: Registration::Registered,
                 address: "192.0.2.10".into(),
+                web_ui: true,
                 legs: vec![
                     Leg {
                         name: "1998".into(),
@@ -173,7 +179,7 @@ mod tests {
         let line = describe(&s, Some("1998"));
         assert_eq!(
             line,
-            "callsign=N0CALL node=123456 state=online reg=registered address=192.0.2.10 legs=1998:Tt,EXAMPLE-P:Rr heard=1998"
+            "callsign=N0CALL node=123456 state=online reg=registered address=192.0.2.10 web=on legs=1998:Tt,EXAMPLE-P:Rr heard=1998"
         );
         assert_eq!(parse(&line), Some((s, Some("1998".into()))));
         for state in [State::Starting, State::NotProvisioned, State::NoWifi] {
@@ -191,6 +197,7 @@ mod tests {
             state: State::Online {
                 registration: Registration::NoNetwork,
                 address: "192.0.2.10".into(),
+                web_ui: false,
                 legs: vec![],
             },
         };

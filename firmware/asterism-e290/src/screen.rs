@@ -104,11 +104,17 @@ mod imp {
             self.show_without_node(cfg, State::NoWifi);
         }
 
-        /// What to call once a second while the node runs.
-        pub fn each_second(self, cfg: &DeviceConfig, feed: StatusFeed) -> impl FnMut() {
+        /// What to call once a second while the node runs; `web_ui`: the
+        /// web UI is running (the screen shows its QR code).
+        pub fn each_second(
+            self,
+            cfg: &DeviceConfig,
+            feed: StatusFeed,
+            web_ui: bool,
+        ) -> impl FnMut() {
             let callsign = cfg.callsign.clone();
             let node = cfg.node_number.clone().unwrap_or_default();
-            move || self.show(status(callsign.as_deref(), &node, &feed))
+            move || self.show(status(callsign.as_deref(), &node, &feed, web_ui))
         }
     }
 }
@@ -127,7 +133,7 @@ mod imp {
         pub fn starting(&self, _: &DeviceConfig) {}
         pub fn not_provisioned(&self, _: &DeviceConfig) {}
         pub fn no_wifi(&self, _: &DeviceConfig) {}
-        pub fn each_second(self, _: &DeviceConfig, _: StatusFeed) -> impl FnMut() {
+        pub fn each_second(self, _: &DeviceConfig, _: StatusFeed, _: bool) -> impl FnMut() {
             || {}
         }
     }

@@ -119,7 +119,7 @@ fn main() -> anyhow::Result<()> {
                 error!("webui: not started: {e:#}");
                 None
             });
-    let mut show_status = screen.each_second(&cfg, running.status_feed());
+    let mut show_status = screen.each_second(&cfg, running.status_feed(), _webui.is_some());
     running.service(move || {
         let _ = led.toggle();
         show_status();

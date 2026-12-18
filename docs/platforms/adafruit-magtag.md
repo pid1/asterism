@@ -192,6 +192,8 @@ only, and once over the web UI's signed update) and provisioned with
   waveform the driver loads into the IL0373's LUT registers. Seen by eye
   to update the glass cleanly, with no lasting ghosting and a full
   refresh after every 30 partials.
+- **Web UI QR code** (2026-12-18): scanned from the screen with a
+  phone camera, it opened the board's config page.
 - **Speaker:** a harness client called the node and sent 440, 554, 659 and
   880 Hz tones. The call completed with no watchdog resets (300 frames). A
   laptop microphone heard 554, 659 and 880 Hz in order, quietly. Later, a

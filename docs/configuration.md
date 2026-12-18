@@ -445,9 +445,10 @@ needed in any case.
 ## The web UI
 
 The board serves a small web UI on port 80 of its address on your local
-network (the address is in the boot log and on the E290's screen, display
-build): open
-`http://<address>/` in a browser on the same network. It is on by default;
+network (the address is in the boot log and on the E290's and MagTag's
+screens): open
+`http://<address>/` in a browser on the same network, or scan the QR code at
+the bottom right of those screens with a phone on the same network. It is on by default;
 `webui = "false"` turns it off.
 
 **Change the admin password first.** The admin password starts as

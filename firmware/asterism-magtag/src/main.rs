@@ -139,6 +139,7 @@ fn main() -> anyhow::Result<()> {
                 error!("webui: not started: {e:#}");
                 None
             });
+    status.web_ui(_webui.is_some());
     running.service(move || {
         ota.each_second();
     })
