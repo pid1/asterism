@@ -86,7 +86,6 @@ dependencies = [
  "anyhow",
  "asterism-platform-esp32",
  "asterism-plugin-ble-onboard",
- "asterism-plugin-codec-gsm",
  "asterism-plugin-display-e290",
  "asterism-plugin-display-status",
  "asterism-plugin-ota-esp32",
@@ -159,6 +158,8 @@ dependencies = [
  "asterism-plugin-auth-asl-node",
  "asterism-plugin-auth-asl-public",
  "asterism-plugin-auth-iaxclient",
+ "asterism-plugin-codec-adpcm",
+ "asterism-plugin-codec-gsm",
  "asterism-plugin-lookup-asl-dns",
  "asterism-plugin-reg-asl-http",
  "asterism-txqueue",
@@ -205,6 +206,13 @@ dependencies = [
  "asterism-plugin-webui-esp32",
  "esp-idf-svc",
  "log",
+]
+
+[[package]]
+name = "asterism-plugin-codec-adpcm"
+version = "0.1.0"
+dependencies = [
+ "asterism-core",
 ]
 
 [[package]]

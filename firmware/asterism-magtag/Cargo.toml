@@ -21,6 +21,13 @@ no-auth = ["asterism-platform-esp32/no-auth"]
 # Test only: partial refreshes with a counter on the screen (issue #98).
 partial-demo = ["asterism-plugin-display-e290/partial-demo"]
 
+# Codec plugins, offered after μ-law (docs/plugins.md). Off by default
+# until each board's CPU cost is recorded.
+codec-adpcm = ["asterism-platform-esp32/codec-adpcm"]
+codec-gsm = ["asterism-platform-esp32/codec-gsm"]
+# Test only: time the GSM 06.10 codec at boot and log the CPU cost per
+# 20 ms frame (issue #19; docs/plugins.md, "codec-gsm").
+codec-bench = ["asterism-platform-esp32/codec-bench"]
 [dependencies]
 esp-idf-svc = { workspace = true, features = ["std", "binstart"] }
 asterism-core.workspace = true

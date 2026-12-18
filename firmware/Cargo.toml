@@ -33,6 +33,7 @@ asterism-device-config = { path = "../crates/asterism-device-config" }
 asterism-plugin-announce = { path = "../crates/asterism-plugin-announce" }
 asterism-maintenance = { path = "../crates/asterism-maintenance" }
 asterism-plugin-auth-asl-node = { path = "../crates/asterism-plugin-auth-asl-node" }
+asterism-plugin-codec-adpcm = { path = "../crates/asterism-plugin-codec-adpcm" }
 asterism-plugin-codec-gsm = { path = "../crates/asterism-plugin-codec-gsm" }
 asterism-plugin-auth-asl-public = { path = "../crates/asterism-plugin-auth-asl-public" }
 asterism-plugin-auth-iaxclient = { path = "../crates/asterism-plugin-auth-iaxclient" }
@@ -47,12 +48,10 @@ asterism-txqueue = { path = "../crates/asterism-txqueue" }
 opt-level = "s" # the image as a whole: the MagTag's 4 MB flash has 1.94 MiB app slots
 debug = true # symbols stay in the ELF for backtraces; they are not flashed
 
-
 # Boards run at full capacity (AGENTS.md, rule 9): the crates on the 20 ms
-# audio path (the bridge, the send queue, announcements and the node thread; codec
-# crates add their own entries) are
-# built for speed. All of the image at opt-level 2 or 3 does not fit the
-# MagTag's app slot.
+# audio path (the bridge, the send queue, announcements, the node thread and
+# the codecs) are built for speed. All of the image at opt-level 2 or 3 does
+# not fit the MagTag's app slot.
 [profile.release.package.asterism-core]
 opt-level = 3
 [profile.release.package.asterism-txqueue]
@@ -60,6 +59,10 @@ opt-level = 3
 [profile.release.package.asterism-plugin-announce]
 opt-level = 3
 [profile.release.package.asterism-platform-esp32]
+opt-level = 3
+[profile.release.package.asterism-plugin-codec-adpcm]
+opt-level = 3
+[profile.release.package.asterism-plugin-codec-gsm]
 opt-level = 3
 [profile.dev]
 debug = true
