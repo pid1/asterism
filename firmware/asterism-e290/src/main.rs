@@ -70,6 +70,7 @@ fn main() -> anyhow::Result<()> {
             board: board::NAME,
             button: Some(Box::new(move || button.is_low())),
             passkey: screen.passkey_sink(),
+            saved: screen.saved_sink(),
             caps: BoardCaps::default(),
         },
         nvs.clone(),

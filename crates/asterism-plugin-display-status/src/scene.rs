@@ -13,7 +13,7 @@
 //! ```
 //!
 //! `-` means none. `state` is `starting`, `not-provisioned`, `no-wifi`,
-//! `bluetooth` (with `name=`, the advertised name) or `online`; `reg` is `registered`, `not-registered` or `no-network`; each
+//! `bluetooth` (with `name=`, the advertised name), `saved` or `online`; `reg` is `registered`, `not-registered` or `no-network`; each
 //! leg is `name:` then `T` (transceive) or `R` (monitor), then `r` if it is
 //! talking and `t` if we are sending to it. `web` is `on` while the web UI
 //! runs (the screen then shows its QR code); a line without it reads as
@@ -52,6 +52,7 @@ pub fn describe(status: &Status, last_heard: Option<&str>) -> String {
         State::NoWifi => out.push_str(" state=no-wifi"),
         State::Passkey(_) => out.push_str(" state=passkey"),
         State::Bluetooth { name } => out.push_str(&format!(" state=bluetooth name={name}")),
+        State::Saved => out.push_str(" state=saved"),
         State::Online {
             registration,
             address,
@@ -103,6 +104,7 @@ pub fn parse(line: &str) -> Option<(Status, Option<String>)> {
         "starting" => State::Starting,
         "not-provisioned" => State::NotProvisioned,
         "no-wifi" => State::NoWifi,
+        "saved" => State::Saved,
         "bluetooth" => State::Bluetooth {
             name: field("name")?.to_string(),
         },
@@ -190,6 +192,7 @@ mod tests {
             State::Starting,
             State::NotProvisioned,
             State::NoWifi,
+            State::Saved,
             State::Bluetooth {
                 name: "Asterism-1A2B".into(),
             },

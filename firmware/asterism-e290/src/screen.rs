@@ -29,6 +29,8 @@ mod imp {
         last: Option<Status>,
         /// The onboarding window's "open" flag and the advertised name.
         window: Option<(Arc<AtomicBool>, String)>,
+        /// Settings are being saved; the board restarts in a moment.
+        saved: bool,
     }
 
     impl Shown {
@@ -37,6 +39,13 @@ mod imp {
         /// set up keeps its own screen, which says to set it up), else
         /// `status`.
         fn choose(&self, status: &Status) -> Status {
+            if self.saved {
+                return Status {
+                    callsign: status.callsign.clone(),
+                    node_number: status.node_number.clone(),
+                    state: State::Saved,
+                };
+            }
             if let Some(p) = self.passkey {
                 return passkey_status(p);
             }
@@ -90,6 +99,23 @@ mod imp {
             let mut s = self.shown.lock().unwrap_or_else(|e| e.into_inner());
             d.show(s.choose(&status));
             s.last = Some(status);
+        }
+
+        /// What the onboarding plugin calls when an apply starts saving
+        /// settings: the screen says so until the restart.
+        pub fn saved_sink(&self) -> Option<asterism_plugin_ble_onboard::SavedSink> {
+            let d = self.display.clone()?;
+            let shown = self.shown.clone();
+            Some(Box::new(move || {
+                let mut s = shown.lock().unwrap_or_else(|e| e.into_inner());
+                s.saved = true;
+                let base = s.last.clone().unwrap_or(Status {
+                    callsign: None,
+                    node_number: None,
+                    state: State::Saved,
+                });
+                d.show(s.choose(&base));
+            }))
         }
 
         /// Hands over the onboarding window's "open" flag and the name the
@@ -163,6 +189,9 @@ mod imp {
             None
         }
         pub fn attach_window(&self, _: std::sync::Arc<std::sync::atomic::AtomicBool>, _: String) {}
+        pub fn saved_sink(&self) -> Option<asterism_plugin_ble_onboard::SavedSink> {
+            None
+        }
         pub fn starting(&self, _: &DeviceConfig) {}
         pub fn not_provisioned(&self, _: &DeviceConfig) {}
         pub fn no_wifi(&self, _: &DeviceConfig) {}

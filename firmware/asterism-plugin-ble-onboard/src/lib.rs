@@ -66,6 +66,9 @@ const FACTS_EVERY_MS: u64 = 500;
 
 /// Shows (`Some`) or clears (`None`) a passkey on the board's display.
 pub type PasskeySink = Box<dyn Fn(Option<u32>) + Send>;
+/// Called once when an apply starts writing the settings, before the
+/// restart, so the board can show that they are being saved.
+pub type SavedSink = Box<dyn Fn() + Send>;
 /// Reads the button: true while pressed.
 pub type ButtonReader = Box<dyn FnMut() -> bool + Send>;
 
@@ -78,6 +81,8 @@ pub struct Setup {
     /// Its display, if it can show a passkey. With one, pairing is by
     /// passkey; without, by button press.
     pub passkey: Option<PasskeySink>,
+    /// Shows that settings are being saved and the board will restart.
+    pub saved: Option<SavedSink>,
     /// Board-specific settings it takes.
     pub caps: BoardCaps,
 }
@@ -137,6 +142,7 @@ static WORKER_RUNNING: AtomicBool = AtomicBool::new(false);
 struct Ctx {
     nvs: EspDefaultNvsPartition,
     passkey: Mutex<Option<PasskeySink>>,
+    saved: Mutex<Option<SavedSink>>,
     pairing: Pairing,
     wifi: Arc<Mutex<WifiSeen>>,
     feed: Arc<Mutex<Option<StatusFeed>>>,
@@ -368,6 +374,7 @@ impl Onboard {
         let ctx = Arc::new(Ctx {
             nvs,
             passkey: Mutex::new(setup.passkey),
+            saved: Mutex::new(setup.saved),
             pairing,
             wifi,
             feed: feed.clone(),
@@ -641,6 +648,9 @@ impl Worker {
                 }
             }
             Action::Commit(plan) => {
+                if let Ok(Some(show)) = self.ctx.saved.lock().as_deref() {
+                    show();
+                }
                 info!("onboard: apply: writing {:?}", plan.writes);
                 let nvs = self.ctx.nvs.clone();
                 let ok = match on_internal_stack(move || {
@@ -671,7 +681,10 @@ impl Worker {
             }
             Action::Restart => {
                 info!("onboard: restarting with the new settings");
-                std::thread::sleep(Duration::from_millis(200));
+                // Long enough for a display to show that the settings were
+                // saved (an e-ink partial refresh takes about 0.5 s).
+                let shows = self.ctx.saved.lock().is_ok_and(|s| s.is_some());
+                std::thread::sleep(Duration::from_millis(if shows { 1_500 } else { 200 }));
                 // Shutdown handlers may write flash (Wi-Fi state).
                 on_internal_stack(|| -> () { esp_idf_svc::hal::reset::restart() });
                 // Only if that thread could not start.

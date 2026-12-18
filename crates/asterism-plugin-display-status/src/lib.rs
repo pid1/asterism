@@ -111,6 +111,9 @@ pub enum State {
     /// Bluetooth pairing: the passkey to type into the client, in the
     /// largest type that fits, with one line of instruction.
     Passkey(Passkey),
+    /// Settings sent over Bluetooth are being saved; the board restarts
+    /// with them in a moment.
+    Saved,
     /// A Bluetooth setup window is open: what the board advertises as,
     /// for the person to find it in the setup page or client.
     Bluetooth {
@@ -236,7 +239,8 @@ impl StatusDisplay {
         let bluetooth = core::mem::discriminant(&State::Bluetooth {
             name: String::new(),
         });
-        let urgent = |k| k == passkey || k == bluetooth;
+        let saved = core::mem::discriminant(&State::Saved);
+        let urgent = |k| k == passkey || k == bluetooth || k == saved;
         let urgency = if urgent(screen) || self.shown_kind.is_some_and(urgent) {
             Urgency::Immediate
         } else if self.shown_kind != Some(screen) {
