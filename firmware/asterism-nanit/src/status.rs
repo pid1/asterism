@@ -10,6 +10,7 @@
 //! | Joining Wi-Fi | `JOIn` | off |
 //! | No Wi-Fi | `no nEt` scrolling | amber |
 //! | Bluetooth setup window open | `bLE` | blue |
+//! | Settings saved over Bluetooth, restarting | `donE` | green |
 //! | Bluetooth pairing | `PAIr` and the six-digit passkey, scrolling | blue |
 //! | Online, no links | `On` (`LAn` unregistered, `rEG` registering, `rEG-` failed) | off |
 //! | Online, links up | `L` and the count, e.g. `L  2` | off |
@@ -98,6 +99,8 @@ pub struct Status {
     feed: Arc<Mutex<Option<StatusFeed>>>,
     /// The onboarding plugin's "window open" flag, once it has started.
     window: Arc<Mutex<Option<Arc<AtomicBool>>>>,
+    /// Settings sent over Bluetooth are being saved (restart follows).
+    saved: Arc<AtomicBool>,
 }
 
 impl Status {
@@ -114,6 +117,7 @@ impl Status {
             passkey: Arc::new(Mutex::new(None)),
             feed: Arc::new(Mutex::new(None)),
             window: Arc::new(Mutex::new(None)),
+            saved: Arc::new(AtomicBool::new(false)),
         };
         let shared = s.clone();
         let spawned = std::thread::Builder::new()
@@ -146,6 +150,13 @@ impl Status {
     pub fn passkey_sink(&self) -> asterism_plugin_ble_onboard::PasskeySink {
         let p = self.passkey.clone();
         Box::new(move |k| *p.lock().unwrap() = k)
+    }
+
+    /// The onboarding plugin's "settings saved" sink: the clock shows
+    /// `donE` and the lamp is green until the restart.
+    pub fn saved_sink(&self) -> asterism_plugin_ble_onboard::SavedSink {
+        let s = self.saved.clone();
+        Box::new(move || s.store(true, Ordering::Relaxed))
     }
 }
 
@@ -324,8 +335,13 @@ fn run(
             }
         }
 
+        let saved = s.saved.load(Ordering::Relaxed);
+
         // The clock.
-        if let Some(k) = passkey {
+        if saved {
+            clock.text("donE");
+            once = None;
+        } else if let Some(k) = passkey {
             clock.show(Message::Text(format!("PAIr {k:06}")));
             once = None;
         } else if let Some((text, _)) = &readout {
@@ -370,7 +386,9 @@ fn run(
         if flash.is_some_and(|(_, t)| t.elapsed() >= FLASH) {
             flash = None;
         }
-        let colour = if passkey.is_some() {
+        let colour = if saved {
+            Colour::Green
+        } else if passkey.is_some() {
             Colour::Blue
         } else if readout.is_some() {
             readout_colour

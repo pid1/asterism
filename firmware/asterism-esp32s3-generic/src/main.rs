@@ -55,6 +55,7 @@ fn main() -> anyhow::Result<()> {
             board: board::NAME,
             button: button.map(|b| -> ButtonReader { Box::new(move || b.is_low()) }),
             passkey: None,
+            saved: None,
             caps: BoardCaps {
                 gpio_settings: true,
             },

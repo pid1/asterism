@@ -195,6 +195,16 @@ pub fn all() -> Vec<Scene> {
             last_heard: None,
         },
         Scene {
+            name: "settings-saved",
+            caption: "Settings sent over Bluetooth are saved; the board restarts",
+            status: Status {
+                callsign: Some("N0CALL".into()),
+                node_number: Some("123456".into()),
+                state: State::Saved,
+            },
+            last_heard: None,
+        },
+        Scene {
             name: "no-callsign",
             caption: "No callsign configured, long address",
             status: Status {

@@ -281,6 +281,16 @@ pub fn render(status: &Status, last_heard: Option<&str>) -> Framebuffer {
             message(&mut fb, y, Some(sym_none), "No Wi-Fi", "Reconnecting");
         }
         State::Passkey(p) => passkey(&mut fb, &p.text()),
+        State::Saved => {
+            let y = header(&mut fb, status);
+            message(
+                &mut fb,
+                y,
+                Some(sym_check),
+                "Settings saved",
+                "Restarting with them",
+            );
+        }
         State::Bluetooth { name } => {
             let y = header(&mut fb, status);
             message(

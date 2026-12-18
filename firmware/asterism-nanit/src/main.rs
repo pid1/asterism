@@ -98,6 +98,7 @@ fn main() -> anyhow::Result<()> {
                     as ButtonReader,
             ),
             passkey: Some(status.passkey_sink()),
+            saved: Some(status.saved_sink()),
             caps: BoardCaps::default(),
         },
         nvs.clone(),
