@@ -55,6 +55,7 @@ fn assets_and_pages_fit_the_budget() {
         board: "esp32s3-generic".into(),
         key_id: "0123456789abcdef".into(),
         development_key: true,
+        hardening: asterism_plugin_webui::update::Hardening::SecureBoot,
         unconfirmed: false,
         phase: UpdatePhase::Installed {
             version: Some("0.2.0".into()),

@@ -350,7 +350,10 @@ no update has been installed on one.
 ## The web UI's Firmware page
 
 Logged in, with the admin password changed, the page shows the running
-version and app slot, the update in progress (it refreshes itself), and
+version and app slot, the board's **hardening** (*Off*; *Flash
+encryption*, with Secure Boot named as off and opt-in; or *Flash
+encryption and Secure Boot*: hardening is never on by default, so the page
+says when it is not), the update in progress (it refreshes itself), and
 says plainly that an update starts only when no call or link is up and
 that the node takes no new calls or links until it ends (an update not
 finished within 15 minutes is abandoned, and the page shows that as a

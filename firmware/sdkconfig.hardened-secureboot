@@ -23,5 +23,6 @@ CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME=y
 # bootloader is 0x9000 bytes at WARN before signing; without log strings it
 # has to fit in 0x7000 (0x6000 on the ESP32-S2, which starts at 0x1000).
 # The cost: the bootloader prints nothing, not even a Secure Boot or flash
-# encryption failure on the first boot.
+# encryption failure on the first boot. Even LOG_LEVEL_ERROR does not fit
+# (0x9000 bytes, 2026-12-18); docs/security.md says how to debug a boot.
 CONFIG_BOOTLOADER_LOG_LEVEL_NONE=y

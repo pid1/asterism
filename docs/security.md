@@ -375,6 +375,29 @@ its last sector. **The cost:** a Secure Boot
 bootloader prints nothing, not even a failed signature check on the first
 boot.
 
+**Debugging a Secure Boot board's boot** (the owner's decision of
+2026-12-18: the log stays off in these builds). The bootloader's log cannot
+simply be turned back on at this flash layout: even at the error level
+(`CONFIG_BOOTLOADER_LOG_LEVEL_ERROR`) the ESP32-S3's bootloader is 0x9000
+bytes and the build stops with "Bootloader binary size 0x9000 bytes is too
+large" (measured 2026-12-18). What still works:
+
+- **The app's log.** Once the bootloader hands over, the app logs as usual
+  on the USB console (`monitor`), including its reset reason.
+- **The eFuses.** `espefuse --port P summary` and `esptool --port P
+  get-security-info` (read-only) show what the first boot burned: Secure
+  Boot, its key digest, and flash encryption.
+- **The same firmware without Secure Boot.** On an ESP32-S3, `harden
+  build` without `--secure-boot` (flash encryption only) builds the same
+  app with a bootloader that logs at the warning level
+  (`sdkconfig.hardened`); reproduce a boot problem there first, on a spare
+  board. (The MagTag's hardened bootloader logs nothing either, for room.)
+- **A debug layout (not tried).** Raising `CONFIG_PARTITION_TABLE_OFFSET`
+  (for example to 0xA000) would give the bootloader room to log, but every
+  offset `provision`, `flash` and `harden` use would move with it. It would
+  be for working out a boot problem on a board you then erase, never one
+  you keep.
+
 **The MagTag (ESP32-S2) does not fit.** Its bootloader starts at 0x1000,
 so a signed one has 0x7000 bytes: at most 0x6000 (24 576) before signing.
 With Secure Boot and flash encryption and no log at all it is 26 144 bytes

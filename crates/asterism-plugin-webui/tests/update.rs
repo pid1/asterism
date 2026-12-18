@@ -35,6 +35,7 @@ struct Log {
     /// What finish says.
     finish_err: Option<UpdateError>,
     progress: Vec<u64>,
+    hardening: asterism_plugin_webui::update::Hardening,
 }
 
 struct FakeUpdater(Rc<RefCell<Log>>);
@@ -78,6 +79,7 @@ impl Updater for FakeUpdater {
             board: "esp32s3-generic".into(),
             key_id: "0123456789abcdef".into(),
             development_key: false,
+            hardening: l.hardening,
             unconfirmed: false,
             phase: if l.written > 0 && l.finished == 0 && l.aborted == 0 {
                 UpdatePhase::Receiving {
@@ -682,4 +684,36 @@ fn a_second_upload_while_one_streams_is_refused_unread() {
         before,
         "the updater was not asked"
     );
+}
+
+#[test]
+fn the_firmware_page_says_what_hardening_is_on() {
+    use asterism_plugin_webui::update::Hardening;
+    let (mut ui, mut b, log) = setup();
+    let mut br = Browser::new();
+    br.login(&mut ui, &mut b, "asterism");
+    br.change_password(&mut ui, &mut b);
+    for (h, says, not) in [
+        (
+            Hardening::Off,
+            "No flash encryption, no Secure Boot",
+            "Secure Boot off",
+        ),
+        (
+            Hardening::FlashEncryption,
+            "Secure Boot off",
+            "No flash encryption",
+        ),
+        (
+            Hardening::SecureBoot,
+            "Flash encryption and Secure Boot.",
+            "Secure Boot off",
+        ),
+    ] {
+        log.borrow_mut().hardening = h;
+        let page = text(&br.send(&mut ui, &mut b, Method::Get, "/firmware", ""));
+        assert!(page.contains("Hardening"), "{h:?}");
+        assert!(page.contains(says), "{h:?}: {says}");
+        assert!(!page.contains(not), "{h:?}: not {not}");
+    }
 }
