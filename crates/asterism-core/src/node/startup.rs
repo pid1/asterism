@@ -93,6 +93,17 @@ impl<A: Auth> Node<A> {
         true
     }
 
+    /// The platform's network came back (or its address changed): the
+    /// startup link is tried shortly, not after a wait that grew while
+    /// nothing could be reached.
+    pub fn network_back(&mut self, now_ms: u64) {
+        if let Some(s) = &mut self.startup {
+            s.reset_wait();
+            s.lookup_since = None;
+            s.next_ms = Some(now_ms.saturating_add(FIRST_ATTEMPT_MS));
+        }
+    }
+
     pub(super) fn startup_status(&self) -> Option<StartupLinkStatus> {
         self.startup.as_ref().map(|s| s.status.clone())
     }
