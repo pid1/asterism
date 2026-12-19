@@ -190,7 +190,7 @@ Automatic updates and `ota_url` never replace a pending update.
 
 The `otadata` partition holds two entries, one per flash sector. Each
 carries a sequence number, which names a slot (`(seq - 1) % 2`: odd for
-`ota_0`, even for `ota_1`), and a state. ESP-IDF v5.5.5 with
+`ota_0`, even for `ota_1`), and a state. ESP-IDF v5.5.6 with
 `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` (in the bootloader `build-firmware`
 makes and `flash` writes) does this:
 
@@ -344,8 +344,12 @@ check, tested against images signed by `espsecure`). `body` and `attach`
 take `--secure-boot-digest` too.
 
 An update never replaces the bootloader: it stays the one `harden apply`
-flashed. **Not verified on hardware:** no Secure Boot board exists yet, so
-no update has been installed on one.
+flashed. **Verified on hardware (2026-12-19):** a Nanit in release mode with
+Secure Boot installed such an update from the one-shot `ota_url`: ESP-IDF
+checked the image's Secure Boot signature against the board's eFuses before
+selecting the slot, the board restarted on it (its boot log shows the new
+image's ELF hash) and kept it across restarts. `sign` refused the same build
+without a Secure Boot signature.
 
 ## The web UI's Firmware page
 

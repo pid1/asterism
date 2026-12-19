@@ -7,7 +7,7 @@ Asterism is two Cargo workspaces and a Python harness, all run from one
   else that builds on a laptop, on the pinned stable Rust;
 - the **firmware workspace** in `firmware/`: one binary per board, built with
   the Xtensa Rust toolchain and ESP-IDF;
-- the **conformance harness** in `conformance/` (Python 3.12, pytest).
+- the **conformance harness** in `conformance/` (Python 3.15, pytest).
 
 No Docker.
 
@@ -29,7 +29,7 @@ The first `devenv shell` installs the pinned stable Rust through rustup.
 | What | Where | Installed by |
 |---|---|---|
 | Host Rust (stable, clippy, rustfmt) | `~/.rustup/toolchains/1.100.1-*` | rustup, on first use |
-| Nightly Rust for fuzzing | `~/.rustup/toolchains/nightly-2026-11-15-*` | rustup, on the first `fuzz` |
+| Nightly Rust for fuzzing | `~/.rustup/toolchains/nightly-2026-12-06-*` | rustup, on the first `fuzz` |
 | Xtensa Rust (`esp` toolchain) and its clang | `~/.rustup/toolchains/esp`, symlink `~/.espup/esp-clang` | `esp-setup` (espup) |
 | espup's environment file (`LIBCLANG_PATH`) | `.devenv/export-esp.sh`, loaded by the shell | `esp-setup` |
 | ESP-IDF, its GCC, CMake, Ninja and Python env | `firmware/.embuild/` (gitignored, about 4.5 GB) | embuild, on the first firmware build |
@@ -330,25 +330,26 @@ reserve once.
 | Component | Version | Pinned in |
 |---|---|---|
 | Host Rust | 1.100.1 | `rust-toolchain.toml` |
-| Nightly Rust (fuzzing only) | nightly-2026-11-15 | `fuzz/rust-toolchain.toml` |
-| Xtensa Rust (`esp`) | 1.97.0.0 | `esp-setup` in `devenv.nix` |
-| ESP-IDF | v5.5.5 | `firmware/.cargo/config.toml` |
+| Nightly Rust (fuzzing only) | nightly-2026-12-06 | `fuzz/rust-toolchain.toml` |
+| Xtensa Rust (`esp`) | 1.100.0.0 | `esp-setup` in `devenv.nix` |
+| ESP-IDF | v5.5.6 | `firmware/.cargo/config.toml` |
 | esp-idf-svc | 0.54.2 | `firmware/Cargo.toml` |
 | esp-idf-hal | 0.48.0 | `firmware/Cargo.toml` |
 | esp-idf-sys | 0.39.0 | `firmware/Cargo.toml` |
 | embuild | 0.33.7 | `firmware/Cargo.toml` |
 | ed25519-dalek (update signatures) | 3.0.0 | `crates/asterism-plugin-ota/Cargo.toml` |
-| esp-idf-nvs-partition-gen (used by `provision`) | 0.1.9 | ESP-IDF v5.5.5's Python environment in `firmware/.embuild`; `firmware/tools/requirements-provision.txt` for use without devenv |
+| esp-idf-nvs-partition-gen (used by `provision`) | 0.4.0 | ESP-IDF v5.5.6's Python environment in `firmware/.embuild`; `firmware/tools/requirements-provision.txt` for use without devenv |
 | esptool (flashing the MagTag) | 5.7.0 | nixpkgs |
-| esptool (flashing and provisioning without devenv) | 5.6.0 | `firmware/tools/requirements-provision.txt` |
-| bleak (the Bluetooth onboarding reference client, `firmware/tools/ble_onboard.py`) | 0.22.3 | `firmware/tools/requirements-ble.txt` |
-| GitHub Actions | checkout v7.0.1, install-nix-action v32.1.0, cache (and cache/restore, cache/save) v6.1.0, upload-artifact v7.0.2, download-artifact v8.0.2, attest-build-provenance v4.2.2, each by full commit SHA with the version in a comment; semgrep's container image 1.187.0 by digest | `.github/workflows/*.yml` |
+| esptool (flashing and provisioning without devenv) | 5.7.0 | `firmware/tools/requirements-provision.txt` |
+| bleak (the Bluetooth onboarding reference client, `firmware/tools/ble_onboard.py`) | 3.1.0 | `firmware/tools/requirements-ble.txt` |
+| GitHub Actions | checkout v7.0.1, install-nix-action v32.1.0, cache (and cache/restore, cache/save) v6.1.0, upload-artifact v7.0.2, download-artifact v8.0.2, attest-build-provenance v4.2.2, each by full commit SHA with the version in a comment; semgrep's container image 1.188.0 by digest | `.github/workflows/*.yml` |
+| devenv in CI | 2.4.0, from the nixpkgs revision that `devenv.lock` locks (move the two together) | `nix profile install` in `.github/workflows/*.yml` |
 | nixpkgs | nixpkgs-unstable, locked in `devenv.lock` | `devenv.yaml` |
 | espflash | 4.7.0 | nixpkgs |
 | espup | 0.19.0 | nixpkgs |
 | cargo-fuzz | 0.13.2 | nixpkgs |
 | cargo-deny | 0.22.2 | nixpkgs |
-| Python | 3.12.16, with pytest 9.1.1, pytest-asyncio 1.4.1, pyserial 3.5 | nixpkgs |
+| Python | 3.15.2, with pytest 9.1.1, pytest-asyncio 1.4.1.post1, pyserial 3.5 | nixpkgs |
 | QEMU | 11.1.2 | nixpkgs |
 | cdrtools (mkisofs, for the reference VM's cloud-init seed) | 3.02a09 | nixpkgs |
 | ASL3 packages in the reference VM | Not pinned: the latest from the ASL3 apt repo; last verified versions in `reference/asl3/verified-versions.txt` | `reference/asl3/guest/provision.sh` |
@@ -356,9 +357,10 @@ reserve once.
 | tcpdump / tshark | 4.99.7 / 4.6.10 | nixpkgs |
 | ffmpeg-headless (`build-phrases`) | 9.0.2 | nixpkgs |
 
-ESP-IDF v5.5.5 is esp-idf-sys 0.39's default. ESP-IDF v6 is supported by those
-crates too, but switches the C library to picolibc and needs
-`--cfg espidf_picolibc` in the rustflags; moving to it is a deliberate change.
+ESP-IDF v5.5.6 is the newest v5.5 patch release (esp-idf-sys 0.39's default
+is v5.5.5). ESP-IDF v6 is supported by those crates too, but switches the C
+library to picolibc and needs `--cfg espidf_picolibc` in the rustflags; moving
+to it is a deliberate change.
 The four ESP crates move together.
 
 ## Versions and releases

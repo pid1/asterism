@@ -1,4 +1,4 @@
-//! The A/B slot state machine on a laptop: a model of how ESP-IDF v5.5.5
+//! The A/B slot state machine on a laptop: a model of how ESP-IDF v5.5.6
 //! keeps `otadata` (app side: `esp_ota_begin`, `esp_ota_set_boot_partition`,
 //! `esp_ota_mark_app_valid_cancel_rollback`; bootloader side:
 //! `bootloader_utility_get_selected_boot_partition` with

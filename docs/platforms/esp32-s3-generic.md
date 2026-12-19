@@ -26,7 +26,7 @@ Any ESP32-S3 board or module with **all** of:
   labelled USB), where the console is.
 
 Only that configuration is supported. What happens otherwise, from ESP-IDF
-v5.5.5's startup code (none of it tried on a board):
+v5.5.6's startup code (none of it tried on a board):
 
 | Board | What happens |
 |---|---|
@@ -99,7 +99,7 @@ From source: `flash generic`, as in
 |---|---|---|
 | `asterism-esp32s3-generic-<version>-merged.bin` | `0x0` | Bootloader + partition table + app, about 2.2 MB. Also fills NVS (`0x9000`) and `otadata` with 0xFF, so a fresh install erases the settings |
 | `asterism-esp32s3-generic-<version>-app.bin` | `0x20000` (`ota_0`) | The app alone; keeps the settings |
-| `asterism-esp32s3-generic-<version>-bootloader.bin` | `0x0` | ESP-IDF v5.5.5 bootloader |
+| `asterism-esp32s3-generic-<version>-bootloader.bin` | `0x0` | ESP-IDF v5.5.6 bootloader |
 | `asterism-esp32s3-generic-<version>-partition-table.bin` | `0x8000` | `firmware/partitions.csv` |
 
 `build-firmware generic` writes the same files under

@@ -68,7 +68,7 @@ AllStarLink DNS and links to them on DTMF commands. Auth plugins:
 |---|---|---|
 | `asterism-esp32s3-generic-@VERSION@-merged.bin` | `0x0` | Bootloader, partition table and app in one image. **A fresh install: it also erases the settings on the board** |
 | `asterism-esp32s3-generic-@VERSION@-app.bin` | `0x20000` | The app alone: an update that keeps the settings |
-| `asterism-esp32s3-generic-@VERSION@-bootloader.bin` | `0x0` | ESP-IDF v5.5.5 second-stage bootloader |
+| `asterism-esp32s3-generic-@VERSION@-bootloader.bin` | `0x0` | ESP-IDF v5.5.6 second-stage bootloader |
 | `asterism-esp32s3-generic-@VERSION@-partition-table.bin` | `0x8000` | Partition table |
 | `asterism-esp32s3-generic-@VERSION@.elf` | not flashed | The app with symbols, for decoding backtraces |
 | `asterism-esp32s3-generic-ota.bin` | not flashed | The signed update package (manifest + app) a running board installs; the name has no version so a board can fetch the latest |
