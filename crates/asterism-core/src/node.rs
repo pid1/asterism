@@ -562,6 +562,39 @@ pub struct NodeCounters {
     pub auth_failures: u64,
     /// Events dropped because the queue was full.
     pub events_dropped: u64,
+    /// NEWs (a call's first frame; one asking for a call token counts too,
+    /// a retransmit for a call already held does not) that arrived from an
+    /// internet address ([`is_internet_address`]), before any check. One is proof that the internet can reach this node: its
+    /// port is forwarded, or it has a public address.
+    pub inbound_from_internet: u64,
+}
+
+/// True for an address on the internet: not private (RFC 1918, IPv6 unique
+/// local), shared (RFC 6598 carrier-grade NAT), loopback, link-local,
+/// unspecified, multicast or broadcast. IPv4-mapped IPv6 is judged as IPv4.
+pub fn is_internet_address(ip: core::net::IpAddr) -> bool {
+    use core::net::IpAddr;
+    match norm_ip(ip) {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            !(v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+                || o[0] == 0
+                || (o[0] == 100 && (o[1] & 0xc0) == 64))
+        }
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            !(v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (s[0] & 0xfe00) == 0xfc00
+                || (s[0] & 0xffc0) == 0xfe80)
+        }
+    }
 }
 
 /// One leg in a [`StatusSnapshot`].
@@ -1395,6 +1428,9 @@ impl<A: Auth> Node<A> {
                 self.legs[i].call.send_ack(f.timestamp, out);
             }
             return;
+        }
+        if is_internet_address(from.ip()) {
+            self.counters.inbound_from_internet += 1;
         }
         let ip = norm_ip(from.ip());
         if self
