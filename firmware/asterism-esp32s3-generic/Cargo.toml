@@ -13,7 +13,7 @@ name = "asterism-esp32s3-generic"
 harness = false # no test harness on the device; keeps rust-analyzer quiet
 
 [features]
-default = ["announce", "codec-adpcm", "codec-gsm"]
+default = ["announce", "codec-adpcm", "codec-gsm", "port-mapping"]
 # Audio announcements: *70 status and link changes, as tones and CW until a
 # phrase-bank partition exists (see docs/configuration.md).
 announce = ["asterism-platform-esp32/announce"]
@@ -24,6 +24,8 @@ no-auth = ["asterism-platform-esp32/no-auth"]
 # default; CPU cost per board in docs/plugins.md).
 codec-adpcm = ["asterism-platform-esp32/codec-adpcm"]
 codec-gsm = ["asterism-platform-esp32/codec-gsm"]
+# Router port mapping, used only when the `port_mapping` setting is on.
+port-mapping = ["asterism-platform-esp32/port-mapping"]
 # Test only: time the GSM 06.10 codec at boot and log the CPU cost per
 # 20 ms frame (issue #19; docs/plugins.md, "codec-gsm").
 codec-bench = ["asterism-platform-esp32/codec-bench"]

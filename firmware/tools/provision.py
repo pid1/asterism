@@ -117,6 +117,7 @@ KEYS: dict[str, tuple[str, str, bool]] = {
     "nodes": ("nodes", "string", False),
     "dns_domain": ("dns_domain", "string", False),
     "allow_same_nat": ("same_nat", "u8", False),
+    "port_mapping": ("port_map", "u8", False),
     "announce": ("announce", "u8", False),
     "announce_mode": ("announce_mode", "string", False),
     # The LAN web UI (on when unset); see docs/configuration.md.
@@ -405,7 +406,7 @@ def read_nvs(offset: int, size: int, port: str | None, flasher: str, out: Path) 
 
 
 # u8 keys written as 1 or 0 from true/false.
-BOOL_KEYS = ("echo_test", "test_may_command", "allow_same_nat", "announce", "webui", "ota_allow_older", "ble_boot_window")
+BOOL_KEYS = ("echo_test", "test_may_command", "allow_same_nat", "port_mapping", "announce", "webui", "ota_allow_older", "ble_boot_window")
 BOOL_WORDS = ("1", "0", "true", "false", "yes", "no", "on", "off")
 # Most entries in `nodes` (MAX_NODE_TABLE in the firmware's config.rs).
 MAX_NODE_TABLE = 16

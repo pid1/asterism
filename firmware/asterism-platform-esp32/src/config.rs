@@ -65,6 +65,9 @@ pub struct DeviceConfig {
     /// `allow_same_nat`: accept a LAN source for a node registered at this
     /// node's own public address (default true).
     pub allow_same_nat: bool,
+    /// `port_mapping`: ask the router to forward the IAX2 port with PCP,
+    /// NAT-PMP or UPnP (default false: it changes the router's settings).
+    pub port_mapping: bool,
     /// `announce`: audio announcements on (default true).
     pub announce: bool,
     /// `announce_mode`: who hears them, `local` (default) or `all`.
@@ -93,6 +96,7 @@ impl fmt::Debug for DeviceConfig {
             )
             .field("dns_domain", &self.dns_domain)
             .field("allow_same_nat", &self.allow_same_nat)
+            .field("port_mapping", &self.port_mapping)
             .field("announce", &self.announce)
             .field("announce_mode", &self.announce_audience.as_str())
             .finish()
@@ -207,6 +211,7 @@ impl DeviceConfig {
             nodes_error,
             dns_domain: s("dns_domain")?.filter(|v| !v.is_empty()),
             allow_same_nat: nvs.get_u8("same_nat")?.unwrap_or(1) != 0,
+            port_mapping: nvs.get_u8("port_map")?.unwrap_or(0) != 0,
             announce: nvs.get_u8("announce")?.unwrap_or(1) != 0,
             announce_audience: audience.flatten().unwrap_or_default(),
             announce_mode_bad: audience.is_some_and(|a| a.is_none()),

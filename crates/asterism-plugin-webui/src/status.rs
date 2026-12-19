@@ -120,6 +120,8 @@ pub struct StatusView {
     pub registration: Option<Registration>,
     /// The node's address on this network.
     pub lan_address: Option<String>,
+    /// Router port mapping in words; `None` when it is off.
+    pub port_mapping: Option<String>,
     /// IAX2 port.
     pub iax_port: u16,
     /// Up links, sorted by name.

@@ -24,6 +24,10 @@ no-auth = []
 # per board in docs/plugins.md).
 codec-adpcm = ["dep:asterism-plugin-codec-adpcm"]
 codec-gsm = ["dep:asterism-plugin-codec-gsm"]
+# Router port mapping (PCP, NAT-PMP, UPnP IGD; issue #28), compiled in by
+# the board crates but used only when the `port_mapping` setting is on (off
+# by default: it changes the router's configuration).
+port-mapping = ["dep:asterism-portmap"]
 # Test only: time the GSM 06.10 codec at boot and log its CPU cost per
 # 20 ms frame (docs/plugins.md, "codec-gsm").
 codec-bench = ["dep:asterism-plugin-codec-gsm"]
@@ -48,3 +52,4 @@ asterism-plugin-auth-iaxclient.workspace = true
 asterism-plugin-lookup-asl-dns.workspace = true
 asterism-plugin-reg-asl-http.workspace = true
 asterism-txqueue.workspace = true
+asterism-portmap = { workspace = true, optional = true }
