@@ -46,6 +46,7 @@ use asterism_core::{
     Auth, AuthChain, AuthDecision, AuthTicket, DenyAll, Event, InboundCall, LegId, LegKind,
     LegRole, Node, NodeConfig, Secret, Transmit,
 };
+use asterism_device_config::StartupLink;
 use asterism_plugin_auth_asl_node::{AslNodeAuth, AslNodeConfig, OwnPublicIp, Verdict};
 use asterism_plugin_auth_asl_public::{self as asl_public, AslPublicAuth};
 use asterism_plugin_auth_iaxclient::{ClientEntry, IaxClientAuth};
@@ -262,6 +263,12 @@ pub struct HostConfig {
     /// Static node table: node number to `"host:port"`.
     #[serde(default)]
     pub nodes: BTreeMap<String, String>,
+    /// Node this one links to by itself (as the board's `startup_link`).
+    #[serde(default)]
+    pub startup_link: Option<String>,
+    /// `"monitor"` (default) or `"transceive"`.
+    #[serde(default)]
+    pub startup_link_mode: Option<String>,
     /// Settings for `auth` `"asl-node"`.
     #[serde(default)]
     pub asl_node: AslNodeSettings,
@@ -295,6 +302,7 @@ impl HostConfig {
             return Err("[[client]] entries need auth to include \"iaxclient\"".into());
         }
         cfg.node_table()?;
+        cfg.startup()?;
         for n in cfg
             .asl_node
             .deny
@@ -310,6 +318,17 @@ impl HostConfig {
             r.check(cfg.node, cfg.port.max(1))?;
         }
         Ok(cfg)
+    }
+
+    /// The startup link, checked as the board checks it.
+    pub fn startup(&self) -> Result<Option<StartupLink>, String> {
+        StartupLink::check(
+            self.startup_link.as_deref(),
+            self.startup_link_mode.as_deref(),
+            Some(&self.node.to_string()),
+            None,
+        )
+        .map_err(|p| p.to_string())
     }
 
     /// The `[nodes]` table as a [`StaticLookup`].
@@ -652,7 +671,7 @@ pub fn describe(e: &Event) -> String {
         Event::CallRejected { from, reason } => {
             let why = match reason {
                 CallRejectReason::LegLimit => "bridge full",
-                CallRejectReason::Codec => "no ulaw",
+                CallRejectReason::Codec => "no common codec",
                 CallRejectReason::Maintenance => "maintenance",
             };
             format!("call rejected from {from}: {why}")
@@ -669,6 +688,14 @@ pub fn describe(e: &Event) -> String {
             peer,
             role,
         } => format!("link {leg} to node {node} at {peer} role={role:?}: connecting"),
+        Event::StartupLinkFailed {
+            node,
+            reason,
+            retry_ms,
+        } => format!(
+            "startup link to node {node}: {reason}; trying again in {} s",
+            retry_ms / 1000
+        ),
         Event::DtmfCommand {
             leg,
             digits,
@@ -720,6 +747,10 @@ pub struct Host {
     quit: bool,
     registration: Option<registration::RegistrationThread>,
     webui: Option<(webui::SharedSnapshot, SocketAddr)>,
+    /// Link commands from the web UI, and the one being answered (its
+    /// digits).
+    web_links: Option<Receiver<webui::LinkRequest>>,
+    web_answer: Option<(String, SyncSender<webui::LinkAnswer>)>,
     last_snapshot_ms: u64,
 }
 
@@ -793,6 +824,13 @@ impl Host {
         let mut node = Node::new(node_cfg, auth, TokenKey::new(key), node_seed);
         node.set_lookup(Box::new(lookup.clone()));
         announce::install(&mut node, &cfg.announce, opts.log);
+        install_codecs(&mut node);
+        if let Some(s) = cfg
+            .startup()
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?
+        {
+            node.set_startup_link(&s.node, s.role);
+        }
         let echo = if opts.echo {
             let leg = node
                 .add_local_leg()
@@ -858,7 +896,10 @@ impl Host {
             }
             None => None,
         };
+        let mut web_links = None;
         let webui = if cfg.webui.enable {
+            let (links, rx) = mpsc::sync_channel(1);
+            web_links = Some(rx);
             let shared: webui::SharedSnapshot =
                 Arc::new(std::sync::Mutex::new(Some(node.snapshot())));
             let addr = webui::spawn(
@@ -866,6 +907,7 @@ impl Host {
                 cfg.node,
                 socket.local_addr()?.port(),
                 shared.clone(),
+                links,
                 opts.log,
                 webui::accounts_from(&cfg.clients),
             )?;
@@ -894,6 +936,8 @@ impl Host {
             quit: false,
             registration,
             webui,
+            web_links,
+            web_answer: None,
             last_snapshot_ms: 0,
         })
     }
@@ -972,6 +1016,18 @@ impl Host {
         while let Some(e) = self.node.poll_event() {
             if self.log {
                 eprintln!("asterism-host: {}", describe(&e));
+            }
+            if let Event::DtmfCommand {
+                leg: CONTROL_LEG,
+                digits,
+                result,
+            } = &e
+            {
+                if self.web_answer.as_ref().is_some_and(|(d, _)| d == digits) {
+                    if let Some((_, answer)) = self.web_answer.take() {
+                        let _ = answer.try_send(result.clone());
+                    }
+                }
             }
             if self.control.is_some() {
                 match &e {
@@ -1090,6 +1146,15 @@ impl Host {
             self.node.resolve_auth(now, t, d, &mut out);
         }
         self.drain_events();
+    }
+
+    /// Runs the web UI's link command, if one waits.
+    fn poll_web_links(&mut self) {
+        let Some((cmd, answer)) = self.web_links.as_ref().and_then(|rx| rx.try_recv().ok()) else {
+            return;
+        };
+        self.web_answer = Some((cmd.digits(), answer));
+        self.with_node(|n, now, out| n.run_command(now, CONTROL_LEG, cmd, out));
     }
 
     fn poll_control(&mut self) {
@@ -1217,6 +1282,7 @@ impl Host {
             }
             self.drain_events();
             self.poll_control();
+            self.poll_web_links();
             if let Some((shared, _)) = &self.webui {
                 if now.saturating_sub(self.last_snapshot_ms) >= 1000 {
                     self.last_snapshot_ms = now;
@@ -1283,6 +1349,18 @@ impl Host {
         }
         Ok(())
     }
+}
+
+/// Installs the codec plugins built in (cargo features): offered after
+/// μ-law, used only with peers that cannot do μ-law. ADPCM comes before
+/// GSM: better audio for less CPU, where a peer offers both.
+fn install_codecs<A: asterism_core::Auth>(node: &mut Node<A>) {
+    #[cfg(feature = "codec-adpcm")]
+    node.add_codec(Box::new(asterism_plugin_codec_adpcm::Adpcm));
+    #[cfg(feature = "codec-gsm")]
+    node.add_codec(Box::new(asterism_plugin_codec_gsm::Gsm));
+    #[cfg(not(any(feature = "codec-adpcm", feature = "codec-gsm")))]
+    let _ = node;
 }
 
 #[cfg(test)]

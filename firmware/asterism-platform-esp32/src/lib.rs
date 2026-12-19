@@ -21,7 +21,9 @@
 //! credentials.
 
 pub mod announce;
+pub mod codec;
 pub mod config;
+pub mod control;
 pub mod events;
 pub mod https;
 pub mod lookup;
@@ -73,6 +75,7 @@ pub struct Running {
     station: wifi::Station,
     lookup: Arc<DeviceLookup>,
     ip: Arc<Mutex<Option<Ipv4Addr>>>,
+    control: control::LinkControl,
 }
 
 /// Read-only handles on the running node's state, for a status display.
@@ -228,6 +231,20 @@ impl Running {
             ),
             None => info!("links: {table}, then DNS under {domain}; no link_allowlist"),
         }
+        if let Some(s) = &cfg.startup_link {
+            info!(
+                "links: startup link to node {}, {}",
+                s.node,
+                if s.role == asterism_core::LegRole::Transceive {
+                    "transceive"
+                } else {
+                    "monitor only"
+                }
+            );
+        }
+        if let Some(p) = cfg.startup_problem {
+            warn!("config: no startup link: {p}; fix it and re-run `provision`");
+        }
         // This node's public address as the registration server sees it,
         // for the same-NAT rule; set by the registration thread.
         let own_public = Arc::new(OwnPublicIp::new());
@@ -240,6 +257,7 @@ impl Running {
         }
         let (announcer, announce_line) = announce::setup(cfg);
         info!("{announce_line}");
+        let (control, commands) = control::LinkControl::new();
         node::spawn_thread(NodeSetup {
             config: NodeConfig {
                 node_number: node_number.clone(),
@@ -258,10 +276,13 @@ impl Running {
                 Some(asl_node_auth(cfg, &node_number, &lookup, &own_public))
             },
             command_policy,
-            config_problems: cfg.access.problems.len() as u32,
+            config_problems: cfg.access.problems.len() as u32
+                + u32::from(cfg.startup_problem.is_some()),
+            startup_link: cfg.startup_link.clone(),
             own_public: own_public.clone(),
             announcer,
             speaker: extras.speaker,
+            commands,
         })?;
 
         let registration = match cfg.node_password.as_deref() {
@@ -285,7 +306,13 @@ impl Running {
             station,
             lookup,
             ip,
+            control,
         })
+    }
+
+    /// Runs link commands on the node (for the web UI).
+    pub fn link_control(&self) -> control::LinkControl {
+        self.control.clone()
     }
 
     /// Handles for a status display.

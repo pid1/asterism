@@ -115,6 +115,61 @@ def test_tone_detection():
     assert iax2.tone_fraction(s, 1400) < 0.05
 
 
+# ADPCM vectors from ASL3's own codec (reference/asl3/adpcm-vectors.py; the
+# same values as crates/asterism-plugin-codec-adpcm/tests/asl3_vectors.rs).
+ASL3_ADPCM_TONE_FRAME = bytes.fromhex(
+    "0777de914319cc914309bc914319db924319db915219bd914219bc91432adb92"
+    "4319db915219bd914219bc91432adb924319db915219bd914309bc914319db92"
+    "4319db915219bd914219bc91432adb92"
+)
+ASL3_ADPCM_TONE_DECODED = [32, 512, 1520, 3712, 272, -5696, -8144, -5936,
+                           128, 5840, 8048, 6032, 512, -6160, -8848, -6400]
+
+
+def test_adpcm_matches_asl3_vectors():
+    tone = [0, 5657, 8000, 5657, 0, -5657, -8000, -5657]
+    assert iax2.ADPCM_STEPS[0] == 16 and iax2.ADPCM_STEPS[-1] == 1552
+    assert iax2.AdpcmState().encode(tone[i % 8] for i in range(160)) == ASL3_ADPCM_TONE_FRAME
+    assert iax2.AdpcmState().decode(ASL3_ADPCM_TONE_FRAME)[:16] == ASL3_ADPCM_TONE_DECODED
+
+
+def test_adpcm_round_trip_keeps_a_tone():
+    s = iax2.tone_samples(1000, 3200)
+    back = iax2.AdpcmState().decode(iax2.AdpcmState().encode(s))
+    assert abs(iax2.dominant_frequency(back[800:]) - 1000) <= 10
+    assert iax2.tone_fraction(back[800:], 1000) > 0.9
+
+
+# GSM vectors from ASL3's libgsm (reference/asl3/gsm-vectors.py; the same
+# values as crates/asterism-plugin-codec-gsm/tests/asl3_vectors.rs). The two
+# tone frames are also the first two ASL3 sent on an IAX2 call playing the
+# tone (capture asl3-gsm-1998-1999, wire check in its .vectors.txt).
+ASL3_GSM_TONE_FRAMES = bytes.fromhex(
+    "d47ce3e9625033f0f8b468ea5a0880b355badbaa05427b593a9bec43f8333d88de"
+    "d47ec3215ab0e20cd6329cdd90a117868797cde0a117858797cdf120ab0ea71785"
+)
+ASL3_GSM_TONE_DECODED_160 = [-784, 3896, 6320, 4872, 504, -4224, -6424, -4880,
+                             -552, 4032, 6296, 4848, 512, -4152, -6400, -4824]
+ASL3_GSM_RAND_FRAME = bytes.fromhex(
+    "d5233045cf1dc9de67312443d9f00f84674a8de225fca18149d4115584689be94a")
+ASL3_GSM_RAND_DECODED = [0, 0, 576, 576, 448, 1824, 1856, 1600, 624, 672, 856, 760,
+                         696, 120, 1432, 1680]
+
+
+def test_gsm_decoder_matches_asl3_vectors():
+    pcm = iax2.GsmDecoder().decode(ASL3_GSM_TONE_FRAMES)
+    assert len(pcm) == 320
+    assert pcm[160:176] == ASL3_GSM_TONE_DECODED_160
+    assert iax2.GsmDecoder().decode_frame(ASL3_GSM_RAND_FRAME)[:16] == ASL3_GSM_RAND_DECODED
+
+
+def test_gsm_decoder_refuses_frames_without_the_signature():
+    d = iax2.GsmDecoder()
+    assert d.decode_frame(b"\x0f" + ASL3_GSM_RAND_FRAME[1:]) == []
+    assert d.decode_frame(ASL3_GSM_RAND_FRAME[:32]) == []
+    assert iax2.gsm_unpack(ASL3_GSM_RAND_FRAME)[0][0] == 0x14  # 0x5 << 2 | 0b00
+
+
 def test_pcap_roundtrip(tmp_path):
     p = tmp_path / "x.pcap"
     w = PcapWriter(p)

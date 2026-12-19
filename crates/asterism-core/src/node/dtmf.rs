@@ -241,6 +241,8 @@ impl<A: Auth> Node<A> {
         out: &mut dyn Transmit,
     ) {
         let digits = cmd.digits();
+        // Once per command, not on each retry of its lookup.
+        let stopped = deadline_ms.is_none() && self.startup_command(now_ms, &cmd);
         let result = match &cmd {
             DtmfCommand::Status => {
                 self.announce_status(now_ms, leg);
@@ -257,6 +259,9 @@ impl<A: Auth> Node<A> {
             }
             DtmfCommand::Disconnect(node) => Some(match self.find_node_leg(node) {
                 Some(l) if self.disconnect(now_ms, l, out) => Ok(format!("disconnecting {node}")),
+                _ if stopped => Ok(format!(
+                    "{node} is not linked; startup link stopped until the next restart"
+                )),
                 _ => Err(format!("{node} is not linked")),
             }),
             DtmfCommand::Monitor(node) | DtmfCommand::Transceive(node) => {

@@ -56,6 +56,72 @@ waits until 4 s after boot before joining Wi-Fi. With that wait the
 console has stayed up after a chip reset, a software restart and a
 watchdog reset. Transmit power made no difference.
 
+### If the USB port is missing or dead
+
+After some restarts over USB, the port used to be missing, or there and
+silent, until the board was unplugged; the firmware itself ran normally.
+The bootloader and the firmware each start the same USB driver, and when the
+computer was still reading the device's description as the firmware took over,
+it never got the rest. The firmware now leaves the USB bus for 20 ms first, so
+the computer starts again (except after a software restart, which keeps the
+connection). A board running older firmware needs to be unplugged once.
+
+In a test that varies how long the bootloader keeps answering, about one
+restart in three lost the port without this change, and none of more than 450
+with it (2026-12-17, a second board, macOS).
+
+What remains, rarely: a serial tool that connects within about a second of a
+restart can fail with `Device not configured`, and twice in that test the port
+was there but silent. Both times the next try worked without unplugging.
+
+### If it restarts over and over
+
+After some flashes over USB, a MagTag used to restart about twice a second and
+never reach the network, until someone pressed Reset. The startup record
+below found why (2026-12-16, one board): ESP-IDF's brownout detector was
+stuck at "low" and restarted the chip as soon as it was armed, and that
+restart does not reset the detector. The supply was not low: swept through
+its eight levels during a loop, the detector read it as fine at the level in
+use, and the sweep freed it.
+
+It sticks during the watchdog reset that `esptool` ends with on this chip: read
+just before it, the detector says the supply is fine; in the bootloader right
+after, "low". Two boards have done it; these readings are from the second,
+where it stuck on 23 of 416 restarts. That reset sometimes clears the detector's setting and sometimes leaves it, and all
+23 were among those that left it. Turning the detector off before the reset
+does not help (10 of 201, against 13 of 215).
+
+The firmware now checks the detector before arming it, and if it already says
+"low", takes it through its levels once. With a supply that is really low it
+says so again, and the board restarts as ESP-IDF intends. The log has
+`startup record: the brownout detector was stuck at "low" and was freed`.
+In 12 flashes in a row with this change, the detector was stuck 5 times, was
+freed each time, and no start failed.
+
+If a board still restarts over and over, press Reset, or unplug it and plug
+it back in, but read the record first.
+
+Nothing the S2 prints before its USB console starts can be seen, so the
+firmware keeps a small startup record in memory that survives a restart
+(not a power cut or the Reset button). **Before you press Reset**, save what
+the bootloader prints about it:
+
+```sh
+monitor --seconds 10 --log magtag-restarts.log
+grep boot_report magtag-restarts.log
+```
+
+It names the step the last start died in (clocks, flash, PSRAM detection,
+mapping or test, system start), how many died in a row, the reset reason, and
+the panic or the function that restarted the chip, if one did. A start that
+succeeds after such failures logs the same as `startup record: ...`. Please add the lines to an issue.
+
+The record is kept by `firmware/asterism-magtag/idf`: a bootloader hook that
+prints it, and a component the linker puts in front of ESP-IDF's early
+startup calls. A network update does not replace the bootloader, so a board
+first flashed before this was added only has the log line until it is
+flashed over USB.
+
 ## Installing
 
 The MagTag ships with CircuitPython. **Back up first**: copy the
@@ -122,6 +188,12 @@ only, and once over the web UI's signed update) and provisioned with
 - **E-ink:** full refresh about 2.8 s. By eye through a laptop camera, the
   status screen reads the right way up: registered, the link with its
   direction and node number, the audience.
+- **E-ink partial refresh** (2026-12-17, issue #98): about 0.33 s, with a
+  waveform the driver loads into the IL0373's LUT registers. Seen by eye
+  to update the glass cleanly, with no lasting ghosting and a full
+  refresh after every 30 partials.
+- **Web UI QR code** (2026-12-18): scanned from the screen with a
+  phone camera, it opened the board's config page.
 - **Speaker:** a harness client called the node and sent 440, 554, 659 and
   880 Hz tones. The call completed with no watchdog resets (300 frames). A
   laptop microphone heard 554, 659 and 880 Hz in order, quietly. Later, a
@@ -137,6 +209,11 @@ only, and once over the web UI's signed update) and provisioned with
   headers kept as built) booted, and the settings in NVS survived it.
 - **Buttons:** A, B, C and D, pressed in person: mute, volume down, volume
   up and dark mode all worked.
+- **Startup record** (2026-12-16): a test build that aborted 40 starts in a
+  row in the PSRAM test was reported by the bootloader on every restart,
+  counting 1 to 40 with the step, the reset reason and the abort; the next
+  good start logged the same. Only aborts in that step were tried, not
+  crashes or hangs.
 - **Not yet checked:** the connect and disconnect CW heard in person (the
   laptop microphone could not pick it out of the room), a transceive link
   to a node of our own, a soak run.

@@ -44,6 +44,18 @@ pub enum UpdatePhase {
     },
 }
 
+/// What hardening a build has: all of it is opt-in, through `harden`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Hardening {
+    /// A normal build: no flash encryption, no Secure Boot.
+    #[default]
+    Off,
+    /// Flash encryption and encrypted settings; no Secure Boot.
+    FlashEncryption,
+    /// Flash encryption, encrypted settings and Secure Boot v2.
+    SecureBoot,
+}
+
 /// The update service's state, for the firmware page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateStatus {
@@ -57,6 +69,8 @@ pub struct UpdateStatus {
     pub key_id: String,
     /// That key is the public development key.
     pub development_key: bool,
+    /// What hardening the running build has (`harden`).
+    pub hardening: Hardening,
     /// The running image is new and its self-test has not passed yet.
     pub unconfirmed: bool,
     /// The current update.

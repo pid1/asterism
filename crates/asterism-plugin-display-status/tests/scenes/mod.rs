@@ -31,6 +31,7 @@ fn online(registration: Registration, legs: Vec<Leg>) -> Status {
         state: State::Online {
             registration,
             address: "192.0.2.10".into(),
+            web_ui: true,
             legs,
         },
     }
@@ -82,6 +83,7 @@ pub fn all() -> Vec<Scene> {
         state: State::Online {
             registration: Registration::Registered,
             address: "192.0.2.10".into(),
+            web_ui: true,
             legs: vec![
                 leg("1999", Mode::Transceive, false),
                 leg(
@@ -181,6 +183,28 @@ pub fn all() -> Vec<Scene> {
             last_heard: None,
         },
         Scene {
+            name: "bluetooth-setup",
+            caption: "A Bluetooth setup window is open: the name to look for",
+            status: Status {
+                callsign: Some("N0CALL".into()),
+                node_number: Some("123456".into()),
+                state: State::Bluetooth {
+                    name: "Asterism-1A2B".into(),
+                },
+            },
+            last_heard: None,
+        },
+        Scene {
+            name: "settings-saved",
+            caption: "Settings sent over Bluetooth are saved; the board restarts",
+            status: Status {
+                callsign: Some("N0CALL".into()),
+                node_number: Some("123456".into()),
+                state: State::Saved,
+            },
+            last_heard: None,
+        },
+        Scene {
             name: "no-callsign",
             caption: "No callsign configured, long address",
             status: Status {
@@ -189,6 +213,7 @@ pub fn all() -> Vec<Scene> {
                 state: State::Online {
                     registration: Registration::NotRegistered,
                     address: "198.51.100.255".into(),
+                    web_ui: true,
                     legs: vec![leg("1999", Mode::Monitor, false)],
                 },
             },

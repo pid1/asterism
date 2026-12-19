@@ -1,0 +1,17 @@
+# GSM vectors from ASL3's libgsm (FNV-1a 64 of the output): libgsm called directly,
+# and ASL3's `file convert` (codec_gsm), which must agree
+tone1k-enc  len=  4950 bytes     fnv1a64=0x4d4a0a99f95ac0d2  file-convert-equal=yes
+tone1k-dec  len= 48000 sln bytes fnv1a64=0xa43da6c126aa46d5  file-convert-equal=yes
+rich-enc    len=  6600 bytes     fnv1a64=0xc908d9b74aa3bc87  file-convert-equal=yes
+rich-dec    len= 64000 sln bytes fnv1a64=0x1628065c549d1152  file-convert-equal=yes
+levels-enc  len=  3300 bytes     fnv1a64=0x91be4481807de910  file-convert-equal=yes
+levels-dec  len= 32000 sln bytes fnv1a64=0x45615e3189bcae4c  file-convert-equal=yes
+rand-dec    len=320000 sln bytes fnv1a64=0x771ec022f1aeeca4  file-convert-equal=yes
+tone1k-enc first 2 frames: d47ce3e9625033f0f8b468ea5a0880b355badbaa05427b593a9bec43f8333d88de d47ec3215ab0e20cd6329cdd90a117868797cde0a117858797cdf120ab0ea71785
+tone1k-dec samples 160-175: [-784, 3896, 6320, 4872, 504, -4224, -6424, -4880, -552, 4032, 6296, 4848, 512, -4152, -6400, -4824]
+rand-dec first frame in: d5233045cf1dc9de67312443d9f00f84674a8de225fca18149d4115584689be94a
+rand-dec first 16 samples: [0, 0, 576, 576, 448, 1824, 1856, 1600, 624, 672, 856, 760, 696, 120, 1432, 1680]
+# wire check: GSM voice payloads per call in asl3-gsm-1998-1999.pcap, against `file convert` of asl3ref-tone1k (150 frames)
+call  6962:  500 payloads, sizes [33], tone frames not found
+call 10980:  300 payloads, sizes [33], all 150 tone frames in a row from payload 0
+call 10980: payloads 0 and 1: d47ce3e9625033f0f8b468ea5a0880b355badbaa05427b593a9bec43f8333d88de d47ec3215ab0e20cd6329cdd90a117868797cde0a117858797cdf120ab0ea71785

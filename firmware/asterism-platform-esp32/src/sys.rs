@@ -194,15 +194,25 @@ impl Heap {
 /// figures.
 pub const INTERNAL_DMA_RESERVE: usize = sys::CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL as usize;
 
-/// One log line with internal and PSRAM heap, including low-water marks.
-/// Internal total and "used at peak" are real SRAM figures: the DMA
-/// reserve ([`INTERNAL_DMA_RESERVE`]) is counted once.
+/// The CPU clock in MHz, read from the running chip (boards run at the
+/// chip's maximum, AGENTS.md rule 9).
+pub fn cpu_mhz() -> u32 {
+    // SAFETY: a ROM function with no arguments that reads the clock setting.
+    unsafe { sys::ets_get_cpu_frequency() }
+}
+
+/// One log line with the CPU clock and internal and PSRAM heap, including
+/// low-water marks. Internal total and "used at peak" are real SRAM
+/// figures: the DMA reserve ([`INTERNAL_DMA_RESERVE`]) is counted once.
+/// The clock is here because this line also reaches the log on boards
+/// whose USB console starts after the boot messages (the MagTag).
 pub fn log_heap(when: &str) {
     let i = Heap::internal();
     let p = Heap::psram();
     let total = i.total.saturating_sub(INTERNAL_DMA_RESERVE);
     log::info!(
-        "heap {when}: internal {} free / {} KiB, low-water {} KiB, used at peak {} KiB, largest block {} KiB; PSRAM {} free / {} KiB, low-water {} KiB",
+        "heap {when}: CPU {} MHz; internal {} free / {} KiB, low-water {} KiB, used at peak {} KiB, largest block {} KiB; PSRAM {} free / {} KiB, low-water {} KiB",
+        cpu_mhz(),
         i.free / 1024,
         total / 1024,
         i.min_free / 1024,

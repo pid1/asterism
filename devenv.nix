@@ -21,6 +21,10 @@ let
     if [ "$board" = magtag ]; then
       chip=esp32s2; flash_size=4mb; partitions=partitions-4mb.csv
       export MCU=esp32s2 ESP_IDF_SYS_ROOT_CRATE=asterism-magtag
+      # The bootloader half of the startup recorder: esp-idf-sys copies it
+      # into the ESP-IDF project it builds.
+      export ESP_IDF_GLOB_MAGTAG_BASE="${root}/firmware/asterism-magtag/idf"
+      export ESP_IDF_GLOB_MAGTAG_FILES="bootloader_components/**/*.*"
     fi
     target="xtensa-$chip-espidf"
   '';
@@ -91,10 +95,14 @@ in
       cd "${root}/firmware"
       cargo clippy --workspace --exclude asterism-magtag -- -D warnings
       cargo clippy -p asterism-e290 --features display -- -D warnings
+      # Test only: the codec timing hook (issue #19).
+      cargo clippy -p asterism-e290 --features codec-bench -- -D warnings
       # A build with no auth plugin (AUTH-00 on hardware, #8).
       cargo clippy -p asterism-esp32s3-generic --features no-auth -- -D warnings
       # The MagTag only builds for the ESP32-S2.
       MCU=esp32s2 ESP_IDF_SYS_ROOT_CRATE=asterism-magtag \
+        ESP_IDF_GLOB_MAGTAG_BASE="${root}/firmware/asterism-magtag/idf" \
+        ESP_IDF_GLOB_MAGTAG_FILES="bootloader_components/**/*.*" \
         cargo clippy -p asterism-magtag --target xtensa-esp32s2-espidf -- -D warnings
       echo "✓ firmware clippy passed"
     '';
@@ -269,12 +277,20 @@ in
     # board's output without restarting it; --reset restarts it through
     # espflash first. Ctrl+C quits. Not espflash monitor: on macOS it
     # restarts the ESP32-S3 into download mode.
-    # harden [plan|keys|build|simulate|apply|check-build] [--mode M]:
-    # opt-in flash encryption and encrypted settings. Reports only (a dry
-    # run) unless `apply --execute`, which asks for a typed confirmation
-    # before it burns eFuses. See docs/security.md, "Hardening".
+    # harden [plan|keys|build|simulate|apply|upgrade|check-build] [--mode M]
+    # [--secure-boot]: opt-in flash encryption and encrypted settings, and
+    # optionally Secure Boot v2. Reports only (a dry
+    # run) unless `apply --execute` or `upgrade --execute`, which ask for a
+    # typed confirmation before they burn eFuses. See docs/security.md,
+    # "Hardening".
     harden.exec = ''
       python "${root}/firmware/tools/harden.py" "$@"
+    '';
+
+    # nodectl <command>: controls a node over the network through its web UI
+    # (docs/agent-control.md). Plain Python, so it also runs without devenv.
+    nodectl.exec = ''
+      python "${root}/firmware/tools/nodectl.py" "$@"
     '';
 
     monitor.exec = ''
@@ -319,7 +335,8 @@ in
     echo "  build-phrases    build a phrase bank from your ASL3 node's sound files"
     echo "  flash-phrases    write (or --erase) the announcement phrase bank on the board"
     echo "  monitor          show the board's serial output, no restart (--reset: restart first)"
-    echo "  harden           opt-in flash encryption + encrypted settings (dry run unless told)"
+    echo "  nodectl          control a node over the network: status, monitor, unlink, settings"
+    echo "  harden           opt-in flash encryption, encrypted settings, Secure Boot (dry run unless told)"
     echo ""
     if ! rustup toolchain list 2>/dev/null | grep -q '^esp'; then
       echo "Firmware: run esp-setup once to install the Xtensa toolchain."

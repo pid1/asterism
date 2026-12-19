@@ -142,18 +142,59 @@ fn state(out: &mut String, class: &str, symbol: &str, word: &str) {
     );
 }
 
-/// The open status page.
-pub fn status_page(out: &mut String, c: &Chrome<'_>, v: &StatusView) {
+/// The open status page; for a logged-in admin, with link controls.
+/// `notice` is what the last link command did (`Err`: why it did nothing).
+pub fn status_page(
+    out: &mut String,
+    c: &Chrome<'_>,
+    v: &StatusView,
+    notice: Option<Result<&str, &str>>,
+) {
     page(out, c, true, |out| {
-        out.push_str("<h1>Status</h1><p id=\"live-note\" class=\"errors\" role=\"status\" hidden>\
+        out.push_str("<h1>Status</h1>");
+        match notice {
+            Some(Ok(m)) => {
+                out.push_str("<p class=\"notice\" role=\"status\"><span class=\"sym\" aria-hidden=\"true\">\u{2713}</span> The node says: ");
+                esc(out, m);
+                out.push_str(".</p>");
+            }
+            Some(Err(m)) => {
+                out.push_str("<p class=\"errors\" role=\"alert\"><span class=\"sym\" aria-hidden=\"true\">\u{2717}</span> Not done: ");
+                esc(out, m);
+                out.push_str(".</p>");
+            }
+            None => {}
+        }
+        // Locked while the password is the default; the banner says how to
+        // change it.
+        if let Some(csrf) = c.csrf.filter(|_| !c.default_password) {
+            link_form(out, csrf);
+        }
+        out.push_str("<p id=\"live-note\" class=\"errors\" role=\"status\" hidden>\
 <span class=\"sym\" aria-hidden=\"true\">\u{26a0}</span> Not updating: the node did not answer. This page will catch up when it does.</p>\
 <div id=\"live\" data-live=\"/status/live\">");
         status_fragment(out, v);
         out.push_str("</div>");
         if c.csrf.is_none() {
-            out.push_str("<p><a href=\"/login\">Log in</a> to change settings.</p>");
+            out.push_str("<p><a href=\"/login\">Log in</a> to link nodes and change settings.</p>");
         }
     });
+}
+
+/// The admin's link controls. Outside the part of the page that refreshes
+/// itself, so typing is never interrupted.
+fn link_form(out: &mut String, csrf: &str) {
+    out.push_str("<form class=\"card link-form\" method=\"post\" action=\"/links\" aria-labelledby=\"h-link\"><h2 id=\"h-link\">Link a node</h2>");
+    hidden_csrf(out, csrf);
+    out.push_str(
+        "<label for=\"node\">Node number</label>\
+<input type=\"text\" id=\"node\" name=\"node\" inputmode=\"numeric\" pattern=\"[0-9]{4,6}\" maxlength=\"6\" autocomplete=\"off\" required aria-describedby=\"link-help\">\
+<p class=\"help\" id=\"link-help\">Listen only (monitor) sends the other node nothing. Two-way (transceive) sends it what this node's callers say.</p>\
+<div class=\"actions\"><button type=\"submit\" name=\"action\" value=\"monitor\">Listen only</button>\
+<button type=\"submit\" class=\"secondary\" name=\"action\" value=\"transceive\">Two-way</button>\
+<button type=\"submit\" class=\"secondary\" name=\"action\" value=\"disconnect\">Disconnect</button>\
+<button type=\"submit\" class=\"secondary\" name=\"action\" value=\"disconnect-all\" formnovalidate>Disconnect all</button></div></form>",
+    );
 }
 
 /// The part of the status page that refreshes itself.
@@ -250,6 +291,20 @@ The node started without part of its configuration (an account or a node list it
             out.push_str("</span></li>");
         }
         out.push_str("</ul>");
+    }
+    if let Some(s) = &v.startup_link {
+        out.push_str("<p class=\"muted\">Startup link: ");
+        esc(out, &s.node);
+        out.push_str(if s.transceive {
+            ", transceive. "
+        } else {
+            ", monitor only. "
+        });
+        out.push_str(if s.stopped {
+            "Stopped until the next restart.</p>"
+        } else {
+            "The node links to it again if it is lost.</p>"
+        });
     }
     out.push_str("</section>");
 
@@ -674,6 +729,23 @@ pub fn firmware_page(
             esc(out, &s.board);
             out.push_str("</dd><dt>Accepts updates signed with key</dt><dd>");
             esc(out, &s.key_id);
+            out.push_str("</dd><dt>Hardening</dt><dd>");
+            match s.hardening {
+                crate::update::Hardening::Off => {
+                    state(out, "muted", "\u{2013}", "Off.");
+                    out.push_str(" No flash encryption, no Secure Boot: both are opt-in (<code>harden</code>, see the security docs).");
+                }
+                crate::update::Hardening::FlashEncryption => {
+                    state(out, "ok", "\u{2713}", "Flash encryption.");
+                    out.push_str(" Settings encrypted. Secure Boot off: it is opt-in (<code>harden --secure-boot</code>).");
+                }
+                crate::update::Hardening::SecureBoot => {
+                    state(out, "ok", "\u{2713}", "Flash encryption and Secure Boot.");
+                    out.push_str(
+                        " Settings encrypted; only firmware signed with the owner's key boots.",
+                    );
+                }
+            }
             out.push_str("</dd>");
         } else {
             out.push_str("<dt>Board</dt><dd>");

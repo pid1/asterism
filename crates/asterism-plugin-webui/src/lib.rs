@@ -42,6 +42,7 @@ pub mod assets;
 pub mod form;
 pub mod html;
 pub mod lan;
+pub mod links;
 pub mod password;
 pub mod session;
 pub mod settings;
@@ -205,6 +206,16 @@ pub trait Backend {
     /// Schedules a restart shortly after the response is sent. Only called
     /// when [`UiConfig::can_restart`] is set.
     fn restart(&mut self);
+    /// Runs a link command on the node and waits (a few seconds at most) for
+    /// what it says. `Ok` means the node accepted it: a new link is then
+    /// being set up, and the status shows when it is up. Only called for an
+    /// admin session, with the admin password changed from the default.
+    fn link_command(
+        &mut self,
+        _command: asterism_core::node::DtmfCommand,
+    ) -> Result<String, links::LinkError> {
+        Err(links::LinkError::Unsupported)
+    }
     /// How this platform computes PBKDF2 (the board: the SHA accelerator,
     /// in short slices that let other tasks run).
     fn kdf(&self) -> &dyn password::Kdf {
@@ -394,8 +405,20 @@ impl WebUi {
                 let csrf = session.as_ref().map(|s| token_hex(&s.csrf));
                 let mut c = self.chrome("Status", Nav::Status);
                 c.csrf = csrf.as_deref();
-                html::status_page(&mut out, &c, &view);
+                html::status_page(&mut out, &c, &view, None);
                 html_response(200, out)
+            }
+            (Method::Get, "/status.json") => {
+                let view = backend.status();
+                json_response(
+                    200,
+                    view.to_json(
+                        self.cfg.board,
+                        self.cfg.version,
+                        self.is_default_password(),
+                        self.restart_needed,
+                    ),
+                )
             }
             (Method::Get, "/status/live") => {
                 let view = backend.status();
@@ -413,8 +436,9 @@ impl WebUi {
                 "/settings" | "/password" | "/firmware" | "/firmware/live" | "/firmware/fetch"
                 | "/firmware/auto" | "/firmware/restart" | "/firmware/upload" | "/config.json"
                 | "/config/import" | "/restart" | "/logout" | "/accounts" | "/accounts/add"
-                | "/accounts/command" | "/accounts/revoke",
+                | "/accounts/command" | "/accounts/revoke" | "/links",
             ) => self.route_admin(req, path, session, backend, now),
+            (Method::Post, "/links.json") => self.links_json(req, session, backend),
             (Method::Get, _) => self.message(
                 404,
                 session.as_ref(),
@@ -713,6 +737,16 @@ impl WebUi {
                 self.restart_needed = false;
                 html_response(200, out)
             }
+            (Method::Post, "/links", Some(form)) => {
+                let (status, notice) = self.run_link(&form, backend);
+                let view = backend.status();
+                let mut out = self.buffer();
+                let mut c = self.chrome("Status", Nav::Status);
+                c.csrf = Some(&csrf);
+                let notice = notice.as_ref().map(String::as_str).map_err(String::as_str);
+                html::status_page(&mut out, &c, &view, Some(notice));
+                html_response(status, out)
+            }
             (Method::Post, "/logout", Some(_)) => {
                 self.sessions.remove(&s.id);
                 let mut r = redirect("/");
@@ -821,6 +855,60 @@ impl WebUi {
                 Some(("/", "Go to the status page")),
             ),
         }
+    }
+
+    /// Runs the link command in `form`: the HTTP status and what to say.
+    /// Locked, like firmware updates, until the admin password is changed:
+    /// the default is the same on every board, and a link can put someone
+    /// on the air at the other end.
+    fn run_link(
+        &mut self,
+        form: &Form,
+        backend: &mut dyn Backend,
+    ) -> (u16, Result<String, String>) {
+        if !matches!(self.admin, Admin::Set(_)) {
+            return (
+                403,
+                Err(
+                    "change the admin password first; links stay locked while it is the default"
+                        .into(),
+                ),
+            );
+        }
+        let command = match links::parse(form) {
+            Ok(c) => c,
+            Err(m) => return (400, Err(m.into())),
+        };
+        match backend.link_command(command) {
+            Ok(m) => (200, Ok(m)),
+            Err(e) => (e.status(), Err(e.message().into())),
+        }
+    }
+
+    /// `POST /links.json`: the status page's link form for programs. The
+    /// same session and CSRF token, answered in JSON (`ok`, `message`).
+    fn links_json(
+        &mut self,
+        req: &Request<'_>,
+        session: Option<SessionRef>,
+        backend: &mut dyn Backend,
+    ) -> Response {
+        let Some(s) = session else {
+            return result_json(403, Err("log in first"));
+        };
+        let form = Form::parse(req.body);
+        if !csrf_ok(&s.csrf, form.get("csrf")) {
+            self.stats.csrf_refused = self.stats.csrf_refused.saturating_add(1);
+            return result_json(
+                403,
+                Err("the csrf token is missing or from another session"),
+            );
+        }
+        let (status, r) = self.run_link(&form, backend);
+        result_json(
+            status,
+            r.as_ref().map(String::as_str).map_err(String::as_str),
+        )
     }
 
     fn settings_response(
@@ -1304,6 +1392,29 @@ fn upload_json(
     };
     secure(&mut r);
     r
+}
+
+fn json_response(status: u16, body: String) -> Response {
+    Response {
+        status,
+        content_type: "application/json",
+        headers: Vec::new(),
+        body: Body::Text(body),
+    }
+}
+
+fn result_json(status: u16, r: Result<&str, &str>) -> Response {
+    use asterism_plugin_reg_asl_http::json::write_string;
+    let (ok, message) = match r {
+        Ok(m) => (true, m),
+        Err(m) => (false, m),
+    };
+    let mut b = String::with_capacity(96);
+    b.push_str(if ok { "{\"ok\":true" } else { "{\"ok\":false" });
+    b.push_str(",\"message\":");
+    write_string(&mut b, message);
+    b.push_str("}\n");
+    json_response(status, b)
 }
 
 fn plain(status: u16, text: &str) -> Response {

@@ -583,6 +583,35 @@ fn two_hosts_link_with_asl_node_auth() {
     assert!(sa.legs[0].remote_links.is_empty());
 }
 
+/// The startup link over real sockets: placed without a command, listen
+/// only by default, and placed again after the other node restarts.
+#[test]
+fn the_startup_link_comes_back_after_the_other_node_restarts() {
+    let (pa, pb) = (free_port(), free_port());
+    let a_toml = format!(
+        "node = 1997\nport = {pa}\nstartup_link = \"1998\"\n[nodes]\n1998 = \"127.0.0.1:{pb}\"\n"
+    );
+    let b_toml = format!(
+        "node = 1998\nport = {pb}\nauth = \"asl-node\"\n[nodes]\n1997 = \"127.0.0.1:{pa}\"\n"
+    );
+    let (a, _ctl_a) = start_host(&a_toml);
+    let (b, ctl_b) = start_host(&b_toml);
+    std::thread::sleep(Duration::from_secs(7));
+    // The other side drops it, then is a new node at the same address.
+    ctl_b.send("disconnect-all".into()).unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    let sb = finish(b);
+    assert!(sb.legs.is_empty(), "it was up and was dropped: {sb:?}");
+    assert!(sb.counters.tokens_issued >= 1, "{sb:?}");
+    let (b, _ctl_b) = start_host(&b_toml);
+    std::thread::sleep(Duration::from_secs(17));
+    let (sa, sb) = (finish(a), finish(b));
+    assert_eq!(sb.legs.len(), 1, "{sb:?}");
+    assert_eq!(sb.legs[0].id, "1997");
+    assert_eq!(sa.legs.len(), 1, "{sa:?}");
+    assert!(sa.legs[0].outbound && !sa.legs[0].mode.send, "{sa:?}");
+}
+
 /// The target's table says 1997 lives elsewhere: the link is refused.
 #[test]
 fn source_ip_mismatch_is_refused() {

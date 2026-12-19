@@ -164,6 +164,10 @@ pub const FIELDS: &[Field] = &[
         "Shown on the status screen of boards that have one."),
     field!("link_allowlist", "link_allow", Kind::Text, false, Links, "Link allowlist",
         "Comma-separated node numbers. When set, only these nodes may link, in either direction. Empty: any node."),
+    field!("startup_link", "startup_link", Kind::Text, false, Links, "Startup link",
+        "One node number. The node links to it after it starts, and again whenever that link is lost. Disconnecting it stops that until the next restart. Empty: none."),
+    field!("startup_link_mode", "startup_mode", Kind::Choice(&["monitor", "transceive"]), false, Links, "Startup link mode",
+        "Monitor: listen only. Transceive: callers here are heard there. Empty: monitor."),
     field!("inbound_allow", "in_allow", Kind::Text, false, Links, "Inbound allow list",
         "Comma-separated node numbers. When set, only these nodes may link in. Empty: any node that passes the other checks."),
     field!("inbound_deny", "in_deny", Kind::Text, false, Links, "Inbound deny list",
@@ -420,6 +424,26 @@ pub fn validate(s: &Settings) -> Vec<Problem> {
                 });
             }
         }
+    }
+    let allowlist = s
+        .text("link_allowlist")
+        .map(asterism_device_config::parse_node_list);
+    if let Err(p) = asterism_device_config::StartupLink::check(
+        s.text("startup_link"),
+        s.text("startup_link_mode"),
+        s.text("node_number"),
+        allowlist.as_deref(),
+    ) {
+        use asterism_device_config::StartupLinkProblem as P;
+        out.push(problem(
+            p.setting(),
+            match p {
+                P::BadNode => "The startup link must be one node number.",
+                P::OwnNode => "The startup link is this node's own number.",
+                P::NotAllowed => "The startup link is not on the link allowlist.",
+                P::BadMode => "The startup link mode must be monitor or transceive.",
+            },
+        ));
     }
     if let Some(m) = s.text("announce_mode") {
         if asterism_core::announce::Audience::parse(m).is_none() {
@@ -928,6 +952,41 @@ mod tests {
             import(&u.next, &text).unwrap().writes,
             alloc::vec::Vec::new()
         );
+    }
+
+    #[test]
+    fn the_startup_link_is_checked_like_the_device_does() {
+        let with = |pairs: &[(&'static str, &'static str)]| {
+            let mut f = base_form();
+            f.extend_from_slice(pairs);
+            from_form(&example(), &form(&f))
+        };
+        let u = with(&[
+            ("startup_link", "654321"),
+            ("startup_link_mode", "transceive"),
+        ])
+        .unwrap();
+        assert!(u
+            .writes
+            .contains(&Write::Str("startup_link", "654321".into())));
+        assert!(u
+            .writes
+            .contains(&Write::Str("startup_mode", "transceive".into())));
+        for (pairs, field) in [
+            (&[("startup_link", "65x")][..], "startup_link"),
+            (&[("startup_link", "123456")], "startup_link"),
+            (
+                &[("startup_link", "654321"), ("link_allowlist", "1999")],
+                "startup_link",
+            ),
+            (
+                &[("startup_link", "654321"), ("startup_link_mode", "both")],
+                "startup_link_mode",
+            ),
+        ] {
+            let r = with(pairs).unwrap_err();
+            assert!(r.problems.iter().any(|p| p.field == field), "{pairs:?}");
+        }
     }
 
     #[test]

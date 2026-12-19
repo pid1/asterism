@@ -55,6 +55,7 @@ fn main() -> anyhow::Result<()> {
             board: board::NAME,
             button: button.map(|b| -> ButtonReader { Box::new(move || b.is_low()) }),
             passkey: None,
+            saved: None,
             caps: BoardCaps {
                 gpio_settings: true,
             },
@@ -97,17 +98,12 @@ fn main() -> anyhow::Result<()> {
     });
     // The LAN web UI (asterism-plugin-webui-esp32; `webui` setting, on by
     // default). If it cannot start, the node runs on without it.
-    let _webui = asterism_plugin_webui_esp32::start(
-        &nvs,
-        &cfg,
-        running.status_feed(),
-        board::NAME,
-        Some(ota.clone()),
-    )
-    .unwrap_or_else(|e| {
-        error!("webui: not started: {e:#}");
-        None
-    });
+    let _webui =
+        asterism_plugin_webui_esp32::start(&nvs, &cfg, &running, board::NAME, Some(ota.clone()))
+            .unwrap_or_else(|e| {
+                error!("webui: not started: {e:#}");
+                None
+            });
     running.service(move || {
         if let Some(led) = led.as_mut() {
             let _ = led.toggle();

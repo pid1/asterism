@@ -108,6 +108,8 @@ KEYS: dict[str, tuple[str, str, bool]] = {
     "test_client_secret": ("test_secret", "string", True),
     "test_may_command": ("test_may_cmd", "u8", False),
     "link_allowlist": ("link_allow", "string", False),
+    "startup_link": ("startup_link", "string", False),
+    "startup_link_mode": ("startup_mode", "string", False),
     "inbound_allow": ("in_allow", "string", False),
     "inbound_deny": ("in_deny", "string", False),
     "echo_test": ("echo_test", "u8", False),
@@ -128,6 +130,8 @@ KEYS: dict[str, tuple[str, str, bool]] = {
     "ble_boot_window": ("ble_boot_window", "u8", False),
     # Speaker volume, 0 to 100, on boards with a speaker (Nanit, MagTag).
     "volume": ("volume", "u8", False),
+    # Lamp brightness, 0 (off) to 7 (full), on the Nanit.
+    "brightness": ("brightness", "u8", False),
 }
 # The web UI's admin password. `web_admin_password` in secrets.toml is never
 # written as text: provision stores the same salted record the firmware's web
@@ -774,6 +778,16 @@ def validate(values: dict[str, str]) -> list[str]:
             nodes = split_list(values[k])
             if not nodes or not all(n.isascii() and n.isdigit() and 1 <= len(n) <= 10 for n in nodes):
                 errs.append(f"{k} must be comma-separated node numbers")
+    if "startup_link" in values:
+        s = values["startup_link"].strip()
+        if not (s.isascii() and s.isdigit() and 1 <= len(s) <= 10):
+            errs.append("startup_link must be one node number")
+        elif s == node:
+            errs.append("startup_link is this node's own number")
+        elif "link_allowlist" in values and s not in split_list(values["link_allowlist"]):
+            errs.append("startup_link is not in link_allowlist")
+    if "startup_link_mode" in values and values["startup_link_mode"] not in ("monitor", "transceive"):
+        errs.append("startup_link_mode must be monitor or transceive")
     if "ota_url" in values:
         u = values["ota_url"].strip()
         if not (u.startswith("http://") or u.startswith("https://")) or len(u) > 500 or " " in u:
@@ -794,6 +808,10 @@ def validate(values: dict[str, str]) -> list[str]:
         v = values["volume"].strip()
         if not (v.isascii() and v.isdigit() and int(v) <= 100):
             errs.append("volume must be 0 to 100")
+    if "brightness" in values:
+        v = values["brightness"].strip()
+        if not (v.isascii() and v.isdigit() and int(v) <= 7):
+            errs.append("brightness must be 0 to 7")
     if "announce_mode" in values and values["announce_mode"] not in ("local", "all"):
         errs.append("announce_mode must be local or all")
     for k in BOOL_KEYS:
@@ -1078,7 +1096,8 @@ def pick_flasher(choice: str) -> str:
     )
 
 
-def flash_image(image: Path, offset: int, port: str | None, flasher: str, no_stub: bool = False) -> None:
+def flash_image(image: Path, offset: int, port: str | None, flasher: str, no_stub: bool = False,
+                nvs_encrypted: bool = False) -> None:
     # A hardened board in release mode is in Secure Download Mode, which
     # takes flash writes from the ROM loader only (no stub).
     if flasher == "esptool":
@@ -1087,7 +1106,15 @@ def flash_image(image: Path, offset: int, port: str | None, flasher: str, no_stu
             cmd += ["--port", port]
         if no_stub:
             cmd += ["--no-stub"]
-        cmd += ["write-flash", hex(offset), str(image)]
+        cmd += ["write-flash"]
+        if nvs_encrypted:
+            # esptool refuses a plaintext write to a board with flash
+            # encryption and Secure Download Mode on unless forced. The NVS
+            # partition is not flash-encrypted by design: this image is
+            # already encrypted with the board's NVS keys (nvs_flash_init's
+            # own XTS scheme), so writing it as it is is right.
+            cmd += ["--force"]
+        cmd += [hex(offset), str(image)]
     else:
         cmd = ["espflash", "write-bin", "--non-interactive"]
         if port:
@@ -1209,6 +1236,13 @@ def main() -> int:
         if "node_password" not in values:
             print("provision: no node_password: the node will run unregistered (LAN only)")
         flasher = None if args.no_flash else pick_flasher(args.flasher)
+        if flasher == "espflash" and args.flasher == "auto" and nvs_key is not None:
+            # A hardened board in release mode is in Secure Download Mode,
+            # where espflash cannot connect (it reads registers); esptool can.
+            try:
+                flasher = pick_flasher("esptool")
+            except ProvisionError:
+                pass
         if ADMIN_KEY in values:
             print("provision: web UI admin password: set from the secrets file (stored as a salted hash)")
         with tempfile.TemporaryDirectory(prefix="asterism-nvs-") as tmp:
@@ -1270,7 +1304,8 @@ def main() -> int:
                 return 0
             assert flasher is not None
             print(f"provision: writing NVS image ({size // 1024} KiB) at {offset:#x} with {flasher}")
-            flash_image(image, offset, args.port, flasher, no_stub=nvs_key is not None)
+            flash_image(image, offset, args.port, flasher, no_stub=nvs_key is not None,
+                        nvs_encrypted=nvs_key is not None)
         if nvs_key is None:
             print("provision: done. NVS is not encrypted: anyone with the board can read these values.")
         else:

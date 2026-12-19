@@ -101,8 +101,9 @@ bytes (the manifest):
 
 1. it is an Asterism update manifest and is well formed;
 2. it names this board (`esp32s3-generic`, `e290`, `nanit` or `magtag`;
-   hardened builds, planned in draft PR #75, add `-hardened` ids, and a
-   hardened board and a normal one never take each other's images);
+   [hardened](security.md#hardening) builds add `-hardened`, and those with
+   [Secure Boot](security.md#secure-boot-v2) `-hardened-sb`; boards of two
+   kinds never take each other's images);
 3. the image fits the slot;
 4. the manifest is signed with the key the **running** firmware was built
    with (unless an admin used the override);
@@ -119,7 +120,8 @@ image inside it is version 0.1.0"; `asterism-ota-tool sign` refuses to make
 such a package); it must not run past the size in the manifest; and at the
 end its SHA-256 must equal
 the manifest's. ESP-IDF then checks the image itself (segments, checksum,
-its own appended hash). Only after all of that is the new slot marked as
+its own appended hash, and on a Secure Boot board its Secure Boot
+signature: [below](#secure-boot-boards)). Only after all of that is the new slot marked as
 the one to boot. Any failure leaves the running firmware as it was.
 
 The board never holds the image in RAM: it hashes and writes it in 4 KB
@@ -259,7 +261,8 @@ one public key compiled in, and accepts only packages signed with it.
 
 This is a check the firmware makes before it switches slots. It is **not**
 Secure Boot: it burns no eFuses, and someone with the board and a USB
-cable can still flash anything (see [Security](security.md)).
+cable can still flash anything (see [Security](security.md)), unless the
+board was hardened with Secure Boot ([below](#secure-boot-boards)).
 
 | Build | Key compiled in | Who can sign updates it accepts |
 |---|---|---|
@@ -304,10 +307,53 @@ cargo run -p asterism-ota-tool -- verify --public ~/asterism-ota.pub.pem \
 `--slot-size N` overrides the slot size on all three, for a board with
 another partition table.
 
+### Secure Boot boards
+
+A board hardened with `harden ... --secure-boot` (board id
+`<board>-hardened-sb`; [Security](security.md#secure-boot-v2)) runs only
+images signed with its owner's Secure Boot key, so its updates are signed
+twice:
+
+1. `harden build --secure-boot` signs the app image with your Secure Boot
+   key (RSA-3072, `espsecure sign_data --version 2`): the result is
+   `firmware/target/hardened-<mode>-secureboot/xtensa-<chip>-espidf/release/<crate>-signed.bin`.
+2. `asterism-ota-tool sign` signs the manifest with your Ed25519 update
+   key, over that signed image's SHA-256. For a `-hardened-sb` board it
+   needs `--secure-boot-digest` and refuses an image without a valid Secure
+   Boot signature by that key, or one not padded the way `harden build`
+   pads it:
+
+```sh
+cargo run -p asterism-ota-tool -- sign --key ~/asterism-ota.pem --board e290-hardened-sb \
+    --version 0.2.0 --secure-boot-digest firmware/hardening.local/secure-boot-key-digest.bin \
+    --image firmware/target/hardened-release-secureboot/xtensa-esp32s3-espidf/release/asterism-e290-signed.bin \
+    --manifest out.manifest --package asterism-e290-hardened-sb-ota.bin
+cargo run -p asterism-ota-tool -- verify --public ~/asterism-ota.pub.pem --board e290-hardened-sb \
+    --running 0.1.0 --secure-boot-digest firmware/hardening.local/secure-boot-key-digest.bin \
+    --package asterism-e290-hardened-sb-ota.bin
+```
+
+On the board the Ed25519 checks above run first, as on every board; then,
+when the image has been written, ESP-IDF (`esp_ota_end`) checks its Secure
+Boot signature against the key digest in the board's eFuses and refuses it
+before the slot can be selected. An image signed only with your update key,
+or a package made with the override, therefore cannot install on a Secure
+Boot board either. `verify` with `--secure-boot-digest` makes that check
+on your computer (`asterism_plugin_ota::secure_boot`, the same RSA-PSS
+check, tested against images signed by `espsecure`). `body` and `attach`
+take `--secure-boot-digest` too.
+
+An update never replaces the bootloader: it stays the one `harden apply`
+flashed. **Not verified on hardware:** no Secure Boot board exists yet, so
+no update has been installed on one.
+
 ## The web UI's Firmware page
 
 Logged in, with the admin password changed, the page shows the running
-version and app slot, the update in progress (it refreshes itself), and
+version and app slot, the board's **hardening** (*Off*; *Flash
+encryption*, with Secure Boot named as off and opt-in; or *Flash
+encryption and Secure Boot*: hardening is never on by default, so the page
+says when it is not), the update in progress (it refreshes itself), and
 says plainly that an update starts only when no call or link is up and
 that the node takes no new calls or links until it ends (an update not
 finished within 15 minutes is abandoned, and the page shows that as a

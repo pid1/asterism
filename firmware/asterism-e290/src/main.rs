@@ -44,6 +44,8 @@ fn main() -> anyhow::Result<()> {
     // First: notes whether this image is a new, unconfirmed update.
     let boot = BootCheck::start();
     sysinfo::log_boot_report();
+    #[cfg(feature = "codec-bench")]
+    asterism_platform_esp32::codec::bench();
 
     let peripherals = Peripherals::take()?;
     #[cfg(feature = "display")]
@@ -70,12 +72,14 @@ fn main() -> anyhow::Result<()> {
             board: board::NAME,
             button: Some(Box::new(move || button.is_low())),
             passkey: screen.passkey_sink(),
+            saved: screen.saved_sink(),
             caps: BoardCaps::default(),
         },
         nvs.clone(),
         &sys_loop,
         cfg.check().is_ok(),
     )?;
+    screen.attach_window(onboard.window_flag(), onboard.advertised_name());
     if let Err(problem) = cfg.check() {
         // A board that cannot run has a Bluetooth setup window open.
         let why = format!("{problem}; or set up over Bluetooth (setup window open)");
@@ -113,18 +117,13 @@ fn main() -> anyhow::Result<()> {
     });
     // The LAN web UI (asterism-plugin-webui-esp32; `webui` setting, on by
     // default). If it cannot start, the node runs on without it.
-    let _webui = asterism_plugin_webui_esp32::start(
-        &nvs,
-        &cfg,
-        running.status_feed(),
-        board::NAME,
-        Some(ota.clone()),
-    )
-    .unwrap_or_else(|e| {
-        error!("webui: not started: {e:#}");
-        None
-    });
-    let mut show_status = screen.each_second(&cfg, running.status_feed());
+    let _webui =
+        asterism_plugin_webui_esp32::start(&nvs, &cfg, &running, board::NAME, Some(ota.clone()))
+            .unwrap_or_else(|e| {
+                error!("webui: not started: {e:#}");
+                None
+            });
+    let mut show_status = screen.each_second(&cfg, running.status_feed(), _webui.is_some());
     running.service(move || {
         let _ = led.toggle();
         show_status();

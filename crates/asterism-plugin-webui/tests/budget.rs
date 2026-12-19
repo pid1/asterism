@@ -29,7 +29,7 @@ fn assets_and_pages_fit_the_budget() {
     s.set("node_number", Value::Text("123456".into()));
     let mut pages = Vec::new();
     let mut p = String::new();
-    html::status_page(&mut p, &chrome(None), &StatusView::default());
+    html::status_page(&mut p, &chrome(None), &StatusView::default(), None);
     pages.push(("status", p.len()));
     let mut p = String::new();
     html::login_page(&mut p, &chrome(None), csrf, None);
@@ -55,6 +55,7 @@ fn assets_and_pages_fit_the_budget() {
         board: "esp32s3-generic".into(),
         key_id: "0123456789abcdef".into(),
         development_key: true,
+        hardening: asterism_plugin_webui::update::Hardening::SecureBoot,
         unconfirmed: false,
         phase: UpdatePhase::Installed {
             version: Some("0.2.0".into()),

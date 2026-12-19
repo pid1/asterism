@@ -13,6 +13,6 @@ name = "asterism-ota-tool"
 path = "src/main.rs"
 
 [dependencies]
-asterism-plugin-ota = { path = "../asterism-plugin-ota", features = ["sign"] }
+asterism-plugin-ota = { path = "../asterism-plugin-ota", features = ["sign", "secure-boot"] }
 getrandom = "0.4"
 sha2 = "0.11"

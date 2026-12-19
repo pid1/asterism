@@ -34,7 +34,7 @@ with an MD5 client (TOK-02, CLI-01, HAR-CALL-01) and against one with
 `auth = "none"` (TOK-02, AUTH-00), then `test_clients.py` with its own
 `asterism-host`s holding several client accounts (CLI-03, AUTH-01, on
 `ASL3_DUT_PORT` + 4), and last `test_webui.py` against an `asterism-host`
-with the web UI on (WEB-01 to WEB-03). Give mode names (`links`,
+with the web UI on (WEB-01 to WEB-04). Give mode names (`links`,
 `registration`, `md5`, `none`, `clients`, `webui`) to run only those; all
 but `links` run without the VM. Unlike a plain
 `conformance` run, a scenario that skips fails it, except AUTH-00 in the MD5
@@ -96,9 +96,11 @@ here. "VM" marks scenarios that need the ASL3 reference peer. Status is
 | TXT-01 | Link list and keyed TEXT messages | The DUT's link text matches the commanding side of the ASL3 capture; ASL3's telemetry and link list are parsed | yes | Implemented |
 | ANN-01 | A client sends `*70` (announcements on, no phrase bank) | The client receives the announcement as audio (tones and CW); the status event is still emitted; a second client on the DUT receives no audio (audience `local`) | | Implemented |
 | ANN-02 | A node links in to a DUT with a client, then hangs up | The client hears the link come up and go down; the linked node receives no announcement audio but still gets its link-list TEXT (audience `local`); with audience `all` the node hears it too | | Implemented |
+| COD-01 | ASL3 limited to ADPCM (iax.conf in the VM only, restored afterwards) links to the DUT, then the DUT to it | Both calls use format 0x20 (80-byte payloads); the DUT's own NEW still names μ-law as FORMAT, with CAPABILITY μ-law + ADPCM (+ GSM); a 1 kHz tone played on 1998 reaches a μ-law client on the DUT as 1 kHz (over 80 % of its energy), and the client's tone reaches ASL3 as 1 kHz ADPCM (decoded from the DUT's pcap) | yes | Implemented |
+| COD-02 | ASL3 limited to GSM (iax.conf in the VM only, restored afterwards) links to the DUT, then the DUT to it | As COD-01 with format 0x2 (33-byte payloads): the DUT's own NEW names μ-law as FORMAT, with CAPABILITY μ-law + ADPCM + GSM; a 1 kHz tone each way (the client's tone decoded from the DUT's pcap with the harness's bit-exact GSM decoder, `iax2.GsmDecoder`) | yes | Implemented |
 | BR-01 | Three legs: a client and ASL3 nodes 1998 and 1999 | Each leg hears the other two and not itself | yes | Implemented |
 | BR-02 | Ninth leg when the cap is 8 | REJECTed cleanly after authentication (cause 34) | | Implemented |
-| BR-03 | Load: every leg talking at once for 10 minutes (`scenarios/test_load.py`, run with `ASTERISM_BR03=1`; `ASTERISM_BR03_LEGS`, `ASTERISM_BR03_SECONDS`) | Every leg stays up, receives at least 99 % of its frames with no gap over 100 ms, PINGs are answered and HANGUPs acknowledged; the DUT's tick timing is read from its log. On a Nanit over Wi-Fi: 5 talkers run 10 minutes (one 160 ms gap); 7 saturate its Wi-Fi (#103) | | Implemented |
+| BR-03 | Load: every leg talking at once for 10 minutes (`scenarios/test_load.py`, run with `ASTERISM_BR03=1`; `ASTERISM_BR03_LEGS`, `ASTERISM_BR03_SECONDS`) | Every leg stays up, receives at least 99 % of its frames with no gap over 100 ms, PINGs are answered and HANGUPs acknowledged; the DUT's tick timing is read from its log. On a Nanit over Wi-Fi (2026-12-12): 5 talkers run 10 minutes (one 160 ms gap); 7 saturated its Wi-Fi (#103). On an E290 (2026-12-18), after Wi-Fi's hot paths moved back to IRAM and its buffers rose to 16: 8 talkers pass, 10 minutes | | Implemented |
 | REL-01 | 5 % random loss and up to 50 ms jitter on full frames | Retransmits succeed with no desync: 60 PING/LAGRQ exchanges all answered, nothing left unacknowledged | | Implemented |
 | REL-02 | Timestamp wrap on mini frames | Wrap at 65 536 ms in both directions with no audio gap over 40 ms (about 70 s) | | Implemented |
 | REG-01 | HTTP registration succeeds and refreshes | Request body matches the registration contract; the next registration comes `refresh` seconds later (16 s, then a `refresh` of 2 raised to the 15 s minimum), against the local registration mock, never the public service | | Implemented |
@@ -110,6 +112,7 @@ here. "VM" marks scenarios that need the ASL3 reference peer. Status is
 | WEB-01 | Web UI on a managed `asterism-host` (`[webui]`): status page open, admin pages behind login | Status 200 with the default-password warning; settings redirect to login; gzipped assets; a public DNS name in `Host` refused | | Implemented |
 | WEB-02 | Web UI login, CSRF and secrets | Login refused without its CSRF token and with a wrong password; a settings POST refused without the session's CSRF token or from another Origin; a saved secret shows only as Set and never appears in a response or the export | | Implemented |
 | WEB-03 | Web UI default-password gate | The firmware page refuses updates while the password is the default; after a change the gate opens and the old password no longer logs in | | Implemented |
+| WEB-04 | Link control over the web UI with `nodectl`, between two managed hosts | Refused without a password, with a wrong one and with the default one; then listen-only, two-way, unlink and unlink all take effect and the far node sees the link; an unknown node and a bad setting are refused with the reason; no secret on a command line, in output or sent to a public address | | Implemented |
 | FUZZ-01 | Frame parser fuzzing, time-boxed | No panics | | Implemented: `parse_frame`, `parse_ies` and `dns_wire` run 3 minutes each on every pull request and 30 minutes weekly (`.github/workflows/fuzz.yml`, `fuzz` command); a crash fails the job and uploads the reproducer. See [Development](development.md#fuzzing) |
 | HAR-CALL-01 | Harness smoke test: client call | Connect, 2 s tone, PING/LAGRQ answered, clean HANGUP (skips with `ASTERISM_DUT_AUTH=none` or no credentials) | | Implemented |
 
@@ -175,7 +178,7 @@ pcap (`details.dut_pcaps`).
 
 | Folder | What |
 |---|---|
-| `conformance/captures/asl3/` | ASL3 talking to itself and to clients: the ground truth for app_rpt behaviour |
+| `conformance/captures/asl3/` | ASL3 talking to itself and to clients: the ground truth for app_rpt behaviour. `asl3-adpcm-1998-1999.*` is ASL3 limited to ADPCM, with known-answer vectors from its own codec (`.vectors.txt`; see reference/asl3/FINDINGS.md, "ADPCM"); `asl3-gsm-1998-1999.*` the same for GSM, plus a check that the payloads on the wire equal its codec's output ("GSM") |
 | `conformance/captures/asterism-dut/` | Asterism (node 1997) linked with ASL3 1998/1999: outbound transceive link, idle cadence, audio, telemetry, disconnect from either side, inbound link, monitor link |
 
 `asterism-dut/asl3-ignores-calltoken-src0.pcap` (VM side, before the fix):

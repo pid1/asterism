@@ -15,7 +15,7 @@
 #   clients  scenarios/test_clients.py: managed asterism-host with several
 #          client accounts (CLI-03, AUTH-01); needs no VM
 #   webui  scenarios/test_webui.py: managed asterism-host with the LAN web UI
-#          on (WEB-01 to WEB-03; no VM needed)
+#          on (WEB-01 to WEB-04; no VM needed)
 #
 # Unlike a plain `conformance` run, a scenario that skips here fails the run
 # (except the skips each mode expects), so a VM that is down cannot pass

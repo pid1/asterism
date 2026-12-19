@@ -14,6 +14,9 @@ keywords = ["allstarlink", "ota", "ed25519", "ham-radio", "no-std"]
 default = []
 # Manifest signing (the release tooling and tests; the firmware only verifies).
 sign = []
+# Secure Boot v2 signature checks for the host tools (`secure_boot`); on a
+# board ESP-IDF makes that check itself, so firmware leaves this off.
+secure-boot = ["dep:num-bigint"]
 
 [dependencies]
 # Ed25519 signature checks: BSD-3-Clause, no_std, no allocator needed.
@@ -21,9 +24,13 @@ sign = []
 # the same sha2 0.11, shared with asterism-core.
 ed25519-dalek = { version = "=3.0.0", default-features = false }
 sha2 = { version = "0.11", default-features = false }
+# RSA-3072 for Secure Boot v2 signature checks (feature `secure-boot`, host
+# tools only): MIT/Apache-2.0, no_std with alloc. Only public-key
+# verification of public data runs on it, so constant time does not matter.
+num-bigint = { version = "0.4", default-features = false, optional = true }
 
 [dev-dependencies]
 # The integration tests sign packages.
-asterism-plugin-ota = { path = ".", features = ["sign"] }
+asterism-plugin-ota = { path = ".", features = ["sign", "secure-boot"] }
 proptest = "1"
 sha2 = { version = "0.11", default-features = false }

@@ -174,6 +174,11 @@ fn name() -> &'static CString {
     })
 }
 
+/// [`name`] as text.
+pub fn advertised_name() -> String {
+    name().to_str().unwrap_or("Asterism").to_string()
+}
+
 /// Whether the stack is up.
 pub fn running() -> bool {
     RUNNING.load(Ordering::Relaxed)

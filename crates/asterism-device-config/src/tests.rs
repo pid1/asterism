@@ -628,3 +628,62 @@ fn reads_what_provision_writes() {
         assert_eq!(m.0.get(k), Some(v), "{k}");
     }
 }
+
+#[test]
+fn startup_link_is_listen_only_unless_asked() {
+    let read = |m: &Map, allow: Option<&[String]>| {
+        StartupLink::read(m, Some("123456"), allow).expect("store error")
+    };
+    let link = |role| {
+        Ok(Some(StartupLink {
+            node: "654321".into(),
+            role,
+        }))
+    };
+    let set = |mode: &str| {
+        Map::default()
+            .with("startup_link", "654321")
+            .with("startup_mode", mode)
+    };
+    assert_eq!(read(&Map::default(), None), Ok(None));
+    assert_eq!(
+        read(&Map::default().with("startup_mode", "monitor"), None),
+        Ok(None)
+    );
+    assert_eq!(
+        read(&Map::default().with("startup_link", ""), None),
+        Ok(None)
+    );
+    assert_eq!(
+        read(&Map::default().with("startup_link", "654321"), None),
+        link(LegRole::MonitorOnly)
+    );
+    assert_eq!(read(&set(""), None), link(LegRole::MonitorOnly));
+    assert_eq!(read(&set("monitor"), None), link(LegRole::MonitorOnly));
+    assert_eq!(read(&set("transceive"), None), link(LegRole::Transceive));
+    let allow = ["1999".into(), "654321".into()];
+    assert_eq!(
+        read(&set("monitor"), Some(&allow)),
+        link(LegRole::MonitorOnly)
+    );
+}
+
+#[test]
+fn unusable_startup_links_are_refused() {
+    let allow = ["1999".into()];
+    for (node, mode, allowlist, problem) in [
+        ("12x", "", None, StartupLinkProblem::BadNode),
+        ("654321,1999", "", None, StartupLinkProblem::BadNode),
+        ("123456", "", None, StartupLinkProblem::OwnNode),
+        (
+            "654321",
+            "",
+            Some(&allow[..]),
+            StartupLinkProblem::NotAllowed,
+        ),
+        ("654321", "two-way", None, StartupLinkProblem::BadMode),
+    ] {
+        let r = StartupLink::check(Some(node), Some(mode), Some("123456"), allowlist);
+        assert_eq!(r, Err(problem), "{node} {mode}");
+    }
+}

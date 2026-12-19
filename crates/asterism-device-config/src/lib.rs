@@ -20,6 +20,8 @@
 //! | `cl<N>_cmd` | u8 | 1 if it may run DTMF commands; default 0 |
 //! | `test_user`, `test_secret`, `test_may_cmd` | string, string, u8 | The single test client of earlier provisioning; still read, as one more account |
 //!
+//! The startup link's keys are in [`StartupLink`].
+//!
 //! ## Unusable settings fail closed, one item at a time
 //!
 //! A bad setting never takes the whole node offline, and never opens it:
@@ -56,6 +58,9 @@ use asterism_plugin_auth_asl_node::{AslNodeAuth, AslNodeConfig, OwnPublicIp};
 use asterism_plugin_auth_asl_public::AslPublicAuth;
 use asterism_plugin_auth_iaxclient::{ClientEntry, CommandPolicy, ConfigError, IaxClientAuth};
 
+mod startup;
+pub use startup::{StartupLink, StartupLinkProblem};
+
 /// Client account slots (`cl0_*` to `cl7_*`).
 pub const MAX_CLIENTS: usize = 8;
 /// Shortest client secret accepted.
@@ -78,6 +83,10 @@ pub mod key {
     pub const INBOUND_ALLOW: &str = "in_allow";
     /// Inbound deny list.
     pub const INBOUND_DENY: &str = "in_deny";
+    /// `startup_link`.
+    pub const STARTUP_LINK: &str = "startup_link";
+    /// `startup_link_mode`.
+    pub const STARTUP_MODE: &str = "startup_mode";
     /// Earlier single test client: username.
     pub const LEGACY_TEST_USER: &str = "test_user";
     /// Earlier single test client: secret.

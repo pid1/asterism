@@ -154,3 +154,14 @@ I (7987) asterism_platform_esp32::registration: registration: registered node 12
 
 The heap figures match the E290 build's under the same load: the two
 images differ only in the board crate.
+
+From the release workflow's files, 2026-12-19: the workflow run by hand
+(`workflow_dispatch`, a dry run of the tag build, signed with the public
+development key) at commit 4643ef4. Its `SHA256SUMS` matched all seven
+files. The merged image (`asterism-esp32s3-generic-0.1.0-merged.bin`) was
+written at 0x0 of the same E290 with `espflash write-bin`, then `provision`
+wrote the board's normal settings. The node came up as board "generic
+ESP32-S3 (16 MB flash, 8 MB octal PSRAM)", version 0.1.0, registered, and
+from a Mac on the LAN TOK-02, CLI-01 and HAR-CALL-01 passed (AUTH-00
+skipped, as above). Not yet done: the same from a tagged release's draft,
+which only the maintainer can create.

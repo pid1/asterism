@@ -1,0 +1,15 @@
+[package]
+name = "asterism-plugin-codec-gsm"
+version.workspace = true
+description = "Asterism Codec plugin: GSM 06.10 full rate (IAX2 format 0x2), bit-exact with libgsm and ASL3"
+edition.workspace = true
+# Ported from libgsm, whose notice (TU-Berlin-2.0) must be kept; see the
+# crate docs (src/lib.rs). deny.toml allows that licence for this crate only.
+license = "BSD-3-Clause AND TU-Berlin-2.0"
+repository.workspace = true
+rust-version = "1.80"
+categories = ["multimedia::audio", "no-std", "embedded"]
+keywords = ["iax2", "allstarlink", "gsm", "ham-radio", "no-std"]
+
+[dependencies]
+asterism-core = { path = "../asterism-core" }

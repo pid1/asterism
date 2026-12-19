@@ -9,6 +9,8 @@ All facts observed 2026-11-30 in conformance/captures/asl3/ (frame numbers = tsh
 | asl3-pyclient-md5-1998.pcap | conformance peer.py client from the Mac (seen as 10.0.2.2): good secret, then wrong secret |
 | asl3-srcip-check.pcap (+ .asterisk-log.txt) | user `radio` calls claiming a node number that does / doesn't match the source IP |
 | asl3-outbound-to-dut-1997.pcap | 1998 *3 1997 (10.0.2.2:4570), nothing listening |
+| asl3-adpcm-1998-1999.pcap (+ .vectors.txt) | iax.conf limited to ADPCM: 1998 *3 1999 with two test signals played on 1998; then an IAX2 call that plays them on the channel itself; then ASL3's codec through `file convert` (2026-12-17, see "ADPCM" below) |
+| asl3-gsm-1998-1999.pcap (+ .vectors.txt) | the same with iax.conf limited to GSM; then libgsm and ASL3's `file convert`, and the wire checked against them (2026-12-18, see "GSM" below) |
 
 On lo both legs use 127.0.0.1:4569; distinguish by call numbers.
 
@@ -95,6 +97,65 @@ CONNECTED,1998,1997` within 60 ms of leg up; after the DUT linked out to 1998,
 `*21997` link was listed as `R1997, RHWTEST-P`. Nothing here contradicts the
 facts above.
 
+## ADPCM (IAX2 format 0x20)
+
+Observed 2026-12-17 on ASL3 3.19.0 / Asterisk 22.10.1+asl3-3.10.9 (arm64) with
+every active `allow = ulaw` and `allow = gsm` in iax.conf commented out
+(`reference/asl3/capture adpcm`; the pcap itself is not kept, only its
+summary, markers and vectors). Established by treating ASL3 as a black box;
+no codec source was read.
+
+- Negotiation: with only ADPCM allowed, ASL3's NEW has FORMAT = CAPABILITY =
+  0x20 and the ACCEPT names 0x20. tshark 4.6 labels the format "ADPCM (IMA)";
+  it is not IMA (below).
+- Framing: one full VOICE frame (subclass 0x20) then mini frames, every 20 ms,
+  each payload 80 bytes = 160 samples, two per byte.
+- The bytes ASL3 puts on the wire for a known signal played on an IAX2
+  channel equal, byte for byte, what its `file convert` writes for that
+  signal as a Dialogic `.vox` file (300 frames of the 1 kHz and two-tone
+  signals): one codec, `codec_adpcm` (the translator chan_iax2 uses), with
+  the `.vox` byte layout on the wire.
+- The variant: Dialogic ("OKI") ADPCM, 12-bit, 49 step sizes floor(16 × 1.1^n),
+  index adjust -1,-1,-1,-1,+2,+4,+6,+8; input `sample >> 4`, output
+  `predictor << 4`; the decoder's half-step term is `(step + 1) >> 1` (rounds
+  up; with `step >> 1` a 1 kHz tone drifts thousands of units negative
+  within a second); predictor clamped to ±2047; the earlier sample in the
+  high nibble; state starts at (0, 0) and is never reset per frame. Encoder
+  and decoder written from this reproduce ASL3's output bit for bit on a
+  tone, a 32 000-sample test signal (full-scale noise and square, sweep,
+  extremes) and 16 000 random bytes (every code, step and the clamp):
+  `asl3-adpcm-1998-1999.vectors.txt`,
+  `crates/asterism-plugin-codec-adpcm/tests/asl3_vectors.rs`.
+- Through app_rpt (1998 -> 1999 link) the tones arrive about 0.73 of their
+  level (1 kHz peak 8000 -> 5856; 440 + 1330 Hz 5000 each -> 3548, 3577), as
+  any app_rpt playback does; no drift.
+- Silence encodes as 0x08 bytes (codes 0 and 8 alternating).
+
+## GSM (IAX2 format 0x2)
+
+Observed 2026-12-18 on ASL3 3.19.0 / Asterisk 22.10.1+asl3-3.10.9 (arm64) with
+every active `allow = ulaw` and `allow = adpcm` in iax.conf commented out
+(`reference/asl3/capture gsm`; the pcap itself is not kept, only its
+summary, markers and vectors).
+
+- The codec: ASL3's `codec_gsm.so` (package asl3-asterisk-modules) links
+  `libgsm.so.1`, Debian's libgsm1 1.0.22. `gsm-vectors.py` calls that
+  library directly (ctypes, default options) and through `file convert`:
+  the outputs are identical on every vector.
+- Negotiation: with only GSM allowed, ASL3's NEW has FORMAT = CAPABILITY =
+  0x2 and the ACCEPT names 0x2.
+- Framing: one full VOICE frame (subclass 0x2) then mini frames, every 20 ms,
+  each payload one 33-byte frame starting with the 0xD signature nibble.
+- The wire equals the codec: on the IAX2 call that plays the 1 kHz tone on
+  the channel, the first 150 payloads equal `file convert` of the tone frame
+  for frame (the encoder starts from its reset state at the start of the
+  call); the vectors file ends with that check.
+- Through app_rpt (1998 -> 1999 link) the 1 kHz tone decodes to 1 kHz (over
+  99 % of the energy) at about 0.72 of its level (peak 8000 -> about 5730),
+  as for ADPCM. Silence on the link is the frame
+  `d820a2e15a5000492492…` (all LARs 0, lag 40, gain 0, every pulse at code 4),
+  which is libgsm's encoding of digital silence.
+
 ## Not verified
 
-CONTROL KEY form; DNS-lookup source-IP path; non-ulaw codecs; meaning of CODEC_PREFS "DGC" and IE 57; one run showed ANSWER ~500 ms after ACCEPT for the 192.0.2.1 mismatch call (srcip 724-726), not reproduced with debug on.
+CONTROL KEY form; DNS-lookup source-IP path; meaning of CODEC_PREFS "DGC" and IE 57; one run showed ANSWER ~500 ms after ACCEPT for the 192.0.2.1 mismatch call (srcip 724-726), not reproduced with debug on.
