@@ -216,6 +216,8 @@ ASTERISM_OTA_PUBKEY_FILE=~/asterism-ota.pub.pem harden build --mode release --bo
 harden simulate --mode release --board B [--secure-boot] # the eFuse steps on a virtual eFuse file
 harden apply --mode release --board B [--secure-boot] --port P [--secrets FILE]   # the exact commands (dry run)
 harden apply --mode release --board B [--secure-boot] --port P [--secrets FILE] --execute   # after a typed confirmation
+harden simulate --upgrade --mode release --secure-boot --board B   # the upgrade's eFuse steps, virtually
+harden upgrade --mode release --secure-boot --board B --port P [--secrets FILE] [--execute]   # development mode -> release + Secure Boot
 ```
 
 `--board` is `generic` (the default), `e290`, `nanit` or `magtag`; it picks
@@ -374,6 +376,44 @@ padded and 32 768 signed: it fits exactly, with about 3.8 KB to spare inside
 its last sector. **The cost:** a Secure Boot
 bootloader prints nothing, not even a failed signature check on the first
 boot.
+
+**Upgrading a board hardened in development mode.** `harden apply` stops
+on a board whose flash is already encrypted. `harden upgrade --mode release
+--secure-boot` takes such a board (ESP32-S3 only) to release mode with
+Secure Boot, keeping its flash encryption key:
+
+1. Read-only checks: flash encryption on with `SPI_BOOT_CRYPT_CNT` at
+   exactly 1 (development mode), an XTS-AES-128 key in `BLOCK_KEY0`, download
+   mode still able to encrypt, Secure Boot and Secure Download Mode off,
+   `BLOCK_KEY1` free (or already holding your digest). Then the board's
+   bootloader is read raw and decrypted with `flash-encryption-key.bin`: it
+   must give an image for this chip, or the file is not the board's key and
+   nothing happens (in release mode, that file is the only way to recover
+   the board over USB).
+2. After you type `UPGRADE <MAC>`: the encrypted settings, otadata erased,
+   and the signed bootloader, partition table, app and NVS keys written
+   **encrypted by the chip** (`write_flash --encrypt-files`, which download
+   mode can still do in development mode).
+3. The burns: your Secure Boot key's digest into `BLOCK_KEY1`, then release
+   mode's flash encryption eFuses, `SPI_BOOT_CRYPT_CNT` to 7 and
+   `DIS_DOWNLOAD_MANUAL_ENCRYPT`. The bootloader would not burn these: its
+   flash encryption stage never runs on a board that is already encrypted
+   (ESP-IDF v5.5.5's `esp_flash_encrypt_check_and_update`).
+4. The restart. The first boot runs only the Secure Boot stage:
+   `SECURE_BOOT_KEY_REVOKE1` and `2`, `ENABLE_SECURITY_DOWNLOAD`,
+   `SOFT_DIS_JTAG`, `SECURE_BOOT_EN`, and write protection of `RD_DIS`
+   (done at once because flash encryption is already on). What development
+   mode burned (JTAG, `DIS_DIRECT_BOOT`, the download-mode caches) stays.
+
+Two write protections of a fresh release-mode board are left out, on
+purpose: `SPI_BOOT_CRYPT_CNT`'s (on the ESP32-S3 the same bit protects
+`SECURE_BOOT_EN`, which the first boot still has to burn; a counter at its
+maximum cannot change, and ESP-IDF counts that as release mode) and
+`DIS_ICACHE`'s (its bit covers eFuses the Secure Boot stage burns, and once
+Secure Download Mode is on nothing can burn it later). `harden simulate
+--upgrade` runs every step from a blank virtual chip through development
+mode to the upgraded board and checks the result, the counter going from
+0x1 to 0x7 included.
 
 **Debugging a Secure Boot board's boot** (the owner's decision of
 2026-12-18: the log stays off in these builds). The bootloader's log cannot

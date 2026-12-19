@@ -275,11 +275,12 @@ in
     # board's output without restarting it; --reset restarts it through
     # espflash first. Ctrl+C quits. Not espflash monitor: on macOS it
     # restarts the ESP32-S3 into download mode.
-    # harden [plan|keys|build|simulate|apply|check-build] [--mode M]
+    # harden [plan|keys|build|simulate|apply|upgrade|check-build] [--mode M]
     # [--secure-boot]: opt-in flash encryption and encrypted settings, and
     # optionally Secure Boot v2. Reports only (a dry
-    # run) unless `apply --execute`, which asks for a typed confirmation
-    # before it burns eFuses. See docs/security.md, "Hardening".
+    # run) unless `apply --execute` or `upgrade --execute`, which ask for a
+    # typed confirmation before they burn eFuses. See docs/security.md,
+    # "Hardening".
     harden.exec = ''
       python "${root}/firmware/tools/harden.py" "$@"
     '';

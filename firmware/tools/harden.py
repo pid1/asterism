@@ -16,6 +16,8 @@ here only reports, builds or simulates:
   harden simulate     run the eFuse steps against a VIRTUAL eFuse file (no board)
   harden apply        print the exact commands for a board (a dry run) ...
   harden apply --execute   ... or run them, after a typed confirmation
+  harden upgrade      take a board hardened in development mode to release mode
+                      with Secure Boot (a dry run unless --execute)
   harden check-build DIR   fail if a normal build's sdkconfig would burn eFuses
 
 Options: --mode release|development (required for build, simulate and apply;
@@ -790,6 +792,8 @@ def same(have: object, want: object) -> bool:
 
 
 def cmd_simulate(args) -> int:
+    if getattr(args, "upgrade", False):
+        return cmd_simulate_upgrade(args)
     mode = need_mode(args)
     chip = BOARDS[args.board]["chip"]
     sb = args.secure_boot
@@ -865,6 +869,308 @@ def cmd_simulate(args) -> int:
              "write-protected, with digest slots 1 and 2 revoked" if sb else "")
           + ". A simulation does not show the real bootloader's behaviour: see docs/security.md for "
           "what is unverified.")
+    return 0
+
+
+# --------------------------------------------------------------------------
+# upgrade: development mode to release mode with Secure Boot
+# --------------------------------------------------------------------------
+#
+# A board hardened in development mode already has encrypted flash. Its
+# bootloader's flash encryption stage never runs again (ESP-IDF v5.5.5
+# esp_flash_encrypt_check_and_update returns at once when SPI_BOOT_CRYPT_CNT
+# is odd), so nothing would burn release mode's flash encryption eFuses:
+# `upgrade --execute` burns them itself, after writing the signed images
+# (encrypted on the chip, while download mode still can) and the Secure Boot
+# key digest, and before the restart. The first boot then runs only the
+# Secure Boot stage (secure_boot.c, esp32s3/secure_boot_secure_features.c),
+# which also write-protects RD_DIS at once because flash encryption is on.
+#
+# Left out on purpose: write protection of SPI_BOOT_CRYPT_CNT (on the S3 its
+# bit also protects SECURE_BOOT_EN, which the first boot still has to burn;
+# the counter at its maximum, 7, cannot change anyway, and ESP-IDF counts that
+# as release mode) and of DIS_ICACHE (its bit covers eFuses the Secure Boot
+# stage burns; once Secure Download Mode is on, no tool can burn it later).
+
+
+def upgrade_burns(chip: str) -> list[tuple[str, str, str, str]]:
+    """What `upgrade --execute` burns besides the Secure Boot key digest:
+    release mode's flash encryption eFuses that development mode left
+    unburned, less what the Secure Boot stage burns (Secure Download Mode)."""
+    dev = {name: value for name, value, *_ in burns(chip, "development")}
+    sb = {name for name, *_ in sb_burns(chip, "release")}
+    return [(name, value, "upgrade", what) for name, value, _who, what in burns(chip, "release")
+            if dev.get(name) != value and name not in sb]
+
+
+def upgrade_first_boot(chip: str) -> list[tuple[str, str, str, str]]:
+    """The Secure Boot stage of an upgraded board's first boot, less what
+    development mode already burned (ESP-IDF skips a bit that is set)."""
+    dev = {(name, value) for name, value, *_ in burns(chip, "development")}
+    return [b for b in sb_burns(chip, "release") if (b[0], b[1]) not in dev]
+
+
+# The first word of an ESP32-S3 image header and its chip id (esp_app_format.h).
+IMAGE_MAGIC = 0xE9
+CHIP_IDS = {"esp32s3": 9}
+
+
+def check_board_key(decrypted: Path, chip: str) -> None:
+    """The board's bootloader, read raw and decrypted with flash-encryption-key.bin,
+    must be an image for this chip: else that file is not the board's key, and
+    the board could never be recovered over USB once in release mode."""
+    head = decrypted.read_bytes()[:16]
+    if len(head) < 16 or head[0] != IMAGE_MAGIC or int.from_bytes(head[12:14], "little") != CHIP_IDS[chip]:
+        raise HardenError(f"{shown(str(FE_KEY))} does not decrypt this board's bootloader: it is not the key "
+                          "burned into this board; stopping (nothing was written or burned)")
+
+
+def upgrade_sim(chip: str, fe_key: Path, sb_pub: Path) -> list[tuple[list[str], str]]:
+    """Every eFuse step of an upgrade, from a blank chip: development-mode
+    hardening, then what `upgrade --execute` burns, then the first boot."""
+    dev = [x for name, value, *_ in burns(chip, "development") for x in (name, value)]
+    up = [x for name, value, *_ in upgrade_burns(chip) for x in (name, value)]
+    boot = [x for name, value, *_ in upgrade_first_boot(chip) for x in (name, value)]
+    return [
+        (["--do-not-confirm", "burn_key", KEY_BLOCK, str(fe_key), "XTS_AES_128_KEY"],
+         "the board as development-mode hardening left it: the key"),
+        (["--do-not-confirm", "burn_efuse", *dev], "the board as development-mode hardening left it: its first boot"),
+        (["--do-not-confirm", "burn_key_digest", SB_BLOCK, str(sb_pub), SB_PURPOSE],
+         "what `upgrade --execute` burns: the Secure Boot key digest"),
+        (["--do-not-confirm", "burn_efuse", *up], "what `upgrade --execute` burns: release mode's flash encryption eFuses"),
+        (["--do-not-confirm", "burn_efuse", *boot], "first boot: the Secure Boot stage"),
+        (["--do-not-confirm", "write_protect_efuse", "RD_DIS"], "first boot: the Secure Boot stage's write protection"),
+    ]
+
+
+def cmd_simulate_upgrade(args) -> int:
+    chip = BOARDS[args.board]["chip"]
+    if args.mode != "release" or not args.secure_boot or chip not in CHIP_IDS:
+        raise HardenError("simulate --upgrade is for --mode release --secure-boot on an ESP32-S3 board")
+    py = tool_python()
+    print(f"harden simulate --upgrade --board {args.board} ({CHIP_NAMES[chip]}): VIRTUAL eFuses in a temporary "
+          "file; no board is contacted.")
+    with tempfile.TemporaryDirectory(prefix="asterism-virt-efuse-") as tmp:
+        t = Path(tmp)
+        efuse = t / "efuse.bin"
+        key = t / "throwaway-key.bin"
+        key.write_bytes(os.urandom(32))
+        sb_key, sb_pub = t / "throwaway-sb.pem", t / "throwaway-sb.pub.pem"
+        for a in (["generate_signing_key", "--version", "2", "--scheme", SB_SCHEME, str(sb_key)],
+                  ["extract_public_key", "--version", "2", "--keyfile", str(sb_key), str(sb_pub)]):
+            if run([py, "-m", "espsecure", *a], capture_output=True, text=True).returncode != 0:
+                raise HardenError("espsecure failed making the throwaway Secure Boot key")
+        (t / "stand-in.bin").write_bytes(os.urandom(SECTOR * 3))
+        if run([py, "-m", "espsecure", "sign_data", "--version", "2", "--keyfile", str(sb_key),
+                "--output", str(t / "stand-in-signed.bin"), str(t / "stand-in.bin")],
+               capture_output=True, text=True).returncode != 0:
+            raise HardenError("espsecure could not sign the stand-in image")
+        steps = [(["summary", "--format", "json", "--file", str(t / "before.json")], "read the blank eFuses")]
+        dev_end = len(steps) + 2
+        steps += upgrade_sim(chip, key, sb_pub)
+        steps.insert(dev_end, (["summary", "--format", "json", "--file", str(t / "dev.json")],
+                                   "read the development-mode board"))
+        steps.append((["summary", "--format", "json", "--file", str(t / "after.json")], "read the result"))
+        for a, what in steps:
+            print(f"\n- {what}")
+            cmd = espefuse(a, chip=chip, virtual_file=efuse)
+            assert "--virt" in cmd and "--port" not in cmd
+            r = run(cmd, capture_output=True, text=True)
+            if r.returncode != 0:
+                tail = (r.stdout + r.stderr).strip().splitlines()[-3:]
+                raise HardenError("virtual espefuse failed: " + " / ".join(tail))
+        dev, after = fields(t / "dev.json", chip), fields(t / "after.json", chip)
+        print("\nVirtual eFuses, development mode -> upgraded (value, readable, writeable):")
+        for k in after:
+            if dev.get(k) != after[k]:
+                b = dev.get(k)
+                print(f"  {k}: {'?' if b is None else b[0]} -> {after[k][0]}  "
+                      f"(readable {after[k][1]}, writeable {after[k][2]})")
+        problems = []
+        want: dict[str, object] = {"KEY_PURPOSE_0": "XTS_AES_128_KEY", "KEY_PURPOSE_1": SB_PURPOSE,
+                                   "SPI_BOOT_CRYPT_CNT": "Enable", "SECURE_BOOT_KEY_REVOKE0": False}
+        for name, value, *_ in burns(chip, "release") + sb_burns(chip, "release"):
+            if name != "SPI_BOOT_CRYPT_CNT":
+                want[name] = value
+        for name, value in want.items():
+            if name not in after:
+                problems.append(f"{name} is not in espefuse's summary")
+            elif not same(after[name][0], value):
+                problems.append(f"{name} is {after[name][0]!r}, expected {value!r}")
+        # espefuse names the counter's state ("Enable" for 1 and for 7);
+        # its raw value tells development mode (1) from release mode (7).
+        crypt = [json.loads((t / f).read_text())["SPI_BOOT_CRYPT_CNT"]["raw_value"] for f in ("dev.json", "after.json")]
+        if [int(str(c), 0) for c in crypt] != [1, 7]:
+            problems.append(f"SPI_BOOT_CRYPT_CNT went {crypt[0]} -> {crypt[1]}, expected 0x1 -> 0x7")
+        if not after.get("BLOCK_KEY0") or after["BLOCK_KEY0"][1]:
+            problems.append("the flash encryption key block is readable")
+        if after.get("RD_DIS", (None, None, True))[2]:
+            problems.append("RD_DIS is still writeable")
+        blk = after.get("BLOCK_KEY1")
+        if not blk or not blk[1]:
+            problems.append(f"{SB_BLOCK} is not readable (the ROM must read the digest)")
+        elif blk[2]:
+            problems.append(f"{SB_BLOCK} is still writeable")
+        elif block_bytes(blk[0]) != sig_block_digest(t / "stand-in-signed.bin"):
+            problems.append(f"{SB_BLOCK} does not hold the digest of the key the stand-in was signed with")
+        if problems:
+            raise HardenError("simulation check failed: " + "; ".join(problems))
+    print(f"\n✓ upgrade simulation passed: from development mode, every eFuse name and value is valid for the "
+          f"{CHIP_NAMES[chip]} in this esptool, nothing the first boot burns is write-protected by then, and the "
+          "board ends with release mode's flash encryption eFuses (SPI_BOOT_CRYPT_CNT 0x1 -> 0x7), Secure "
+          "Download Mode and Secure Boot, "
+          f"{SB_BLOCK} holding the digest a signed image carries. A simulation does not show the real "
+          "bootloader's behaviour.")
+    return 0
+
+
+def cmd_upgrade(args) -> int:
+    if args.mode != "release" or not args.secure_boot:
+        raise HardenError("upgrade takes a board hardened in development mode to --mode release --secure-boot, "
+                          "and only that")
+    if not args.port:
+        raise HardenError("--port is required (the board to upgrade)")
+    b = BOARDS[args.board]
+    chip = b["chip"]
+    if chip not in CHIP_IDS:
+        raise HardenError("upgrade is for ESP32-S3 boards (the MagTag's bootloader has no room for Secure Boot)")
+    img = images(args.board, "release", True)
+    parts = partition_offsets(args.board)
+    py = tool_python()
+    esptool = [py, "-m", "esptool", "--chip", chip, "--port", args.port]
+    nvs_img, raw, plain = "<temporary>/nvs-encrypted.bin", "<temporary>/bootloader-raw.bin", \
+        "<temporary>/bootloader-decrypted.bin"
+    read_only = [
+        esptool + ["read_mac"],
+        espefuse(["summary", "--format", "json", "--file", "<temporary>/efuse.json"], chip=chip, port=args.port),
+        esptool + ["read_flash", hex(b["boot"]), hex(SECTOR), raw],
+    ]
+    key_check = [py, "-m", "espsecure", "decrypt_flash_data", "--aes_xts", "--keyfile", str(FE_KEY),
+                 "--address", hex(b["boot"]), "--output", plain, raw]
+    secrets = ["--secrets", args.secrets] if args.secrets else []
+    provision = [sys.executable, str(FIRMWARE / "tools" / "provision.py"), *secrets, "--nvs-key", str(NVS_KEY),
+                 "--no-flash", "--out", nvs_img]
+    erase = esptool + ["erase_region", hex(parts["otadata"][0]), hex(parts["otadata"][1])]
+    # The settings partition as is (NVS encryption is its own); the rest
+    # encrypted by the chip with its own key, headers exactly as built.
+    flash = esptool + [
+        "write_flash", "--flash_mode", "keep", "--flash_freq", "keep", "--flash_size", "keep",
+        hex(parts["nvs"][0]), nvs_img,
+        "--encrypt-files",
+        hex(b["boot"]), str(img["bootloader"]),
+        hex(PARTITION_TABLE), str(img["partitions"]),
+        hex(parts["ota_0"][0]), str(img["app"]),
+        hex(parts["nvs_keys"][0]), str(NVS_KEY),
+    ]
+    burn_sb = espefuse(["--do-not-confirm", "burn_key_digest", SB_BLOCK, str(SB_PUB), SB_PURPOSE],
+                       chip=chip, port=args.port)
+    burn_release = espefuse(["--do-not-confirm", "burn_efuse",
+                             *[x for name, value, *_ in upgrade_burns(chip) for x in (name, value)]],
+                            chip=chip, port=args.port)
+    print(BANNER)
+    print(f"\nharden upgrade --mode release --secure-boot --board {args.board} --port {args.port}")
+    print("\nOn this computer first: the signed bootloader and app verify with your Secure Boot public key:")
+    for what in ("bootloader", "app"):
+        print(f"  $ {shown(py)} -m espsecure verify_signature --version 2 --keyfile {shown(str(SB_PUB))} "
+              f"{shown(str(img[what]))}")
+    print("\nRead-only checks (flash encryption on in development mode, Secure Boot off), and the raw "
+          "bootloader decrypted with your key file, which must give an image for this chip:")
+    for c in read_only + [key_check]:
+        print("  $ " + " ".join(shown(x) for x in c))
+    print("\nEncrypted settings, otadata, then the signed images, encrypted by the chip:")
+    for c in (provision, erase, flash):
+        print("  $ " + " ".join(shown(x) for x in c))
+    print("\nIRREVERSIBLE eFuse burns:")
+    for c in (burn_sb, burn_release):
+        print("  $ " + " ".join(shown(x) for x in c))
+    print("\nThen the first boot burns, Secure Boot stage: "
+          + ", ".join(f"{n}={v}" for n, v, *_ in upgrade_first_boot(chip)) + ", and write-protects RD_DIS")
+    if not args.execute:
+        print("\nDRY RUN: nothing was run. Add --execute to do it (you will be asked to confirm).")
+        return 0
+
+    # ---- from here on, a real board ----
+    for f in [FE_KEY, NVS_KEY, SB_PUB, SB_DIGEST, img["bootloader"], img["partitions"], img["app"]]:
+        if not f.exists():
+            raise HardenError(f"{shown(str(f))} is missing: run `harden keys --secure-boot` and "
+                              "`harden build --mode release --secure-boot` first")
+    for what in ("bootloader", "app"):
+        check_signed(img[what], what)
+    if subprocess.run([sys.executable, str(FIRMWARE / "tools" / "provision.py"), *secrets, "--check"]).returncode != 0:
+        raise HardenError(f"provision --check failed: fix {args.secrets or 'firmware/secrets.toml'} first")
+    with tempfile.TemporaryDirectory(prefix="asterism-harden-") as tmp:
+        os.chmod(tmp, 0o700)
+        t = Path(tmp)
+
+        def real(cmd: list[str]) -> list[str]:
+            return [str(t / Path(x).name) if x.startswith("<temporary>/") else x for x in cmd]
+
+        r = run(esptool + ["read_mac"], capture_output=True, text=True)
+        m = re.search(r"MAC:\s*([0-9a-f:]{17})", r.stdout)
+        if r.returncode != 0 or not m or CHIP_NAMES[chip] not in r.stdout:
+            raise HardenError(f"could not read an {CHIP_NAMES[chip]}'s MAC on that port")
+        mac = m.group(1)
+        if run(real(read_only[1]), capture_output=True).returncode != 0:
+            raise HardenError("could not read the board's eFuses")
+        ef = json.loads((t / "efuse.json").read_text())
+
+        def val(name: str) -> object:
+            return ef[name]["value"]
+
+        if str(val("SPI_BOOT_CRYPT_CNT")) != "Enable":
+            raise HardenError("flash encryption is not on: this board needs `harden apply`, not `upgrade`")
+        if int(str(ef["SPI_BOOT_CRYPT_CNT"]["raw_value"]), 0) != 1:
+            raise HardenError(f"SPI_BOOT_CRYPT_CNT is {ef['SPI_BOOT_CRYPT_CNT']['raw_value']}, not 0x1 (development "
+                              "mode as `harden apply` leaves it); stopping")
+        if not ef["SPI_BOOT_CRYPT_CNT"]["writeable"] or val("DIS_DOWNLOAD_MANUAL_ENCRYPT") not in (False, 0):
+            raise HardenError("this board is already in release mode (download mode cannot encrypt); stopping")
+        if str(val("KEY_PURPOSE_0")) != "XTS_AES_128_KEY":
+            raise HardenError(f"{KEY_BLOCK} does not hold an XTS-AES-128 key; stopping")
+        if val("SECURE_BOOT_EN") not in (False, 0) or val("ENABLE_SECURITY_DOWNLOAD") not in (False, 0):
+            raise HardenError("Secure Boot or Secure Download Mode is already on; stopping")
+        if val("SECURE_BOOT_KEY_REVOKE0") not in (False, 0):
+            raise HardenError("Secure Boot digest slot 0 is revoked; stopping")
+        sb_purpose = str(val("KEY_PURPOSE_1"))
+        sb_done = sb_purpose == SB_PURPOSE
+        if not sb_done and sb_purpose != "USER":
+            raise HardenError(f"{SB_BLOCK} is already used ({sb_purpose}); stopping")
+        if sb_done and block_bytes(val("BLOCK_KEY1")) != SB_DIGEST.read_bytes():
+            raise HardenError(f"{SB_BLOCK} holds another Secure Boot key's digest; stopping")
+        if run(real(read_only[2]), capture_output=True, text=True).returncode != 0:
+            raise HardenError("could not read the board's bootloader")
+        if run(real(key_check), capture_output=True, text=True).returncode != 0:
+            raise HardenError("espsecure could not decrypt the bootloader read from the board")
+        check_board_key(t / Path(plain).name, chip)
+        print(f"\nBoard {mac}: flash encryption on, development mode; {shown(str(FE_KEY))} is its key; "
+              f"Secure Boot off; {SB_BLOCK} " + ("already holds your key's digest" if sb_done else "is free"))
+        print(BANNER)
+        phrase = f"UPGRADE {mac}"
+        typed = input(f'Type "{phrase}" to write and burn eFuses on this board, anything else to stop: ').strip()
+        if typed != phrase:
+            print("harden: stopped; nothing was burned or written")
+            return 1
+        if run(real(provision)).returncode != 0:
+            raise HardenError("could not build the encrypted settings (nothing was written)")
+        if run(erase).returncode != 0:
+            raise HardenError("erasing otadata failed (nothing was burned; re-run `harden upgrade --execute`)")
+        if run(real(flash)).returncode != 0:
+            raise HardenError("flashing failed (nothing was burned; re-run `harden upgrade --execute`)")
+        if not sb_done and run(burn_sb).returncode != 0:
+            raise HardenError("burn_key_digest failed (the images are written); check `espefuse summary` before "
+                              "trying again")
+        if run(burn_release).returncode != 0:
+            raise HardenError("burning the release-mode eFuses failed (the images and the Secure Boot digest are "
+                              "written); check `espefuse summary` before trying again, and do not restart the "
+                              "board until they are burned")
+    espflash = shutil.which("espflash")
+    if espflash:
+        run([espflash, "reset", "--port", args.port])
+    print(
+        "\nDone. " + ("The board is restarting" if espflash else "Unplug the board and plug it back in")
+        + ": its first boot enables Secure Boot and Secure Download Mode."
+        "\nDO NOT UNPLUG IT for two minutes after that. Watch with `monitor`; expect 'enabling secure boot v2',"
+        "\n'Secure boot permanently enabled', then 'Flash encryption mode is RELEASE' from the app."
+    )
     return 0
 
 
@@ -1025,12 +1331,15 @@ def cmd_apply(args) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("command", nargs="?", default="plan",
-                    choices=["plan", "keys", "build", "simulate", "apply", "check-build"])
+                    choices=["plan", "keys", "build", "simulate", "apply", "upgrade", "check-build"])
     ap.add_argument("dir", nargs="?", help="check-build: the build's output directory")
     ap.add_argument("--mode", choices=MODES)
     ap.add_argument("--board", choices=sorted(BOARDS), default="generic")
-    ap.add_argument("--port", default=None, help="apply: the board's serial port (never guessed)")
-    ap.add_argument("--execute", action="store_true", help="apply: really do it (asks for confirmation)")
+    ap.add_argument("--port", default=None, help="apply, upgrade: the board's serial port (never guessed)")
+    ap.add_argument("--execute", action="store_true",
+                    help="apply, upgrade: really do it (asks for confirmation)")
+    ap.add_argument("--upgrade", action="store_true",
+                    help="simulate: the upgrade from development mode (with --mode release --secure-boot)")
     ap.add_argument("--secure-boot", action="store_true",
                     help="plan, build, simulate, apply: add Secure Boot v2 (RSA-3072) to hardening")
     ap.add_argument("--features", default=None,
@@ -1046,6 +1355,7 @@ def main() -> int:
             "build": cmd_build,
             "simulate": cmd_simulate,
             "apply": cmd_apply,
+            "upgrade": cmd_upgrade,
             "check-build": cmd_check_build,
         }[args.command](args)
     except HardenError as e:
