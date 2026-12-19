@@ -72,12 +72,14 @@ fn main() -> anyhow::Result<()> {
             board: board::NAME,
             button: Some(Box::new(move || button.is_low())),
             passkey: screen.passkey_sink(),
+            saved: screen.saved_sink(),
             caps: BoardCaps::default(),
         },
         nvs.clone(),
         &sys_loop,
         cfg.check().is_ok(),
     )?;
+    screen.attach_window(onboard.window_flag(), onboard.advertised_name());
     if let Err(problem) = cfg.check() {
         // A board that cannot run has a Bluetooth setup window open.
         let why = format!("{problem}; or set up over Bluetooth (setup window open)");
@@ -121,7 +123,7 @@ fn main() -> anyhow::Result<()> {
                 error!("webui: not started: {e:#}");
                 None
             });
-    let mut show_status = screen.each_second(&cfg, running.status_feed());
+    let mut show_status = screen.each_second(&cfg, running.status_feed(), _webui.is_some());
     running.service(move || {
         let _ = led.toggle();
         show_status();

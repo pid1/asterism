@@ -125,10 +125,13 @@ copies in `crates/asterism-plugin-display-status/tests/golden/`.
 | Second line | Registration as a symbol and a word (tick *Registered*, cross *Not registered*, warning sign *No network*), and the node's address on the LAN |
 | Links | Each leg as a mode symbol and letter (two arrows and `T` for transceive, one arrow in and `R` for monitor) and its node number or client name; two columns when they do not fit in one, and `+N more` when they do not fit in two |
 | Bottom line | `Last heard` and the leg last seen talking (its name only, never how long ago) |
+| Bottom right, while the web UI runs | A QR code of the web UI's address (`HTTP://` and the LAN address, upper case so it fits a 21 × 21 code at 3 pixels a module); a phone camera opens the config page. The links and the bottom line stay left of it |
 
-Separate screens say *Not provisioned* (with what to do), *Starting* and *No
-Wi-Fi*. Names too long for their space end in an ellipsis. Text is ProFont
-(`profont` crate, MIT) drawn with `embedded-graphics` (MIT or Apache-2.0).
+Separate screens say *Not provisioned* (with what to do), *Starting*, *No
+Wi-Fi*, *Bluetooth setup* (while an onboarding window is open, with the
+name the board advertises) and the pairing passkey. Names too long for their space end in an ellipsis. Text is ProFont
+(`profont` crate, MIT) drawn with `embedded-graphics` (MIT or Apache-2.0);
+the QR code comes from `qrcodegen-no-heap` (MIT).
 
 Refresh policy (`RefreshPolicy`, unit-tested):
 

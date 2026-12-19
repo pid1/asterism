@@ -36,7 +36,7 @@ The reference board for Asterism's first version. Firmware crate:
 | Static node table (`nodes`), `dns_domain` | Verified on hardware (outbound and inbound links through a table entry; DNS under another domain) |
 | Same-NAT rule (`allow_same_nat`) | Verified on hardware with the scripted peer (accepted from the LAN when on, refused when off); one router observed |
 | LED heartbeat | Firmware toggles the LED every second; not yet checked by eye |
-| E-ink status screen (`asterism-plugin-display-e290`, `display` feature, off by default) | Driven on hardware 2026-11-30: BUSY timing, full and partial refreshes, frames identical to the host render, deferral while keyed, no tick later than 5 ms. Seen by eye 2026-12-02: full refreshes change the glass, but the OTP's partial waveform ran (240 ms) and changed nothing. Since 2026-12-17 (issue #98) the driver loads its own partial waveform: seen by eye to update the glass cleanly with no lasting ghosting over several 30-partial cycles (about 0.5 s against 3.3 s for a full refresh), and partial refreshes are on |
+| E-ink status screen (`asterism-plugin-display-e290`, `display` feature, off by default) | Driven on hardware 2026-11-30: BUSY timing, full and partial refreshes, frames identical to the host render, deferral while keyed, no tick later than 5 ms. Seen by eye 2026-12-02: full refreshes change the glass, but the OTP's partial waveform ran (240 ms) and changed nothing. Since 2026-12-17 (issue #98) the driver loads its own partial waveform: seen by eye to update the glass cleanly with no lasting ghosting over several 30-partial cycles (about 0.5 s against 3.3 s for a full refresh), and partial refreshes are on. 2026-12-18: the web UI's QR code, scanned from the glass with a phone camera, opened the config page |
 | Codecs other than μ-law (ADPCM, GSM) | On by default, offered after μ-law. GSM's CPU cost on this board is in [plugins](../plugins.md#cpu-cost-per-frame) (eight legs: 57% of the tick at 240 MHz) |
 | SX1262 mesh receive (Meshtastic, MeshCore) | Planned, optional |
 | LAN web UI (`webui`: status page, settings, admin password, export and import) | Verified on hardware 2026-12-01: pages served on the LAN, status polled every 2 s during the soak (figures in the memory section), browsing every page adds about 2 KiB of internal heap and a save plus two password changes about 4 KiB more; admin password hash on the SHA accelerator (20 000 iterations in 1336 ms, so new passwords use 5 000), no watchdog reset; saves refused during calls; 54 of 54 saves accepted while the panel refreshed. Plain HTTP only: **HTTPS is not offered** |
@@ -397,14 +397,14 @@ What changed (`firmware/sdkconfig.defaults`):
 
 | Change | Saves |
 |---|---|
-| Wi-Fi's hot paths run from flash: `CONFIG_ESP_WIFI_IRAM_OPT=n`, `CONFIG_ESP_WIFI_RX_IRAM_OPT=n` | 17.8 KiB of IRAM |
+| Wi-Fi's hot paths ran from flash: `CONFIG_ESP_WIFI_IRAM_OPT=n`, `CONFIG_ESP_WIFI_RX_IRAM_OPT=n`. **Undone 2026-12-18** (#103, see [Eight talkers at once](#eight-talkers-at-once-br-03)) | 17.8 KiB of IRAM |
 | FreeRTOS and heap functions in flash, `CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH`, `CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH` (on since 2026-12-02, see above) | 16.6 KiB of IRAM |
 | Unused Wi-Fi features off: access point, WPA2-Enterprise | about 1 KiB of DRAM (and flash) |
 | Task stacks sized from measured high-water marks, at least 1.4x the most used: main 8 → 6 KB, idle tasks 4 → 1.5 KB each, system event task 4 → 3 KB, esp_timer task 3.5 → 2 KB, node thread 12 → 10 KB | about 11.5 KiB of heap |
 
-Not changed: the static Wi-Fi buffers stay at 10 RX and 10 TX (about 32 KiB;
-fewer could cost packets at eight legs; BR-03 (#25) on a Nanit found the
-send path and a Wi-Fi watchdog reset under load to be the limit instead, #101);
+Not changed then: the static Wi-Fi buffers stayed at 10 RX and 10 TX (about
+32 KiB). Since 2026-12-18 they are 16 and 16, with Wi-Fi and lwIP hot paths
+in IRAM (#103, below);
 Bluetooth was not enabled at the time of these measurements (it is now, for onboarding: see the status table); TLS, Wi-Fi
 and lwIP dynamic buffers were already in PSRAM; log levels were left alone
 (their strings are in flash). The node thread's stack stays in internal RAM
@@ -421,6 +421,25 @@ heap used at peak by the old count (two clients, 5 minutes); with node links
 and DNS, 197 KiB (link and client, 10 minutes); static about 131 KB.
 
 The CPU runs at a fixed 240 MHz, the chip's maximum (160 MHz before 2026-12-18).
+
+### Eight talkers at once (BR-03)
+
+2026-12-18, `display` build, scripted clients on a Mac on the same LAN,
+every client sending a tone for 10 minutes (`scenarios/test_load.py`,
+#103). The board had no links.
+
+| | 10 RX / 10 TX buffers, Wi-Fi in flash | 16 / 16, Wi-Fi and lwIP in IRAM |
+|---|---|---|
+| 7 talkers | 10 minutes, no reset; 99.96 % or more of each leg's frames; one 180 ms gap; 46 send errors | not rerun |
+| 8 talkers | task watchdog reset after about 4 minutes (`wifi` task on core 0); 192 frames dropped from the send ring first | **passed**: 99.99 % or more of each leg's frames, longest gap 100 ms, 13 send errors, nothing dropped, every PING answered |
+| Worst tick | 4.0 ms late | 1.9 ms late |
+| Internal heap low-water | 165 KiB free | 110 KiB free (221 KiB used at peak) |
+| Static internal RAM (display build) | 104.6 KiB | 134.8 KiB |
+
+The extra 30 KiB of IRAM and about 19 KiB of buffers fit easily; the
+MagTag keeps the old settings
+(`sdkconfig.defaults.esp32s2`). This is past the 280 KiB budget above,
+which predates running boards at full capacity (AGENTS.md rule 9).
 
 ### Power saving: off
 

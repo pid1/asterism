@@ -11,6 +11,8 @@
 //! Last heard 1999                   the leg last seen talking
 //! ```
 //!
+//! While the web UI runs, a QR code of its address (`HTTP://192.0.2.10`)
+//! sits bottom right below the rule, and the links stay left of it.//!
 //! Text is ProFont (MIT). Names that do not fit end in an ellipsis drawn
 //! as three dots in one character cell, never a clipped glyph.
 
@@ -23,6 +25,7 @@ use embedded_graphics::prelude::*;
 use embedded_graphics::primitives::{Line, PrimitiveStyle, Rectangle, Triangle};
 use embedded_graphics::text::{Alignment, Baseline, Text, TextStyleBuilder};
 use profont::{PROFONT_12_POINT, PROFONT_14_POINT, PROFONT_24_POINT};
+use qrcodegen_no_heap::{QrCode, QrCodeEcc, Version};
 
 use crate::framebuffer::{HEIGHT, WIDTH};
 use crate::{Framebuffer, Leg, Mode, Registration, State, Status};
@@ -278,14 +281,49 @@ pub fn render(status: &Status, last_heard: Option<&str>) -> Framebuffer {
             message(&mut fb, y, Some(sym_none), "No Wi-Fi", "Reconnecting");
         }
         State::Passkey(p) => passkey(&mut fb, &p.text()),
+        State::Saved => {
+            let y = header(&mut fb, status);
+            message(
+                &mut fb,
+                y,
+                Some(sym_check),
+                "Settings saved",
+                "Restarting with them",
+            );
+        }
+        State::Bluetooth { name } => {
+            let y = header(&mut fb, status);
+            message(
+                &mut fb,
+                y,
+                None,
+                "Bluetooth setup",
+                &format!("Connect to {}", printable(name)),
+            );
+            let b = BOTTOM - descent(SMALL);
+            text_fit(
+                &mut fb,
+                "New calls wait until setup ends",
+                MARGIN,
+                b,
+                SMALL,
+                RIGHT - MARGIN,
+            );
+        }
         State::Online {
             registration,
             address,
+            web_ui,
             legs,
         } => {
             let y = header(&mut fb, status);
             let y = network_row(&mut fb, y, *registration, address);
-            links(&mut fb, y, legs, last_heard);
+            let right = if *web_ui {
+                web_ui_qr(&mut fb, y, address)
+            } else {
+                RIGHT
+            };
+            links(&mut fb, y, right, legs, last_heard);
         }
     }
     fb
@@ -352,13 +390,66 @@ fn network_row(fb: &mut Framebuffer, above: i32, reg: Registration, address: &st
     rule
 }
 
+/// Side of one QR module, pixels.
+const QR_MODULE: i32 = 3;
+/// Blank modules kept round the QR code.
+const QR_QUIET: i32 = 2;
+/// The QR code is version 1 (21 x 21 modules): `HTTP://` and any IPv4
+/// address fit it in alphanumeric mode at the lowest error correction.
+const QR_VERSION: Version = Version::new(1);
+
+/// The web UI's address as a QR code, bottom right below the rule at
+/// `rule`. The URL is upper case so it fits version 1 in alphanumeric
+/// mode; phones treat the scheme and an IP address case-insensitively.
+/// Returns the x the links must stay left of: [`RIGHT`] when no code was
+/// drawn (an address too long for version 1, or no room).
+fn web_ui_qr(fb: &mut Framebuffer, rule: i32, address: &str) -> i32 {
+    let url = format!("HTTP://{}", printable(address).to_ascii_uppercase());
+    let mut temp = [0u8; QR_VERSION.buffer_len()];
+    let mut out = [0u8; QR_VERSION.buffer_len()];
+    let Ok(qr) = QrCode::encode_text(
+        &url,
+        &mut temp,
+        &mut out,
+        QrCodeEcc::Low,
+        QR_VERSION,
+        QR_VERSION,
+        None,
+        true,
+    ) else {
+        return RIGHT;
+    };
+    let quiet = QR_QUIET * QR_MODULE;
+    let side = qr.size() * QR_MODULE;
+    let x0 = WIDTH as i32 - quiet - side;
+    let y0 = HEIGHT as i32 - quiet - side;
+    if y0 - quiet < rule {
+        return RIGHT;
+    }
+    for my in 0..qr.size() {
+        for mx in 0..qr.size() {
+            if qr.get_module(mx, my) {
+                fill(
+                    fb,
+                    x0 + mx * QR_MODULE,
+                    y0 + my * QR_MODULE,
+                    QR_MODULE,
+                    QR_MODULE,
+                );
+            }
+        }
+    }
+    x0 - quiet - QR_MODULE
+}
+
 /// Height of one link row.
 const ROW: i32 = 16;
 /// Gap between the two link columns.
 const COLUMN_GAP: i32 = 12;
 
-/// The link grid and the last-heard line below the rule at `rule`.
-fn links(fb: &mut Framebuffer, rule: i32, legs: &[Leg], last_heard: Option<&str>) {
+/// The link grid and the last-heard line below the rule at `rule`, left
+/// of `right`.
+fn links(fb: &mut Framebuffer, rule: i32, right: i32, legs: &[Leg], last_heard: Option<&str>) {
     let first_top = rule + 7;
     let heard_base = BOTTOM - descent(SMALL);
     let grid_bottom = if last_heard.is_some() {
@@ -370,7 +461,7 @@ fn links(fb: &mut Framebuffer, rule: i32, legs: &[Leg], last_heard: Option<&str>
         let label = "Last heard ";
         text_left(fb, label, MARGIN, heard_base, SMALL);
         let x = MARGIN + text_width(SMALL, label.len()) + SMALL.character_spacing as i32;
-        text_fit(fb, name, x, heard_base, SMALL, RIGHT - x);
+        text_fit(fb, name, x, heard_base, SMALL, right - x);
     }
     if legs.is_empty() {
         let base = baseline_for_cap_top(SMALL, first_top);
@@ -383,9 +474,9 @@ fn links(fb: &mut Framebuffer, rule: i32, legs: &[Leg], last_heard: Option<&str>
     // One full-width column while the legs fit in it, so long names keep
     // more of their characters.
     let col_w = if legs.len() <= rows {
-        RIGHT - MARGIN
+        right - MARGIN
     } else {
-        (RIGHT - MARGIN - COLUMN_GAP) / 2
+        (right - MARGIN - COLUMN_GAP) / 2
     };
     let shown = if legs.len() <= slots {
         legs.len()
@@ -572,6 +663,36 @@ fn not_provisioned(fb: &mut Framebuffer, status: &Status) {
 
 #[cfg(test)]
 mod tests {
+
+    /// Ink in the QR code's area, bottom right below the rule.
+    fn qr_ink(f: &Framebuffer) -> usize {
+        (227..290)
+            .flat_map(|x| (59..122).map(move |y| (x, y)))
+            .filter(|&(x, y)| f.is_ink(x, y))
+            .count()
+    }
+
+    fn online(address: &str, web_ui: bool) -> Status {
+        Status {
+            callsign: Some("N0CALL".into()),
+            node_number: Some("123456".into()),
+            state: State::Online {
+                registration: Registration::Registered,
+                address: address.into(),
+                web_ui,
+                legs: alloc::vec![],
+            },
+        }
+    }
+
+    #[test]
+    fn qr_code_only_with_the_web_ui() {
+        assert!(qr_ink(&render(&online("192.0.2.10", true), None)) > 500);
+        assert_eq!(qr_ink(&render(&online("192.0.2.10", false), None)), 0);
+        // The longest IPv4 address still fits version 1.
+        assert!(qr_ink(&render(&online("255.255.255.255", true), None)) > 500);
+    }
+
     use super::*;
 
     /// Rows of ink (top, bottom inclusive) of `s` drawn with its baseline

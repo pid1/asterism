@@ -277,8 +277,9 @@ in
     # board's output without restarting it; --reset restarts it through
     # espflash first. Ctrl+C quits. Not espflash monitor: on macOS it
     # restarts the ESP32-S3 into download mode.
-    # harden [plan|keys|build|simulate|apply|check-build] [--mode M]:
-    # opt-in flash encryption and encrypted settings. Reports only (a dry
+    # harden [plan|keys|build|simulate|apply|check-build] [--mode M]
+    # [--secure-boot]: opt-in flash encryption and encrypted settings, and
+    # optionally Secure Boot v2. Reports only (a dry
     # run) unless `apply --execute`, which asks for a typed confirmation
     # before it burns eFuses. See docs/security.md, "Hardening".
     harden.exec = ''
@@ -334,7 +335,7 @@ in
     echo "  flash-phrases    write (or --erase) the announcement phrase bank on the board"
     echo "  monitor          show the board's serial output, no restart (--reset: restart first)"
     echo "  nodectl          control a node over the network: status, monitor, unlink, settings"
-    echo "  harden           opt-in flash encryption + encrypted settings (dry run unless told)"
+    echo "  harden           opt-in flash encryption, encrypted settings, Secure Boot (dry run unless told)"
     echo ""
     if ! rustup toolchain list 2>/dev/null | grep -q '^esp'; then
       echo "Firmware: run esp-setup once to install the Xtensa toolchain."

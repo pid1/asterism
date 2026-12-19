@@ -19,8 +19,8 @@ own keys. Nothing here is affiliated with Nanit.
 | Module | ESP32-S3-WROOM-1U, 16 MB flash, 8 MB octal PSRAM (the same memory layout as the generic build) |
 | Speaker | ES8311 codec at I2C 0x18 (SDA 41, SCL 38), I2S BCLK 40, WS 42, DOUT 39, no MCLK (the codec clocks from BCLK); amplifier enable on GPIO7 |
 | Clock | TM1652 LED driver on UART2 TX (GPIO2), 19200 baud, 8 data bits, odd parity |
-| Lamp | Red 10, green 11, blue 12, white 13; enable 9; latch 46 (colours take effect on its rising edge) |
-| Top button | GPIO0, low while pressed |
+| Lamp | Red 10, green 11, blue 12, white 13; enable 9; latch 46 (colours take effect on its rising edge). The channels are on or off; brightness is PWM on the latch (LEDC, 5 kHz), even from 5 to 100% with a slight flicker below that |
+| Buttons | Top GPIO0; brightness up 14, down 21; volume up 48, down 47. All low while pressed |
 
 The pin map was worked out for the
 [knee-deep-in-the-crib](https://github.com/pid1/knee-deep-in-the-crib)
@@ -34,14 +34,17 @@ project and confirmed there on hardware.
 | Announcements | Link changes go to local legs with the default `announce_mode = local`, so connect, disconnect and failed-link tones (or phrases, with a phrase bank) play on the speaker |
 | Clock | Node number at power-on (scrolled, as are all texts longer than four characters); `SEtUP` when not set up; `JOIn` while joining Wi-Fi; `no nEt` without Wi-Fi; `On` online (`LAn` without a node password, `rEG` registering, `rEG-` registration failed); `L` and the count while legs are up. A new leg's node number or name scrolls once, a lost one scrolls with a `-` in front. The colon is lit while audio plays. The node number scrolls once a minute while idle |
 | Bluetooth pairing | The six-digit passkey scrolls as `PAIr 123456` until pairing ends |
-| Lamp | Blue while pairing; white for 1 s when a leg comes up, red for 1 s when one goes down; green while audio plays; amber when not set up or without Wi-Fi; otherwise off. Every lamp colour has a clock text with it |
-| Top button | Long press (3 s): a Bluetooth onboarding window. Short press: admits a waiting client. Held while power comes on, it enters ROM download mode instead |
+| Lamp | Blue while a Bluetooth setup window is open (the clock shows `bLE`) and while pairing; white for 1 s when a leg comes up, red for 1 s when one goes down; green while audio plays (also while muted); solid purple while muted or at volume 0; amber when not set up or without Wi-Fi; otherwise off. Every lamp colour has a clock text with it; while muted the clock shows a point after its text |
+| Top button | Short press: mute or unmute (in an open Bluetooth onboarding window, it admits the waiting client instead). Long press (3 s): a Bluetooth onboarding window. Held while power comes on, it enters ROM download mode instead |
+| Volume buttons | Volume in steps of 10, 0 to 100. The clock shows `u 70` and the lamp is blue (purple at 0) for 1.5 s, as the MagTag's volume bar. Saved 3 s after the last press |
+| Brightness buttons | Lamp brightness, 0 (off) to 7 (full). The clock shows `br 3` and the lamp lights white at that level for 1.5 s. Saved 3 s after the last press. At 0 the lamp still shows the pairing blue and the button colours, dimly. The clock keeps its own fixed brightness |
 
 Power saving is off as on every board: the shared `sdkconfig.defaults` pins
 it off and the log shows `Wi-Fi: power save off (WIFI_PS_NONE)`.
 
 Settings read only by this board and the MagTag: `volume` (0 to 100, default 70; 0 mutes).
-The other three buttons, the microphone, the temperature sensor and the fuel
+Read only by this board: `brightness` (0 to 7, default 7). Mute is not saved:
+the speaker is unmuted after a restart. The microphone, the temperature sensor and the fuel
 gauge are not used.
 
 ## Installing
@@ -115,8 +118,9 @@ On one unit, 2026-12-11, firmware 0.1.0 built at commit 255badb, flashed with
     for one 160 ms gap (its limit is 100 ms).
   - **7 talkers** saturate the Wi-Fi link: about 600 send errors a
     minute, and after about 4 min the Wi-Fi task held core 0 past the
-    watchdog (#103). Five talkers at once is this board's tested limit;
-    one or two at a time, the normal case, is far inside it.
+    watchdog (#103). Since 2026-12-18 the S3 boards keep Wi-Fi's hot
+    paths in IRAM with 16 RX and 16 TX buffers, with which an E290 passed
+    8 talkers for 10 minutes; not yet rerun on a Nanit.
   - **Node ticks** stayed on time throughout.
-- **Not yet checked:** the passkey on the clock, the top button, a
+- **Not yet checked:** the passkey on the clock, the top button's 3 s Bluetooth press, a
   transceive link to a node of our own.

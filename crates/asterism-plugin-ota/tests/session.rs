@@ -371,6 +371,19 @@ fn wrong_board_is_refused() {
         upload(&p, Options::default(), &mut Slot::default()),
         Err(Error::WrongBoard { .. })
     ));
+    // Likewise a Secure Boot build (its images also carry a Secure Boot
+    // signature, which tests/secure_boot.rs checks).
+    let p = package_with(
+        &OWN_SEED,
+        &asterism_plugin_ota::board_id(BOARD, asterism_plugin_ota::Hardening::SecureBoot),
+        "0.3.0",
+        &app_image(5000, 9),
+        None,
+    );
+    assert!(matches!(
+        upload(&p, Options::default(), &mut Slot::default()),
+        Err(Error::WrongBoard { .. })
+    ));
 }
 
 #[test]

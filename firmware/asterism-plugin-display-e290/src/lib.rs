@@ -288,13 +288,20 @@ fn run<P: EPaper>(mut panel: P, rx: Receiver<Status>) {
 }
 
 /// The screen's view of a running node: identity from the configuration,
-/// the rest from the node, registration and Wi-Fi.
-pub fn status(callsign: Option<&str>, node_number: &str, feed: &StatusFeed) -> Status {
+/// the rest from the node, registration and Wi-Fi. `web_ui`: the web UI
+/// is running, so the screen shows a QR code of its address.
+pub fn status(
+    callsign: Option<&str>,
+    node_number: &str,
+    feed: &StatusFeed,
+    web_ui: bool,
+) -> Status {
     let state = match feed.ip() {
         None => State::NoWifi,
         Some(ip) => State::Online {
             registration: registration(feed.registration().as_ref()),
             address: address(ip),
+            web_ui,
             legs: feed
                 .snapshot()
                 .map(|s| Leg::from_snapshot(&s))

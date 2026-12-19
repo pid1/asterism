@@ -10,6 +10,8 @@
 //!
 //! `ASTERISM_HARDENED=1` (set by `harden build`) marks a build with flash
 //! encryption and encrypted settings: its board id ends in `-hardened`.
+//! `ASTERISM_SECURE_BOOT=1` as well (`harden build --secure-boot`) marks one
+//! that also has Secure Boot v2: its board id ends in `-hardened-sb`.
 
 use std::path::PathBuf;
 
@@ -26,6 +28,7 @@ fn main() {
     let dev = root.join("firmware/keys/ota-dev-DO-NOT-USE.pub.pem");
     println!("cargo::rerun-if-env-changed=ASTERISM_OTA_PUBKEY_FILE");
     println!("cargo::rerun-if-env-changed=ASTERISM_HARDENED");
+    println!("cargo::rerun-if-env-changed=ASTERISM_SECURE_BOOT");
     println!("cargo::rerun-if-changed={}", dev.display());
     let path = match std::env::var_os("ASTERISM_OTA_PUBKEY_FILE") {
         Some(p) if !p.is_empty() => {
@@ -42,6 +45,11 @@ fn main() {
     let key = read_key(&path);
     let is_dev = key == read_key(&dev);
     let hardened = std::env::var("ASTERISM_HARDENED").is_ok_and(|v| v == "1");
+    let secure_boot = std::env::var("ASTERISM_SECURE_BOOT").is_ok_and(|v| v == "1");
+    assert!(
+        hardened || !secure_boot,
+        "ASTERISM_SECURE_BOOT=1 needs ASTERISM_HARDENED=1: Secure Boot comes only with `harden build`"
+    );
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("ota_key.rs");
     std::fs::write(
         &out,
@@ -51,7 +59,9 @@ fn main() {
              /// True if that is the development key (anyone can sign with it).\n\
              pub const DEV_KEY: bool = {is_dev};\n\
              /// Built with flash encryption and encrypted settings.\n\
-             pub const HARDENED: bool = {hardened};\n"
+             pub const HARDENED: bool = {hardened};\n\
+             /// Built with Secure Boot v2 as well.\n\
+             pub const SECURE_BOOT: bool = {secure_boot};\n"
         ),
     )
     .unwrap();

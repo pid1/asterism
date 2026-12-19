@@ -111,12 +111,24 @@ pub enum State {
     /// Bluetooth pairing: the passkey to type into the client, in the
     /// largest type that fits, with one line of instruction.
     Passkey(Passkey),
+    /// Settings sent over Bluetooth are being saved; the board restarts
+    /// with them in a moment.
+    Saved,
+    /// A Bluetooth setup window is open: what the board advertises as,
+    /// for the person to find it in the setup page or client.
+    Bluetooth {
+        /// The advertised name, e.g. `Asterism-1A2B`.
+        name: String,
+    },
     /// On the network.
     Online {
         /// Registration state.
         registration: Registration,
         /// This node's address on the local network, as text.
         address: String,
+        /// The web UI is running: the screen shows a QR code of its
+        /// address (`HTTP://` and `address`).
+        web_ui: bool,
         /// Connected legs.
         legs: Vec<Leg>,
     },
@@ -217,13 +229,19 @@ impl StatusDisplay {
             }
         }
         let frame = render(status, self.last_heard.as_deref());
-        // The passkey appearing or going is shown at once (pairing gives
-        // the person 30 s, and a full refresh takes 3.3 of them); another
+        // The passkey or the Bluetooth setup screen appearing or going is
+        // shown at once (pairing gives the person 30 s, and a full refresh
+        // takes 3.3 of them); another
         // kind of screen (the node coming online, Wi-Fi lost) within 5 s;
         // changes within one wait for the rate limit (see `policy`).
         let screen = core::mem::discriminant(&status.state);
         let passkey = core::mem::discriminant(&State::Passkey(Passkey::new(0)));
-        let urgency = if screen == passkey || self.shown_kind == Some(passkey) {
+        let bluetooth = core::mem::discriminant(&State::Bluetooth {
+            name: String::new(),
+        });
+        let saved = core::mem::discriminant(&State::Saved);
+        let urgent = |k| k == passkey || k == bluetooth || k == saved;
+        let urgency = if urgent(screen) || self.shown_kind.is_some_and(urgent) {
             Urgency::Immediate
         } else if self.shown_kind != Some(screen) {
             Urgency::NewScreen
@@ -251,6 +269,7 @@ mod tests {
             state: State::Online {
                 registration: Registration::Registered,
                 address: "192.0.2.10".into(),
+                web_ui: true,
                 legs,
             },
         }
