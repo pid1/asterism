@@ -118,6 +118,29 @@ def test_board_flash_encrypted_reads_get_security_info(provision, monkeypatch, o
     assert seen and seen[0][-1] == "get-security-info" and "--port" in seen[0]
 
 
+@pytest.mark.parametrize("encrypted", [False, True])
+def test_esptool_forces_only_an_nvs_encrypted_image(provision, monkeypatch, tmp_path, encrypted):
+    # esptool refuses a plaintext write to a board with flash encryption and
+    # Secure Download Mode on unless forced; the NVS partition is plaintext
+    # by design and only an image encrypted with the NVS keys may be forced.
+    seen = []
+    monkeypatch.setattr(provision, "esptool_cmd", lambda: ["esptool"])
+    monkeypatch.setattr(provision.subprocess, "run", lambda cmd, **kw: (seen.append(cmd), _Done(""))[1])
+
+    class NoLock:
+        def __init__(self, *a, **k): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+    monkeypatch.setattr(provision, "PortLock", NoLock)
+    provision.flash_image(tmp_path / "nvs.bin", 0x9000, "/dev/example", "esptool",
+                          no_stub=encrypted, nvs_encrypted=encrypted)
+    cmd = seen[0]
+    assert cmd[cmd.index("write-flash") + 1:][-2:] == ["0x9000", str(tmp_path / "nvs.bin")]
+    assert ("--force" in cmd) is encrypted
+    provision.flash_image(tmp_path / "nvs.bin", 0x9000, "/dev/example", "espflash", nvs_encrypted=encrypted)
+    assert "--force" not in seen[1]
+
+
 @pytest.mark.parametrize("values, problem", [
     ({"startup_link": "654321"}, None),
     ({"startup_link": "654321", "startup_link_mode": "transceive"}, None),

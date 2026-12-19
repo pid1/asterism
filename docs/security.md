@@ -245,7 +245,7 @@ release images (another board id) and the public development key.
 | Firmware replaced over USB | Yes, anything | Yes, anything (the chip encrypts it) | Only images encrypted with your key (`espsecure encrypt_flash_data` with `flash-encryption-key.bin`); anything else does not boot |
 | Firmware replaced over the network | Signed updates only ([Updates](updates.md)); the override for a logged-in admin | Same, hardened builds signed with your key | Same |
 | JTAG | On | Off for good | Off for good |
-| `provision` over USB | Works | Works (encrypts with `hardening.local/nvs-keys.bin`) | Works (plaintext writes are allowed in Secure Download Mode; encrypts the same way) |
+| `provision` over USB | Works | Works (encrypts with `hardening.local/nvs-keys.bin`) | Works (encrypts the same way, and writes with esptool: espflash cannot connect in Secure Download Mode, and esptool writes the NVS-encrypted image with `--force`, which it wants for any plaintext write there) |
 | Undo | Nothing to undo | **No** (encryption can be switched off once, by burning more) | **No** |
 
 Not protected in any mode: someone holding the board **and** your
@@ -469,12 +469,14 @@ Boot enabled, `BLOCK_KEY1` as `SECURE_BOOT_DIGEST0`, digest slots 1 and 2
 revoked, `SPI_BOOT_CRYPT_CNT` 0x7, JTAG permanently off; espflash found the
 chip in Secure Download Mode and register reads refused. The node booted as
 board `nanit-hardened-sb` with its encrypted settings, joined Wi-Fi,
-registered and served its web UI, and restarted cleanly.
+registered and served its web UI, and restarted cleanly. `provision` then
+wrote new encrypted settings (esptool, in Secure Download Mode) and the
+board used them.
 
 **Not yet verified on hardware:** `harden apply --secure-boot --execute` on
 a fresh board (the eFuses its first boot burns in one go), the bootloader's
-own output (it logs nothing), an update to a Secure Boot board, `provision`
-and USB recovery with pre-encrypted images after it. What has run: `harden build --secure-boot` for the generic
+own output (it logs nothing), an update to a Secure Boot board, and USB
+recovery with pre-encrypted images after it. What has run: `harden build --secure-boot` for the generic
 build in both modes (the E290 and Nanit share its bootloader
 configuration but were not built with Secure Boot), the virtual-eFuse
 simulation for both chips in both
