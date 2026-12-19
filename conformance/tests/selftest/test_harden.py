@@ -54,7 +54,7 @@ def tools_available(harden) -> bool:
 
 def args(**kw) -> argparse.Namespace:
     base = dict(command="plan", dir=None, mode=None, board="generic", port=None, execute=False,
-                features=None, secrets=None, secure_boot=False)
+                features=None, secrets=None, secure_boot=False, upgrade=False)
     base.update(kw)
     return argparse.Namespace(**base)
 
@@ -280,3 +280,78 @@ def test_simulate_secure_boot_on_virtual_efuses(harden, capsys, monkeypatch, boa
     assert "simulation passed" in out
     assert "SECURE_BOOT_EN: False -> True" in out
     assert "KEY_PURPOSE_1: USER -> SECURE_BOOT_DIGEST0" in out
+
+
+# -- upgrade: development mode to release mode with Secure Boot ---------------
+
+def test_upgrade_burns_only_what_development_mode_left(harden):
+    # The bootloader's flash encryption stage never runs on an encrypted
+    # board, so the upgrade burns release mode's own eFuses; Secure
+    # Download Mode is left to the Secure Boot stage.
+    assert [(n, v) for n, v, *_ in harden.upgrade_burns("esp32s3")] == [
+        ("SPI_BOOT_CRYPT_CNT", "7"), ("DIS_DOWNLOAD_MANUAL_ENCRYPT", "1")]
+    first = [n for n, *_ in harden.upgrade_first_boot("esp32s3")]
+    assert first[-1] == "SECURE_BOOT_EN" and "ENABLE_SECURITY_DOWNLOAD" in first
+    dev = {n for n, *_ in harden.burns("esp32s3", "development")}
+    assert not dev & set(first), "the first boot list must leave out what development mode burned"
+
+
+def test_upgrade_is_a_dry_run_without_execute(harden, state, capsys, monkeypatch):
+    _no_board(monkeypatch, harden)
+    a = args(command="upgrade", board="nanit", mode="release", port="/dev/example-port", secure_boot=True)
+    assert harden.cmd_upgrade(a) == 0
+    out = capsys.readouterr().out
+    assert "DRY RUN: nothing was run" in out
+    assert "burn_key BLOCK_KEY0" not in out, "the flash encryption key is already burned"
+    assert "burn_key_digest BLOCK_KEY1" in out and "SECURE_BOOT_DIGEST0" in out
+    assert "burn_efuse SPI_BOOT_CRYPT_CNT 7 DIS_DOWNLOAD_MANUAL_ENCRYPT 1" in out
+    # The key file is checked against the board before anything is written.
+    assert "decrypt_flash_data --aes_xts" in out and "read_flash 0x0 0x1000" in out
+    # Signed images, encrypted by the chip; settings as they are.
+    assert "--encrypt-files 0x0" in out and "bootloader-signed.bin" in out and "-signed.bin" in out
+    assert "secure-boot-signing-key.pem" not in out
+    assert "--virt" not in out
+
+
+@pytest.mark.parametrize("kw", [dict(mode="development", secure_boot=True), dict(mode="release", secure_boot=False),
+                                dict(mode="release", secure_boot=True, board="magtag")])
+def test_upgrade_is_only_to_release_with_secure_boot_on_the_s3(harden, state, monkeypatch, kw):
+    _no_board(monkeypatch, harden)
+    base = dict(command="upgrade", board="nanit", port="/dev/example-port")
+    base.update(kw)
+    with pytest.raises(harden.HardenError):
+        harden.cmd_upgrade(args(**base))
+
+
+def test_the_key_check_wants_an_s3_image(harden, tmp_path):
+    good = tmp_path / "good.bin"
+    good.write_bytes(bytes([0xE9, 3, 2, 0x4F]) + bytes(8) + (9).to_bytes(2, "little") + bytes(4096))
+    harden.check_board_key(good, "esp32s3")
+    # Blank, ciphertext-like (decrypted with the wrong key), another chip's image.
+    for bad in (bytes(4096), b"\x00" + os.urandom(4095),
+                bytes([0xE9, 3, 2, 0x4F]) + bytes(8) + (2).to_bytes(2, "little") + bytes(4096)):
+        f = tmp_path / "bad.bin"
+        f.write_bytes(bad)
+        with pytest.raises(harden.HardenError, match="not the key"):
+            harden.check_board_key(f, "esp32s3")
+
+
+def test_simulate_upgrade_on_virtual_efuses(harden, capsys, monkeypatch):
+    if not tools_available(harden):
+        pytest.skip("esptool (espefuse, espsecure) not installed")
+    real_run = harden.run
+
+    def only_virtual(cmd, **kw):
+        if "espefuse" in cmd:
+            assert "--virt" in cmd and "--port" not in cmd, cmd
+        assert not any(str(c).startswith("/dev/") for c in cmd), cmd
+        return real_run(cmd, **kw)
+
+    monkeypatch.setattr(harden, "run", only_virtual)
+    a = args(command="simulate", board="nanit", mode="release", secure_boot=True)
+    a.upgrade = True
+    assert harden.cmd_simulate(a) == 0
+    out = capsys.readouterr().out
+    assert "upgrade simulation passed" in out
+    assert "SECURE_BOOT_EN: False -> True" in out
+    assert "DIS_DOWNLOAD_MANUAL_ENCRYPT: False -> True" in out
