@@ -64,6 +64,9 @@ class DutConfig:
     #: [registration_mock]: {"url": ..., "password": ..., "timeout_ms": ..., ...}. The host then
     #: registers with a local mock (regmock.py); ``insecure_plain_http = true`` is added here.
     registration_mock: dict | None = None
+    #: [statpost]: {"url": "http://127.0.0.1:<port>/uhandler", "interval_secs": 30}. The host
+    #: then reports its status to a local receiver (statpost_receiver.py) while registered.
+    statpost: dict | None = None
     # [announce]. Off here unless a scenario turns it on (asterism-host's own
     # default is on): link and bridge scenarios count the audio each leg
     # receives, and an announcement is audio. The ANN scenarios test it.
@@ -98,6 +101,8 @@ class DutConfig:
                       f"may_command = {'true' if may else 'false'}"]
         if self.radio is not None:
             lines += ["[radio]", *(f"{k} = {json.dumps(v)}" for k, v in self.radio.items())]
+        if self.statpost is not None:
+            lines += ["[statpost]", *(f"{k} = {json.dumps(v)}" for k, v in self.statpost.items())]
         if self.registration_mock:
             lines += ["[registration_mock]", "insecure_plain_http = true",
                       *(f"{k} = {json.dumps(v)}" for k, v in self.registration_mock.items())]

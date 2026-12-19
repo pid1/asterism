@@ -1672,6 +1672,13 @@ fn outbound_link_setup_text_and_disconnect() {
     n.tick(T0 + 1_399, &mut rec);
     assert!(!kinds(&sent_to(&rec, start, far_addr)).contains(&iax(IaxSubclass::Hangup)));
     n.tick(T0 + 1_400, &mut rec);
+    // Hanging up: neither up nor connecting (statpost would report it as
+    // a new link still connecting).
+    let snap = n.snapshot();
+    assert!(
+        snap.legs.is_empty() && snap.connecting.is_empty(),
+        "{snap:?}"
+    );
     let fs = sent_to(&rec, start, far_addr);
     let h = fs
         .iter()

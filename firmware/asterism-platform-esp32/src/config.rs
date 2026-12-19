@@ -68,6 +68,19 @@ pub struct DeviceConfig {
     /// `port_mapping`: ask the router to forward the IAX2 port with PCP,
     /// NAT-PMP or UPnP (default false: it changes the router's settings).
     pub port_mapping: bool,
+    /// `statpost`: report the node's status to the AllStarLink stats
+    /// service (default false: nothing is sent unless the owner turns it
+    /// on).
+    pub statpost: bool,
+    /// `statpost_url`: where reports go; `None` (unset or empty): ASL3's
+    /// [`asterism_plugin_statpost::DEFAULT_URL`].
+    pub statpost_url: Option<String>,
+    /// `statpost_interval`: seconds between reports, 30 to 600 (default
+    /// 60).
+    pub statpost_interval: u32,
+    /// `statpost_url` or `statpost_interval` is set but unusable: statpost
+    /// stays off (with a warning). Never holds a value.
+    pub statpost_problem: Option<&'static str>,
     /// `announce`: audio announcements on (default true).
     pub announce: bool,
     /// `announce_mode`: who hears them, `local` (default) or `all`.
@@ -97,6 +110,9 @@ impl fmt::Debug for DeviceConfig {
             .field("dns_domain", &self.dns_domain)
             .field("allow_same_nat", &self.allow_same_nat)
             .field("port_mapping", &self.port_mapping)
+            .field("statpost", &self.statpost)
+            .field("statpost_url", &self.statpost_url)
+            .field("statpost_interval", &self.statpost_interval)
             .field("announce", &self.announce)
             .field("announce_mode", &self.announce_audience.as_str())
             .finish()
@@ -165,6 +181,7 @@ impl DeviceConfig {
             Err(e) if e.code() == ESP_ERR_NVS_NOT_FOUND => {
                 return Ok(DeviceConfig {
                     iax_port: DEFAULT_IAX_PORT,
+                    statpost_interval: asterism_plugin_statpost::DEFAULT_INTERVAL_SECS,
                     allow_same_nat: true,
                     announce: true,
                     ..Default::default()
@@ -193,6 +210,25 @@ impl DeviceConfig {
             Ok(l) => (l, None),
             Err(p) => (None, Some(p)),
         };
+        let statpost_url = s("statpost_url")?
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
+        let interval = s("statpost_int")?.filter(|v| !v.trim().is_empty());
+        let statpost_problem = if statpost_url
+            .as_deref()
+            .is_some_and(|u| asterism_plugin_statpost::check_url(u).is_err())
+        {
+            Some(
+                "statpost_url is not a web address (http or https scheme, a host, no user@, ? or #)",
+            )
+        } else if interval
+            .as_deref()
+            .is_some_and(|v| asterism_plugin_statpost::parse_interval(v).is_none())
+        {
+            Some("statpost_interval must be 30 to 600 seconds")
+        } else {
+            None
+        };
         let mode = s("announce_mode")?.filter(|v| !v.is_empty());
         let audience = mode.as_deref().map(Audience::parse);
         Ok(DeviceConfig {
@@ -212,6 +248,13 @@ impl DeviceConfig {
             dns_domain: s("dns_domain")?.filter(|v| !v.is_empty()),
             allow_same_nat: nvs.get_u8("same_nat")?.unwrap_or(1) != 0,
             port_mapping: nvs.get_u8("port_map")?.unwrap_or(0) != 0,
+            statpost: nvs.get_u8("statpost")?.unwrap_or(0) != 0,
+            statpost_url,
+            statpost_interval: interval
+                .as_deref()
+                .and_then(asterism_plugin_statpost::parse_interval)
+                .unwrap_or(asterism_plugin_statpost::DEFAULT_INTERVAL_SECS),
+            statpost_problem,
             announce: nvs.get_u8("announce")?.unwrap_or(1) != 0,
             announce_audience: audience.flatten().unwrap_or_default(),
             announce_mode_bad: audience.is_some_and(|a| a.is_none()),

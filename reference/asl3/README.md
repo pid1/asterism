@@ -10,8 +10,9 @@ host. Testing only against the harness's own scripted
 peer would be circular, so this real ASL3 node is the ground truth for
 AllStarLink behaviour.
 
-It is private and isolated. It never registers, never posts status and never
-talks to the public AllStarLink network (see "Safety" below).
+It is private and isolated. It never registers, never posts status to the
+stats service and never talks to the public AllStarLink network (see
+"Safety" below).
 
 ## Notice: no ASL3 or Asterisk files are redistributed here
 
@@ -39,6 +40,7 @@ reference/asl3/ssh         # interactive shell
 reference/asl3/capture all # re-record the captures in conformance/captures/asl3/
 reference/asl3/capture adpcm   # ADPCM on the wire and ASL3 codec vectors (not part of `all`)
 reference/asl3/capture gsm     # GSM likewise, plus a wire-against-codec check (not part of `all`)
+reference/asl3/capture statpost  # node 1998's statpost reports to a local receiver on the host (not part of `all`)
 reference/asl3/down        # power off (disk kept; next `up` takes ~20 s)
 reference/asl3/down --purge   # also delete the VM disk, EFI vars and cloud-init seed
 ```
@@ -176,6 +178,15 @@ What provisioning changes, starting each time from the pristine packaged files:
 `provision.sh` checks that each edit applied and stops if the packaged files
 have changed shape.
 
+`capture statpost` changes the running VM for a while too: it adds
+`statpost_url` to node 1998's stanza in `custom/rpt/asl3ref.conf` (marked
+`;asl3ref-statpost`), restarts Asterisk, and when done removes the line and
+restarts it again. Its receiver
+(`conformance/asterism_conformance/statpost_receiver.py`) runs on the host
+on `127.0.0.1:$ASL3_STATPOST_PORT` (default 4680); `ASL3_STATPOST_TIME`
+sets `statpost_time` (unset: ASL3's 60 s). See
+[the capture's README](../../conformance/captures/asl3/README.md).
+
 Two things change the running VM for a while and put it back afterwards
 (`up` also undoes both, since it starts again from the packaged files):
 `capture adpcm` and `capture gsm`, and conformance scenarios COD-01 and
@@ -196,7 +207,13 @@ afterwards; lost on any restart) and load `res_convert` for `file convert`. Capt
   start Asterisk if any `register =>` or `statpost_url` line appears.
 - **No public node lookups.** `node_lookup_method = file`; only the static
   [nodes] table is used. `asl3-update-nodelist` is not installed.
-- **No statpost**, no node password (`savenode.conf` stays `ENABLE=0`).
+- **No statpost to the stats service**, no node password (`savenode.conf`
+  stays `ENABLE=0`). Only `capture statpost` sets `statpost_url`, at run
+  time and only to `http://10.0.2.2:<port>/uhandler`, a receiver on the
+  host: before it restarts Asterisk the VM checks that every active
+  `statpost_url` points at `http://10.0.2.2:<port>/` and stops otherwise, the
+  firewall below drops anything else, and the line is removed afterwards (and
+  by any `up`, which keeps refusing to start Asterisk with one).
 - **No outbound internet after provisioning.** nftables in the VM drops all
   output except loopback, the QEMU host `10.0.2.2` (where the DUT runs) and
   DHCP, plus exactly one LAN address and UDP port when `ASL3_DUT_ADDR` is

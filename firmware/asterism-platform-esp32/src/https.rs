@@ -1,6 +1,8 @@
 //! HTTPS requests with ESP-IDF's HTTP client, certificates checked against
 //! ESP-IDF's CA bundle (`esp_crt_bundle`). Blocking: call only from the
-//! low-priority helper threads, never the node thread.
+//! low-priority helper threads, never the node thread. (Statpost may be
+//! configured with a plain-HTTP URL, as ASL3's default is; the same client
+//! then makes a plain request.)
 //!
 //! URLs may carry secrets (a validation URL holds the caller's token) and
 //! bodies may too (the registration body holds the node password), so
@@ -21,6 +23,8 @@ pub struct Reply {
     pub body: Vec<u8>,
     /// True if the body was longer than the limit.
     pub truncated: bool,
+    /// The reply's `Date` header, if any (the board's only wall clock).
+    pub date: Option<String>,
 }
 
 fn connection(timeout: Duration) -> anyhow::Result<EspHttpConnection> {
@@ -38,6 +42,7 @@ fn read_reply(
 ) -> anyhow::Result<Reply> {
     conn.initiate_response()?;
     let status = conn.status();
+    let date = conn.header("Date").map(str::to_owned);
     let mut body = Vec::new();
     let mut truncated = false;
     let mut buf = [0u8; 512];
@@ -59,6 +64,7 @@ fn read_reply(
         status,
         body,
         truncated,
+        date,
     })
 }
 

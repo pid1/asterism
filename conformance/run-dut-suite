@@ -8,6 +8,11 @@
 #   registration  scenarios/test_registration.py (REG-01, REG-02): managed
 #          asterism-host as node 123456 registering with a local mock of the
 #          registration service (no VM needed; never the real service)
+#   statpost  scenarios/test_statpost.py (STP-01 to STP-03): managed
+#          asterism-host reporting its status to a local fake receiver while
+#          registered with the registration mock, compared with ASL3's own
+#          captured reports; STP-02 links it with the VM's node 1998 (never
+#          the real stats service)
 #   md5    scenarios/test_scenarios.py against asterism-host with an MD5 client
 #          (TOK-02, CLI-01, HAR-CALL-01)
 #   none   scenarios/test_scenarios.py against asterism-host with auth = "none"
@@ -31,7 +36,7 @@
 #   ASL3_SSH_PORT, ASL3_CACHE   passed through to reference/asl3/ssh
 #   SUITE_REPORTS      report directory
 #
-# Usage: conformance/run-dut-suite [links|registration|md5|none|clients|webui|radio ...] [-- pytest args]
+# Usage: conformance/run-dut-suite [links|registration|statpost|md5|none|clients|webui|radio ...] [-- pytest args]
 set -uo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -40,12 +45,12 @@ cd "$REPO" || exit 1
 modes=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    links | registration | md5 | none | clients | webui | radio) modes+=("$1"); shift ;;
+    links | registration | statpost | md5 | none | clients | webui | radio) modes+=("$1"); shift ;;
     --) shift; break ;;
-    *) echo "unknown argument: $1 (modes: links registration md5 none clients webui radio; pytest args after --)" >&2; exit 2 ;;
+    *) echo "unknown argument: $1 (modes: links registration statpost md5 none clients webui radio; pytest args after --)" >&2; exit 2 ;;
   esac
 done
-[ ${#modes[@]} -gt 0 ] || modes=(links registration md5 none clients webui radio)
+[ ${#modes[@]} -gt 0 ] || modes=(links registration statpost md5 none clients webui radio)
 
 IAX_PORT="${ASL3_IAX_PORT:-4569}"
 DUT_PORT="${ASL3_DUT_PORT:-4570}"
@@ -118,6 +123,12 @@ run_mode() {
     registration)
       (cd conformance && ASTERISM_HOST_BIN="$HOST_BIN" ASTERISM_DUT_PORT="$((DUT_PORT + 3))" \
         python -m pytest scenarios/test_registration.py --conformance-report "$report" "$@")
+      rc=$?
+      check_report "$report" || rc=1 ;;
+    statpost)
+      (cd conformance && ASTERISM_HOST_BIN="$HOST_BIN" ASTERISM_ASL3="127.0.0.1:$IAX_PORT" \
+        ASTERISM_DUT_PORT="$DUT_PORT" python -m pytest scenarios/test_statpost.py \
+        --conformance-report "$report" "$@")
       rc=$?
       check_report "$report" || rc=1 ;;
     md5)

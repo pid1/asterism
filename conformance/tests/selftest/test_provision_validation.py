@@ -159,3 +159,43 @@ def test_startup_link(provision, values, problem):
         assert errs == []
     else:
         assert any(problem in e for e in errs), errs
+
+
+# The same cases as asterism-plugin-statpost's `urls_are_checked`.
+@pytest.mark.parametrize("url, ok", [
+    ("http://stats.allstarlink.org/uhandler", True),
+    ("HTTPS://example.org", True),
+    ("http://[2001:db8::1]:8080/x", True),
+    ("http://10.0.2.2:4680/uhandler", True),
+    ("ftp://example.org/", False),
+    ("example.org/uhandler", False),
+    ("http:///uhandler", False),
+    ("http://:80/", False),
+    ("http://user:pw@example.org/", False),
+    ("http://example.org/u?x=1", False),
+    ("http://example.org/u#x", False),
+    ("http://example.org/a b", False),
+    ("http://example.org/é", False),
+    ("http://example.org:0/", False),
+    ("http://example.org:65536/", False),
+    ("http://example.org:+80/", False),
+    ("http://[::1]x/", False),
+    ("http://example.org/" + "a" * 200, False),
+])
+def test_statpost_url(provision, url, ok):
+    assert provision.valid_statpost_url(url) is ok
+    errs = provision.validate({**BASE, "statpost_url": url})
+    assert (errs == []) is ok
+    assert all(url not in e for e in errs), "problems name the key, never the value"
+
+
+@pytest.mark.parametrize("value, ok", [("30", True), ("60", True), ("600", True), ("29", False),
+                                       ("601", False), ("", False), ("sixty", False), ("-60", False)])
+def test_statpost_interval(provision, value, ok):
+    assert (provision.validate({**BASE, "statpost_interval": value}) == []) is ok
+
+
+def test_statpost_is_a_bool_and_off_by_default(provision):
+    assert provision.KEYS["statpost"] == ("statpost", "u8", False)
+    assert provision.validate({**BASE, "statpost": "true"}) == []
+    assert provision.validate({**BASE, "statpost": "maybe"}) == ["statpost must be true or false"]

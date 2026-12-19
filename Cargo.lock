@@ -91,6 +91,7 @@ dependencies = [
  "asterism-plugin-lookup-asl-dns",
  "asterism-plugin-ota",
  "asterism-plugin-reg-asl-http",
+ "asterism-plugin-statpost",
  "asterism-plugin-webui",
  "asterism-radio",
  "getrandom",
@@ -183,6 +184,13 @@ name = "asterism-plugin-reg-asl-http"
 version = "0.1.0"
 
 [[package]]
+name = "asterism-plugin-statpost"
+version = "0.1.0"
+dependencies = [
+ "asterism-core",
+]
+
+[[package]]
 name = "asterism-plugin-webui"
 version = "0.1.0"
 dependencies = [
@@ -192,6 +200,7 @@ dependencies = [
  "asterism-plugin-lookup-asl-dns",
  "asterism-plugin-ota",
  "asterism-plugin-reg-asl-http",
+ "asterism-plugin-statpost",
  "flate2",
  "hmac",
  "sha2",

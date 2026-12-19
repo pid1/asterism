@@ -11,6 +11,7 @@ build for `wasm32v1-none` too (no CI check covers that).
 | `asterism-plugin-auth-asl-node` | `Auth` | Inbound node links (user `radio`), source IP checked against a `NodeLookup` |
 | `asterism-plugin-lookup-asl-dns` | (`NodeLookup` building blocks) | Parser and TTL cache for AllStarLink DNS node records |
 | `asterism-plugin-reg-asl-http` | (none; the platform does the HTTPS POST) | HTTPS node registration without the I/O: the request body, the reply parser and the retry schedule |
+| `asterism-plugin-statpost` | (none; a status snapshot and events in, report URLs out; the platform does the HTTP GET) | Status reports to the AllStarLink stats service (ASL3's statpost) without the I/O: the request, built as app_rpt builds it, its schedule and its totals. Off unless the owner sets `statpost`; in `asterism-host` (`[statpost]`, a local receiver only) and every board's firmware. See [below](#statpost-status-reports) |
 | `asterism-plugin-display-status` | (none; a status snapshot in, a framebuffer out) | The status screen for a 296 × 128 1-bit panel and the e-ink refresh policy |
 | `asterism-plugin-announce` | `announce::Voice` | Announcement audio: speech from a phrase bank, tones and CW without one |
 | `asterism-plugin-codec-adpcm` | `codec::Codec` | The ADPCM ASL3 sends as IAX2 format 0x20 (Dialogic ADPCM), bit-exact with ASL3, for peers that cannot do μ-law. In `asterism-host` and every board's firmware (cargo feature `codec-adpcm`, on by default) |
@@ -413,6 +414,36 @@ helper thread (falling back to the system resolver's A record and port 4569
 if `dig` is not installed), so the UDP loop never waits for DNS. The static
 `[nodes]` table is always consulted first, as ASL3 consults its `[nodes]`
 stanza first.
+
+## statpost: status reports
+
+ASL3's app_rpt reports each node's status to the AllStarLink stats service
+when `statpost_url` is set in rpt.conf; this crate does the same for
+Asterism, off unless the owner turns it on (the `statpost` setting, see
+[Configuration](configuration.md#status-reports-statpost)).
+
+What it builds was taken from app_rpt's source (`statpost()`,
+`do_link_post()` and `do_key_post()` in `apps/app_rpt.c`, `__mklinklist()`
+in `apps/app_rpt/rpt_link.c`, `statpost_time` in `rpt_config.c`; app_rpt
+3.10.9 and 3.11.0, github.com/AllStarLink/app_rpt) and checked against ASL3
+posting to a local receiver in the reference VM
+([capture](../conformance/captures/asl3/README.md)). The crate's tests
+replay that capture's timeline and must produce every report byte for byte
+(`tests/asl3_capture.rs`).
+
+| Part | What it does |
+|---|---|
+| `Statpost` | The schedule: a *link report* at start, every interval (default 60 s, clamped to 30 to 600 s as app_rpt clamps `statpost_time`) and 200 ms after a link is added or comes up; a *key report* after the local receiver keys or unkeys. Builds each report's URL with `seqno`, `time`, `nodes` (newest link first, as app_rpt's list), uptime and `keytime` |
+| `Activity` | The totals from the core's events: keyups and transmit time (audio going out through the bridge, a radioless hub's "transmitter"), commands run, transmit timeouts. `totalkerchunks` is always 0, as app_rpt never counts it |
+| `links()` | The node's links from a core status snapshot: node legs as `T` or `R`, outbound links still connecting as `C`; IAX clients are not links |
+| `check_url`, `parse_interval` | The `statpost_url` and `statpost_interval` rules, shared by `provision`, the web UI and the firmware |
+| `parse_http_date`, `WallClock` | A wall clock from HTTP `Date` headers, for boards that have no other |
+
+The board runs it on a `statpost` thread (core 0, low priority, stack in
+PSRAM) that reads the node thread's once-a-second snapshot and totals,
+reports only while registered (as ASL3 does from app_rpt 3.11.0), and takes
+its time from the registration server's `Date` header. It has not been run
+on a board against a receiver yet.
 
 ## The core's own lookup and link features
 

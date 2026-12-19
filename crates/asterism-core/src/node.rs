@@ -2214,7 +2214,9 @@ impl<A: Auth> Node<A> {
             connecting: self
                 .legs
                 .iter()
-                .filter(|l| !l.is_up() && !l.call.is_dead())
+                // Not yet up: a leg being hung up (it was up, or was
+                // refused) is not connecting.
+                .filter(|l| !l.is_up() && !l.call.is_dead() && l.call.state != CallState::HangingUp)
                 .filter_map(|l| {
                     l.outbound
                         .as_ref()
