@@ -390,8 +390,9 @@ Secure Boot, keeping its flash encryption key:
    must give an image for this chip, or the file is not the board's key and
    nothing happens (in release mode, that file is the only way to recover
    the board over USB).
-2. After you type `UPGRADE <MAC>`: the encrypted settings, otadata erased,
-   and the signed bootloader, partition table, app and NVS keys written
+2. After you type `UPGRADE <MAC>`: the encrypted settings, otadata blanked
+   (written as 0xFF: esptool will not erase flash on a board with security
+   features on), and the signed bootloader, partition table, app and NVS keys written
    **encrypted by the chip** (`write_flash --encrypt-files`, which download
    mode can still do in development mode).
 3. The burns: your Secure Boot key's digest into `BLOCK_KEY1`, then release

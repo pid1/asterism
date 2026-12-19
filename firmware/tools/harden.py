@@ -1050,12 +1050,15 @@ def cmd_upgrade(args) -> int:
     secrets = ["--secrets", args.secrets] if args.secrets else []
     provision = [sys.executable, str(FIRMWARE / "tools" / "provision.py"), *secrets, "--nvs-key", str(NVS_KEY),
                  "--no-flash", "--out", nvs_img]
-    erase = esptool + ["erase_region", hex(parts["otadata"][0]), hex(parts["otadata"][1])]
-    # The settings partition as is (NVS encryption is its own); the rest
-    # encrypted by the chip with its own key, headers exactly as built.
+    # otadata blanked by writing 0xFF: esptool refuses to erase flash on a
+    # board with security features on, but writes plaintext. The settings
+    # partition as is (NVS encryption is its own); the rest encrypted by the
+    # chip with its own key, headers exactly as built.
+    blank = "<temporary>/otadata-blank.bin"
     flash = esptool + [
         "write_flash", "--flash_mode", "keep", "--flash_freq", "keep", "--flash_size", "keep",
         hex(parts["nvs"][0]), nvs_img,
+        hex(parts["otadata"][0]), blank,
         "--encrypt-files",
         hex(b["boot"]), str(img["bootloader"]),
         hex(PARTITION_TABLE), str(img["partitions"]),
@@ -1077,8 +1080,9 @@ def cmd_upgrade(args) -> int:
           "bootloader decrypted with your key file, which must give an image for this chip:")
     for c in read_only + [key_check]:
         print("  $ " + " ".join(shown(x) for x in c))
-    print("\nEncrypted settings, otadata, then the signed images, encrypted by the chip:")
-    for c in (provision, erase, flash):
+    print(f"\nEncrypted settings and otadata blanked (0xFF, {parts['otadata'][1]} bytes), then the signed images, "
+          "encrypted by the chip:")
+    for c in (provision, flash):
         print("  $ " + " ".join(shown(x) for x in c))
     print("\nIRREVERSIBLE eFuse burns:")
     for c in (burn_sb, burn_release):
@@ -1151,8 +1155,7 @@ def cmd_upgrade(args) -> int:
             return 1
         if run(real(provision)).returncode != 0:
             raise HardenError("could not build the encrypted settings (nothing was written)")
-        if run(erase).returncode != 0:
-            raise HardenError("erasing otadata failed (nothing was burned; re-run `harden upgrade --execute`)")
+        (t / Path(blank).name).write_bytes(b"\xff" * parts["otadata"][1])
         if run(real(flash)).returncode != 0:
             raise HardenError("flashing failed (nothing was burned; re-run `harden upgrade --execute`)")
         if not sb_done and run(burn_sb).returncode != 0:
