@@ -1,0 +1,19 @@
+[package]
+name = "asterism-dsp-dtmf"
+version.workspace = true
+description = "Asterism DTMF decoder for receive audio: fixed-point Goertzel, no floats, no allocation, sans-IO"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.80"
+categories = ["multimedia::audio", "no-std", "embedded"]
+keywords = ["dtmf", "goertzel", "allstarlink", "ham-radio", "no-std"]
+
+[dependencies]
+asterism-core = { path = "../asterism-core" }
+
+[dev-dependencies]
+# Their decoders turn the ASL3 capture vectors into codec-shaped audio for
+# the false-detection corpus (tests/talk_off.rs).
+asterism-plugin-codec-adpcm = { path = "../asterism-plugin-codec-adpcm" }
+asterism-plugin-codec-gsm = { path = "../asterism-plugin-codec-gsm" }
