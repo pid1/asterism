@@ -118,6 +118,7 @@ async def asl3(details):
     if not _ASL3_STATE["ok"]:
         pytest.skip(_ASL3_STATE["why"])
     a: Asl3 = _ASL3_STATE["asl3"]
+    await a.restore_codecs()  # in case a COD scenario was interrupted
     await a.unlink_all()
     idle, waited, why = await a.wait_idle()
     details["asl3_idle_wait_s"] = waited

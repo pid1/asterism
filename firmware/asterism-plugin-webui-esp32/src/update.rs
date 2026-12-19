@@ -12,7 +12,7 @@ use std::time::Duration;
 use asterism_platform_esp32::sys::{self, StackIn, ThreadSpec};
 use asterism_plugin_ota_esp32::{Ota, OtaError, Phase, Upload};
 use asterism_plugin_webui::update::{
-    needs_of, Gate, Options, UpdateError, UpdatePhase, UpdateStatus, Updater, UploadSink,
+    needs_of, Gate, Hardening, Options, UpdateError, UpdatePhase, UpdateStatus, Updater, UploadSink,
 };
 use esp_idf_svc::hal::cpu::Core;
 use log::warn;
@@ -98,6 +98,13 @@ impl Updater for OtaUpdater {
             board: s.board,
             key_id: s.key_id,
             development_key: s.development_key,
+            hardening: if s.secure_boot {
+                Hardening::SecureBoot
+            } else if s.hardened {
+                Hardening::FlashEncryption
+            } else {
+                Hardening::Off
+            },
             unconfirmed: s.unconfirmed,
             phase: match s.phase {
                 Phase::Idle => UpdatePhase::Idle,

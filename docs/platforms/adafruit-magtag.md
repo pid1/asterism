@@ -188,6 +188,12 @@ only, and once over the web UI's signed update) and provisioned with
 - **E-ink:** full refresh about 2.8 s. By eye through a laptop camera, the
   status screen reads the right way up: registered, the link with its
   direction and node number, the audience.
+- **E-ink partial refresh** (2026-12-17, issue #98): about 0.33 s, with a
+  waveform the driver loads into the IL0373's LUT registers. Seen by eye
+  to update the glass cleanly, with no lasting ghosting and a full
+  refresh after every 30 partials.
+- **Web UI QR code** (2026-12-18): scanned from the screen with a
+  phone camera, it opened the board's config page.
 - **Speaker:** a harness client called the node and sent 440, 554, 659 and
   880 Hz tones. The call completed with no watchdog resets (300 frames). A
   laptop microphone heard 554, 659 and 880 Hz in order, quietly. Later, a

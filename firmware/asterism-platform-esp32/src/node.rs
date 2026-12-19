@@ -672,6 +672,7 @@ fn run(setup: NodeSetup, socket: Arc<UdpSocket>, sender: Sender) -> io::Result<(
         }
         None => None,
     };
+    crate::codec::install(&mut node);
     node.set_lookup(Box::new(setup.lookup.clone()));
     node.set_config_problems(setup.config_problems);
     if let Some(s) = setup.startup_link {

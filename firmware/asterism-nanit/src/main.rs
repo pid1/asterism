@@ -11,11 +11,14 @@
 //!   pairing passkey ([`clock`], [`status`]);
 //! - the lamp lights for pairing, link changes and incoming audio
 //!   ([`lamp`]);
-//! - the top button opens a Bluetooth onboarding window (long press) and
-//!   admits a client (short press).
+//! - the top button opens a Bluetooth onboarding window (long press),
+//!   admits a client in one (short press), and otherwise mutes or unmutes
+//!   the speaker (short press); the side buttons set brightness and volume
+//!   ([`status`]).
 //!
-//! Provisioning key read by this board only: `volume` (u8, 0 to 100,
-//! default 70).
+//! Provisioning keys read by this board only: `volume` (u8, 0 to 100,
+//! default 70) and `brightness` (u8, the lamp's: 0 off to 7 full, default
+//! 7); the buttons change and save both.
 
 mod audio;
 mod board;
@@ -25,6 +28,7 @@ mod status;
 #[path = "../../asterism-e290/src/sysinfo.rs"]
 mod sysinfo;
 
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use asterism_platform_esp32::config::{DeviceConfig, NAMESPACE};
@@ -41,9 +45,7 @@ use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs, NvsDefault};
 use log::{error, info};
 
-use status::{Phase, Status};
-
-const VOLUME_KEY: &str = "volume";
+use status::{Controls, Phase, Status, BRIGHTNESS_KEY, VOLUME_KEY};
 
 fn main() -> anyhow::Result<()> {
     esp_idf_svc::sys::link_patches();
@@ -53,27 +55,39 @@ fn main() -> anyhow::Result<()> {
     // First: notes whether this image is a new, unconfirmed update.
     let boot = BootCheck::start();
     sysinfo::log_boot_report();
+    #[cfg(feature = "codec-bench")]
+    asterism_platform_esp32::codec::bench();
 
     let p = Peripherals::take()?;
-    let parts = board::split(p.pins, p.i2c0, p.i2s0, p.uart2);
+    let parts = board::split(p.pins, p.i2c0, p.i2s0, p.uart2, p.ledc);
     let sys_loop = EspSystemEventLoop::take()?;
     let nvs = EspDefaultNvsPartition::take()?;
     let cfg = DeviceConfig::load(nvs.clone())?;
     info!("config (from NVS): {cfg:?}");
 
+    let brightness = setting(&nvs, BRIGHTNESS_KEY, lamp::MAX_LEVEL).unwrap_or(lamp::MAX_LEVEL);
     let clock = clock::Clock::start(parts.clock);
     let lamp = lamp::Lamp::new(parts.lamp);
-    let volume = volume(&nvs);
+    let volume = setting(&nvs, VOLUME_KEY, 100).unwrap_or(audio::DEFAULT_VOLUME);
     let speaker = audio::start(parts.audio, volume);
+    let top = Arc::new(Mutex::new(PinDriver::input(parts.button, Pull::Up)?));
+    info!("onboarding button: GPIO{} (top)", board::BUTTON_GPIO);
+    let side = parts.side;
     let status = Status::start(
         cfg.node_number.clone(),
         clock,
         lamp,
         speaker.as_ref().map(|(_, s)| s.clone()),
+        Controls {
+            top: top.clone(),
+            brightness_up: PinDriver::input(side.brightness_up, Pull::Up)?,
+            brightness_down: PinDriver::input(side.brightness_down, Pull::Up)?,
+            volume_up: PinDriver::input(side.volume_up, Pull::Up)?,
+            volume_down: PinDriver::input(side.volume_down, Pull::Up)?,
+            brightness,
+            nvs: nvs.clone(),
+        },
     );
-
-    let button = PinDriver::input(parts.button, Pull::Up)?;
-    info!("onboarding button: GPIO{} (top)", board::BUTTON_GPIO);
     // Bluetooth onboarding: a window opens now if the board is not
     // provisioned (or after an apply, or with ble_boot_window); a long
     // press on the top button opens one later. Pairing shows a passkey on
@@ -81,14 +95,19 @@ fn main() -> anyhow::Result<()> {
     let onboard = Onboard::start(
         Setup {
             board: board::NAME,
-            button: Some(Box::new(move || button.is_low()) as ButtonReader),
+            button: Some(
+                Box::new(move || top.lock().unwrap_or_else(|e| e.into_inner()).is_low())
+                    as ButtonReader,
+            ),
             passkey: Some(status.passkey_sink()),
+            saved: Some(status.saved_sink()),
             caps: BoardCaps::default(),
         },
         nvs.clone(),
         &sys_loop,
         cfg.check().is_ok(),
     )?;
+    status.attach_window(onboard.window_flag());
     if let Err(problem) = cfg.check() {
         let why = format!("{problem}; or set up over Bluetooth (setup window open)");
         error!("config: {why}");
@@ -145,13 +164,12 @@ fn main() -> anyhow::Result<()> {
     })
 }
 
-/// The `volume` setting, 0 to 100 (default [`audio::DEFAULT_VOLUME`]).
-fn volume(nvs: &EspDefaultNvsPartition) -> u8 {
+/// A u8 setting from NVS, at most `max`; `None` when it is not set.
+fn setting(nvs: &EspDefaultNvsPartition, key: &str, max: u8) -> Option<u8> {
     EspNvs::<NvsDefault>::new(nvs.clone(), NAMESPACE, false)
         .ok()
-        .and_then(|n| n.get_u8(VOLUME_KEY).ok().flatten())
-        .map(|v| v.min(100))
-        .unwrap_or(audio::DEFAULT_VOLUME)
+        .and_then(|n| n.get_u8(key).ok().flatten())
+        .map(|v| v.min(max))
 }
 
 /// Repeats `why` every minute, forever.

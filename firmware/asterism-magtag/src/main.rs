@@ -54,6 +54,8 @@ fn main() -> anyhow::Result<()> {
     // First: notes whether this image is a new, unconfirmed update.
     let boot = BootCheck::start();
     sysinfo::log_boot_report();
+    #[cfg(feature = "codec-bench")]
+    asterism_platform_esp32::codec::bench();
 
     let p = Peripherals::take()?;
     let parts = board::split(p.pins, p.spi2);
@@ -139,6 +141,7 @@ fn main() -> anyhow::Result<()> {
                 error!("webui: not started: {e:#}");
                 None
             });
+    status.web_ui(_webui.is_some());
     running.service(move || {
         ota.each_second();
     })

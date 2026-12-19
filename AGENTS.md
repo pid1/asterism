@@ -22,7 +22,9 @@ checks behavior against a real ASL3 reference peer (`reference/asl3`).
 | Path | What it is |
 |---|---|
 | `Cargo.toml` | Host workspace: `crates/*`, built with the pinned stable toolchain |
-| `crates/asterism-core` | Platform-agnostic core: IAX2, call tokens, μ-law, traits |
+| `crates/asterism-core` | Platform-agnostic core: IAX2, call tokens, μ-law, traits (`codec::Codec` for codec plugins) |
+| `crates/asterism-plugin-codec-adpcm` | ADPCM codec plugin (IAX2 format 0x20, bit-exact with ASL3), offered after μ-law; in `asterism-host` behind the `codec-adpcm` feature (on by default), not in firmware yet |
+| `crates/asterism-plugin-codec-gsm` | GSM 06.10 full-rate codec plugin (IAX2 format 0x2), a port of libgsm (its notice kept), bit-exact with libgsm and ASL3, offered after μ-law and ADPCM; in `asterism-host` behind the `codec-gsm` feature (on by default), not in firmware yet (the E290's test-only `codec-bench` feature times it) |
 | `crates/asterism-txqueue` | Lock-free single-producer single-consumer datagram ring: the ESP32 node thread queues what the core sends and the `udp-send` thread sends it (host-tested) |
 | `crates/asterism-device-config` | Device access settings (inbound node lists, client accounts) as stored in NVS: decoding and validation, host-tested |
 | `firmware/` | Separate Cargo workspace for ESP32 boards (Xtensa `esp` toolchain, ESP-IDF via embuild) |
@@ -35,7 +37,7 @@ checks behavior against a real ASL3 reference peer (`reference/asl3`).
 | `firmware/asterism-plugin-webui-esp32` | The web UI on `esp_http_server`, settings in NVS as `provision` stores them (`webui` setting, on by default) |
 | `crates/asterism-maintenance` | The maintenance lock: one firmware update, Bluetooth onboarding window or settings save at a time; updates and windows need an idle node and make it refuse new calls and links (host-tested) |
 | `crates/asterism-plugin-ota` | Updates without I/O: signed manifest, Ed25519, versions, update session, self-test, schedule |
-| `crates/asterism-ota-tool` | Host tool: update keys, signing, `verify` (a board's exact checks on a file) |
+| `crates/asterism-ota-tool` | Host tool: update keys, signing, `verify` (a board's exact checks on a file, and for `-hardened-sb` boards the Secure Boot signature ESP-IDF checks) |
 | `firmware/asterism-plugin-ota-esp32` | Updates on the board: slot writes, self-test and rollback, fetcher, the web UI's API |
 | `firmware/keys` | Update public keys; `ota-dev-DO-NOT-USE.pem` is the public development key, the only private key allowed in the repo |
 | `firmware/asterism-plugin-ble-onboard` | Bluetooth LE onboarding on NimBLE (both builds); profile, validation and state machine in `crates/asterism-ble-onboard` ([docs/ble-onboarding.md](docs/ble-onboarding.md)) |
@@ -62,7 +64,7 @@ All commands run inside `devenv shell` (or as `devenv shell -- <command>`).
 | Command | Description |
 |---------|-------------|
 | `check` | `cargo fmt --check` + `cargo clippy -D warnings` (host), `cargo fmt --check` (firmware, fuzz), one version for both workspaces (`firmware/tools/version.py`) |
-| `check-firmware` | `cargo clippy -D warnings` for `firmware/`, with and without the E290's `display` feature, and the MagTag for the ESP32-S2 |
+| `check-firmware` | `cargo clippy -D warnings` for `firmware/`, with and without the E290's `display` feature, with its `codec-bench` feature, and the MagTag for the ESP32-S2 |
 | `tests` | `cargo test --workspace` (host). `devenv test` runs `check` and `tests` |
 | `conformance` | pytest in `conformance/` |
 | `conformance-suite` | Every DUT scenario against a fresh `asterism-host`, the running ASL3 VM (`reference/asl3/up`) and the local registration mock; unexpected skips fail. CI's `links` job (`.github/workflows/links.yml`, also run weekly against the latest ASL3) |
@@ -74,7 +76,7 @@ All commands run inside `devenv shell` (or as `devenv shell -- <command>`).
 | `provision` | Write Wi-Fi and node settings to the board's NVS partition, no rebuild |
 | `build-phrases --from-asl <dir> [--out FILE] [--listen WAV]` | Builds a phrase bank on this machine from a copy of an ASL3 node's `sounds/en` (default output `target/phrases-asl.bin`); never commit the sounds or the bank |
 | `flash-phrases <bank> [--port P] [--dry-run]` | Checks an announcement phrase bank (magic, version, CRC-32, size) and writes it into the board's `phrases` partition (0x620000, 256 KiB) with espflash (or esptool), touching nothing else; `--erase` erases the partition (tones and CW again); `--where` prints offset and size |
-| `harden` | Opt-in flash encryption + encrypted NVS: `plan` (default), `keys`, `build`, `simulate` (virtual eFuses), `apply` (dry run unless `--execute`; agents never pass `--execute`) |
+| `harden` | Opt-in flash encryption + encrypted NVS, and with `--secure-boot` Secure Boot v2: `plan` (default), `keys`, `build`, `simulate` (virtual eFuses; `--upgrade` for the upgrade), `apply` and `upgrade` (development mode to release mode with Secure Boot), dry runs unless `--execute` (agents never pass `--execute`). Test keys go under `target/` (`ASTERISM_HARDENING_DIR`) |
 | `nodectl <command>` | Controls a running node over the network through its web UI (status, links, settings, restart); plain Python. Agents helping a person run a node follow [docs/agent-control.md](docs/agent-control.md). Rule 3 applies to testing it |
 | `monitor` | Shows the board's serial output WITHOUT restarting it; `--reset` restarts it through `espflash reset` first (boot log); blocks until Ctrl+C (`--seconds N`, `--log FILE`, `--port P`). Holds the port lock: `flash`, `provision` and `flash-phrases` refuse while it runs |
 
@@ -224,11 +226,16 @@ State honestly what was tested, and whether it ran on real hardware.
 The owner's rule (2026-12-01): a node is mains-powered infrastructure, so
 **no power saving of any kind** runs on any board: no Wi-Fi modem sleep, no
 power management, light sleep or tickless idle, no dynamic frequency
-scaling, nothing that powers down the radio or baseband.
+scaling, nothing that powers down the radio or baseband. Boards run at full
+capacity (2026-12-18): the CPU at the chip's maximum clock (240 MHz on the
+ESP32-S3 and S2), and the code on the audio path built for speed. Power
+saving, if it ever comes, is its own task started by the owner.
 
 ❌ **Don't:** enable `CONFIG_PM_ENABLE`, tickless idle, Wi-Fi power save
-(`esp_wifi_set_ps` with anything but `WIFI_PS_NONE`) or any sleep option, or
-leave such a setting to an ESP-IDF default.
+(`esp_wifi_set_ps` with anything but `WIFI_PS_NONE`) or any sleep option,
+run the CPU below its maximum, or leave such a setting to an ESP-IDF default.
+Don't trade speed for size unless the board's flash or RAM cannot fit the
+faster build (the MagTag's ESP-IDF C code stays at `-Os` for that reason).
 
 ✅ **Do:** pin every such option in `firmware/sdkconfig.defaults` (or the
 board's own overlay) and check the effective `sdkconfig`; turn Wi-Fi power
@@ -258,3 +265,12 @@ monitor reads its replies. `monitor` holds an advisory lock on the port
 naming the holder, while it or any other process has the port open. Stop the
 monitor first; do not work around the refusal. Put a timeout on every board
 command and treat a timeout as a failure to report.
+
+## Sadr
+
+### Build and test
+- On a Linux host with Nix 2.36.0 and devenv 2.4.0, these run green: `devenv shell -- check`, `tests`, `conformance`, `esp-setup`, `build-firmware e290`, `build-firmware generic`, `check-firmware`, `deny` and `fuzz all 30`. Then `reference/asl3/up` and `conformance-suite` against the local ASL3 VM, which needs /dev/kvm readable by the user. Flashing and hardware tests need a board.
+
+### Toolchain
+- Cargo has no cooldown setting. Date Cargo.lock, firmware/Cargo.lock and fuzz/Cargo.lock with lockage.py, and pin young entries back with `cargo update -p NAME@VERSION --precise OLDER`. When a workflow pins the nixpkgs revision that installs devenv, keep it at the revision that devenv.lock locks, and move the two together.
+- firmware/tools/requirements-ble.txt and requirements-provision.txt pin only the direct pip packages. Their dependencies are not locked and cannot be dated.

@@ -116,6 +116,19 @@ boards; wired to ground, read with the internal pull-up). The Nanit uses
 its top button, **GPIO0**; held while power comes on, it enters ROM
 download mode instead.
 
+**What the board shows while a window is open** (on a configured board; a
+board that is not set up keeps its *Not provisioned* screen): the E290
+(display build) switches to a *Bluetooth setup* screen with the name it
+advertises, such as *Connect to Asterism-1A2B*, within about a second of
+the window opening, and back to its status when it closes. The Nanit's
+clock shows `bLE` and its lamp is blue for the whole window. While a client
+pairs, both show the passkey instead. When an apply starts saving the
+settings, the E290 shows *Settings saved, Restarting with them* and the
+Nanit `donE` with a green lamp, until the board restarts (it waits about
+1.5 s for the screen).
+
+![The Bluetooth setup screen](images/display/bluetooth-setup@3x.png)
+
 ## Pairing
 
 LE Secure Connections only, no legacy pairing, **no bonds kept**: every

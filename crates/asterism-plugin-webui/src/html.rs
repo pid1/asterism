@@ -729,6 +729,23 @@ pub fn firmware_page(
             esc(out, &s.board);
             out.push_str("</dd><dt>Accepts updates signed with key</dt><dd>");
             esc(out, &s.key_id);
+            out.push_str("</dd><dt>Hardening</dt><dd>");
+            match s.hardening {
+                crate::update::Hardening::Off => {
+                    state(out, "muted", "\u{2013}", "Off.");
+                    out.push_str(" No flash encryption, no Secure Boot: both are opt-in (<code>harden</code>, see the security docs).");
+                }
+                crate::update::Hardening::FlashEncryption => {
+                    state(out, "ok", "\u{2713}", "Flash encryption.");
+                    out.push_str(" Settings encrypted. Secure Boot off: it is opt-in (<code>harden --secure-boot</code>).");
+                }
+                crate::update::Hardening::SecureBoot => {
+                    state(out, "ok", "\u{2713}", "Flash encryption and Secure Boot.");
+                    out.push_str(
+                        " Settings encrypted; only firmware signed with the owner's key boots.",
+                    );
+                }
+            }
             out.push_str("</dd>");
         } else {
             out.push_str("<dt>Board</dt><dd>");

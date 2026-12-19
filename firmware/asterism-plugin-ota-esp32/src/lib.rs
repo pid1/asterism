@@ -182,6 +182,10 @@ pub struct Status {
     pub development_key: bool,
     /// Built with flash encryption and encrypted settings.
     pub hardened: bool,
+    /// Built with Secure Boot v2 as well: updates must also be signed with
+    /// the owner's Secure Boot key (ESP-IDF checks it before the slot is
+    /// selected).
+    pub secure_boot: bool,
     /// The running image is new and its self-test has not passed yet
     /// (updates are refused until it does).
     pub unconfirmed: bool,
@@ -232,7 +236,7 @@ impl std::error::Error for OtaError {}
 /// What the board passes to [`Ota::start`].
 pub struct OtaSetup {
     /// The board id ("esp32s3-generic", "e290"); `-hardened` is added for
-    /// hardened builds.
+    /// hardened builds, `-hardened-sb` for those with Secure Boot.
     pub board: &'static str,
     /// The default NVS partition.
     pub nvs: EspDefaultNvsPartition,
@@ -789,7 +793,14 @@ impl Ota {
     /// Starts the update service after the node is running. Logs which key
     /// updates must be signed with.
     pub fn start(setup: OtaSetup) -> Ota {
-        let board = asterism_plugin_ota::board_id(setup.board, key::HARDENED);
+        let hardening = if key::SECURE_BOOT {
+            asterism_plugin_ota::Hardening::SecureBoot
+        } else if key::HARDENED {
+            asterism_plugin_ota::Hardening::FlashEncryption
+        } else {
+            asterism_plugin_ota::Hardening::Off
+        };
+        let board = asterism_plugin_ota::board_id(setup.board, hardening);
         info!(
             "update: board {board}, accepts images signed with key {}{}",
             hex(&manifest::key_id(&key::PUBLIC_KEY)),
@@ -868,6 +879,7 @@ impl Ota {
             key_id: hex(&manifest::key_id(&key::PUBLIC_KEY)),
             development_key: key::DEV_KEY,
             hardened: key::HARDENED,
+            secure_boot: key::SECURE_BOOT,
             unconfirmed: self.inner.boot.pending(),
             phase,
             last_result: last,

@@ -17,6 +17,10 @@ default = []
 # check the rendering against the host (docs/platforms/heltec-e290.md).
 # Without it the line is at debug level, which release builds leave out.
 frame-log = []
+# Test only: partial refreshes on whatever the panel's `PARTIAL` says, and a
+# counter in place of the callsign that changes every 6 s, to check partial
+# refresh and ghosting by eye (issue #98). Never in a release build.
+partial-demo = []
 
 [dependencies]
 esp-idf-svc = { workspace = true, features = ["std"] }

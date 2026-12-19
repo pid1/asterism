@@ -21,6 +21,7 @@
 //! credentials.
 
 pub mod announce;
+pub mod codec;
 pub mod config;
 pub mod control;
 pub mod events;

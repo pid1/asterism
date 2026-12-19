@@ -49,6 +49,9 @@ pub use crate::ssd1680::Timing;
 pub trait EPaper: Send + 'static {
     /// Controller and bus, for the log.
     const NAME: &'static str;
+    /// The panel's partial refresh has been seen to change the glass, so
+    /// the display thread may use it between full refreshes (issue #98).
+    const PARTIAL: bool = false;
     /// Renders `frame` into a panel image (`out` is [`ssd1680::RAM_BYTES`]
     /// long). The default is the E290's orientation.
     fn render(&self, frame: &asterism_plugin_display_status::Framebuffer, out: &mut [u8]) {
@@ -65,6 +68,8 @@ pub trait EPaper: Send + 'static {
 
 impl EPaper for Panel {
     const NAME: &'static str = "SSD1680, SPI 4 MHz";
+    /// Seen to update the glass cleanly on 2026-12-17 (issue #98).
+    const PARTIAL: bool = true;
     fn update(
         &mut self,
         kind: RefreshKind,
@@ -181,7 +186,14 @@ fn run<P: EPaper>(mut panel: P, rx: Receiver<Status>) {
     if !sys::prefer_psram_for_this_thread() {
         warn!("display: frames stay in internal RAM (no PSRAM thread slot left)");
     }
-    let mut display = StatusDisplay::new();
+    let mut display = if P::PARTIAL || cfg!(feature = "partial-demo") {
+        StatusDisplay::with_partial()
+    } else {
+        StatusDisplay::new()
+    };
+    // `partial-demo`: a counter in place of the callsign, one step every
+    // few seconds, so each partial refresh can be checked by eye.
+    let demo_start = sys::now_ms();
     let mut latest: Option<Status> = None;
     // The panel images, in the controller's layout: what to show, and what
     // the panel shows now (for a partial refresh). Allocated here, so in
@@ -199,6 +211,11 @@ fn run<P: EPaper>(mut panel: P, rx: Receiver<Status>) {
         // Only the newest status matters.
         while let Ok(s) = rx.try_recv() {
             latest = Some(s);
+        }
+        if cfg!(feature = "partial-demo") {
+            if let Some(s) = latest.as_mut() {
+                s.callsign = Some(format!("P{}", (sys::now_ms() - demo_start) / 6_000));
+            }
         }
         let Some(status) = &latest else { continue };
         let Some((kind, frame)) = display.update(sys::now_ms(), status) else {
@@ -271,13 +288,20 @@ fn run<P: EPaper>(mut panel: P, rx: Receiver<Status>) {
 }
 
 /// The screen's view of a running node: identity from the configuration,
-/// the rest from the node, registration and Wi-Fi.
-pub fn status(callsign: Option<&str>, node_number: &str, feed: &StatusFeed) -> Status {
+/// the rest from the node, registration and Wi-Fi. `web_ui`: the web UI
+/// is running, so the screen shows a QR code of its address.
+pub fn status(
+    callsign: Option<&str>,
+    node_number: &str,
+    feed: &StatusFeed,
+    web_ui: bool,
+) -> Status {
     let state = match feed.ip() {
         None => State::NoWifi,
         Some(ip) => State::Online {
             registration: registration(feed.registration().as_ref()),
             address: address(ip),
+            web_ui,
             legs: feed
                 .snapshot()
                 .map(|s| Leg::from_snapshot(&s))

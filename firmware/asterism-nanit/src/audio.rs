@@ -11,7 +11,7 @@
 //! both channels, and switches the amplifier on while there is sound and
 //! off after a short tail of silence.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -54,6 +54,11 @@ pub const DEFAULT_VOLUME: u8 = 70;
 pub struct Speaker {
     /// True while frames are arriving (the node is receiving audio).
     pub playing: Arc<AtomicBool>,
+    /// Output volume, 0 to 100; the audio thread applies a change within
+    /// 20 ms.
+    pub volume: Arc<AtomicU8>,
+    /// Muted (the top button): the codec's output is off, the volume kept.
+    pub muted: Arc<AtomicBool>,
 }
 
 /// Sets up the codec and starts the audio thread. Returns the sender to
@@ -122,6 +127,13 @@ pub fn start(p: AudioPins, volume: u8) -> Option<(SyncSender<Pcm>, Speaker)> {
     let playing = Arc::new(AtomicBool::new(false));
     let state = Speaker {
         playing: playing.clone(),
+        volume: Arc::new(AtomicU8::new(volume.min(100))),
+        muted: Arc::new(AtomicBool::new(false)),
+    };
+    let level = Level {
+        volume: state.volume.clone(),
+        muted: state.muted.clone(),
+        applied: volume.min(100),
     };
     let spawned = sys::spawn(
         ThreadSpec {
@@ -131,7 +143,7 @@ pub fn start(p: AudioPins, volume: u8) -> Option<(SyncSender<Pcm>, Speaker)> {
             stack: 12 * 1024,
             stack_in: StackIn::Internal,
         },
-        move || run(rx, i2s, amp, playing),
+        move || run(rx, i2s, amp, playing, i2c, level),
     );
     if let Err(e) = spawned {
         warn!("speaker: thread not started ({e}); no speaker");
@@ -140,11 +152,39 @@ pub fn start(p: AudioPins, volume: u8) -> Option<(SyncSender<Pcm>, Speaker)> {
     Some((tx, state))
 }
 
+/// The volume and mute the buttons set, and the level last written to the
+/// codec.
+struct Level {
+    volume: Arc<AtomicU8>,
+    muted: Arc<AtomicBool>,
+    applied: u8,
+}
+
+impl Level {
+    /// Writes the codec's volume register if the buttons changed it.
+    fn apply(&mut self, i2c: &mut I2cDriver<'static>) {
+        let want = if self.muted.load(Ordering::Relaxed) {
+            0
+        } else {
+            self.volume.load(Ordering::Relaxed).min(100)
+        };
+        if want == self.applied {
+            return;
+        }
+        match (Es8311 { i2c }).set_volume(want) {
+            Ok(()) => self.applied = want,
+            Err(e) => warn!("speaker: volume not set ({e})"),
+        }
+    }
+}
+
 fn run(
     rx: Receiver<Pcm>,
     mut i2s: I2sDriver<'static, I2sTx>,
     mut amp: PinDriver<'static, Output>,
     playing: Arc<AtomicBool>,
+    mut i2c: I2cDriver<'static>,
+    mut level: Level,
 ) {
     let mut up = Upsampler::new();
     let mut held: Vec<Pcm> = Vec::with_capacity(PREBUFFER);
@@ -152,6 +192,7 @@ fn run(
     let mut out = vec![0i16; FRAME_SAMPLES * UP * 2];
     let mut last_frame = Instant::now();
     loop {
+        level.apply(&mut i2c);
         match rx.recv_timeout(Duration::from_millis(20)) {
             Ok(frame) => {
                 if !playing.load(Ordering::Relaxed) {
