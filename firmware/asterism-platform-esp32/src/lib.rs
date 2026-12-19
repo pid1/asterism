@@ -35,6 +35,7 @@ pub mod registration;
 pub mod sender;
 pub mod setup_trace;
 pub mod sys;
+pub mod usbcon;
 pub mod validator;
 pub mod wifi;
 
@@ -119,6 +120,7 @@ struct PortMapShared;
 
 /// The running node, serviced by the caller's task.
 pub struct Running {
+    usb: Arc<Mutex<Option<String>>>,
     port_mapping: Option<PortMapShared>,
     log: Receiver<LogMsg>,
     stats: Arc<Mutex<NodeStats>>,
@@ -134,6 +136,7 @@ pub struct Running {
 /// Cheap to clone; every read takes a lock for a moment.
 #[derive(Clone)]
 pub struct StatusFeed {
+    usb: Arc<Mutex<Option<String>>>,
     port_mapping: Option<PortMapShared>,
     stats: Arc<Mutex<NodeStats>>,
     registration: Option<registration::Shared>,
@@ -176,6 +179,13 @@ impl StatusFeed {
             let _ = &self.port_mapping;
             None
         }
+    }
+
+    /// The USB console port's state in words (ESP32-S3 boards), for
+    /// `status.json`: whether a host polls it and whether console output
+    /// is being taken.
+    pub fn usb_console(&self) -> Option<String> {
+        self.usb.lock().ok().and_then(|u| u.clone())
     }
 
     /// 20 ms ticks the node thread has run (published once a second).
@@ -401,6 +411,7 @@ impl Running {
         let port_mapping = start_port_mapping(cfg, &net);
         let ip = Arc::new(Mutex::new(station.connected_ip()));
         Ok(Running {
+            usb: Arc::new(Mutex::new(None)),
             port_mapping,
             log: log_rx,
             stats,
@@ -421,6 +432,7 @@ impl Running {
     /// Handles for a status display.
     pub fn status_feed(&self) -> StatusFeed {
         StatusFeed {
+            usb: self.usb.clone(),
             port_mapping: self.port_mapping.clone(),
             stats: self.stats.clone(),
             registration: self.registration.clone(),
@@ -444,6 +456,7 @@ impl Running {
             (self.station.connected_ip().is_none()).then(std::time::Instant::now);
         let mut last_second = std::time::Instant::now();
         let mut seconds: u64 = 0;
+        let mut usb = usbcon::Watch::default();
         loop {
             match self.log.recv_timeout(Duration::from_millis(250)) {
                 Ok(msg) => info!("{}", msg.render()),
@@ -456,6 +469,10 @@ impl Running {
             if last_second.elapsed() >= Duration::from_secs(1) {
                 last_second += Duration::from_secs(1);
                 seconds += 1;
+                usb.tick();
+                if let Ok(mut u) = self.usb.lock() {
+                    *u = usb.describe();
+                }
                 each_second();
                 if seconds.is_multiple_of(10) {
                     self.station.keep_up();

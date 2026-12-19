@@ -90,6 +90,7 @@ impl Backend for Fake {
             }),
             lan_address: Some(HOST.into()),
             port_mapping: None,
+            usb_console: None,
             iax_port: 4569,
             links: vec![Link {
                 name: "654321".into(),

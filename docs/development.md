@@ -228,7 +228,11 @@ more (no console, no reset, no flashing) until the board was unplugged, while
 the node itself kept running. Ten `espflash reset` cycles and ten
 attach/detach cycles of the new `monitor` did not reproduce it, but it has
 since followed two espflash resets about 2 s apart, so keep resets few and
-at least 10 s apart (#62; the cause is not known). `espflash monitor` is not
+at least 10 s apart (#62; the cause is not known). If it happens, read
+`usb_console` in the board's `/status.json` before replugging: it says
+whether the computer still polls the port and whether console output is
+waiting. A board that restarts by itself (a panic, an update) re-attaches
+its USB port; `monitor` notices and carries on. `espflash monitor` is not
 used either: on macOS it
 leaves DTR asserted, which restarts the ESP32-S3 into its ROM download mode
 (`boot:0x0 (DOWNLOAD(USB/UART0))`, "waiting for download").
