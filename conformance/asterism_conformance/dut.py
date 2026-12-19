@@ -303,12 +303,12 @@ class Asl3:
     async def playback(self, node: str, sound: str = "rpt/goodafternoon") -> None:
         await self.rx(f"rpt playback {node} {sound}")
 
-    # ADPCM only (COD-01): comment out every active `allow = ulaw` and
-    # `allow = gsm` in iax.conf ([general], [radio] and the client
-    # templates), leaving `allow = adpcm`. `restore_codecs` undoes it; `up`
-    # also starts again from the packaged file.
-    _ADPCM_ON = r"s/^allow = (ulaw|gsm)/;adpcm-only allow = \1/"
-    _ADPCM_OFF = r"s/^;adpcm-only allow = /allow = /"
+    # One codec only (COD-01 ADPCM, COD-02 GSM): comment out every other
+    # active `allow = ulaw|adpcm|gsm` in iax.conf ([general], [radio] and the
+    # client templates) with the marker `;<codec>-only`. `restore_codecs`
+    # undoes it; `up` also starts again from the packaged file.
+    _CODECS = ("ulaw", "adpcm", "gsm")
+    _CODEC_OFF = r"s/^;(adpcm|gsm)-only allow = /allow = /"
     TONE_SOUND = "asl3ref-tone1k"
 
     def _iax_conf_sync(self, expr: str, timeout: float = 30) -> None:
@@ -317,19 +317,30 @@ class Asl3:
         out = subprocess.run([self.ssh, cmd], capture_output=True, text=True, timeout=timeout)
         assert out.returncode == 0, f"iax.conf edit failed: {out.stderr.strip()[:200]}"
 
+    async def codec_only(self, codec: str) -> None:
+        """Limits ASL3's IAX2 codecs to ``codec`` ("adpcm" or "gsm")."""
+        assert codec in self._CODECS[1:], codec
+        others = "|".join(c for c in self._CODECS if c != codec)
+        await asyncio.to_thread(self._iax_conf_sync,
+                                rf"s/^allow = ({others})/;{codec}-only allow = \1/")
+
     async def adpcm_only(self) -> None:
         """Limits ASL3's IAX2 codecs to ADPCM (format 0x20)."""
-        await asyncio.to_thread(self._iax_conf_sync, self._ADPCM_ON)
+        await self.codec_only("adpcm")
+
+    async def gsm_only(self) -> None:
+        """Limits ASL3's IAX2 codecs to GSM (format 0x2)."""
+        await self.codec_only("gsm")
 
     def _restore_sync(self, timeout: float = 30) -> None:
-        cmd = ("if sudo grep -q '^;adpcm-only' /etc/asterisk/iax.conf; then "
-               f"sudo sed -i -E {shlex.quote(self._ADPCM_OFF)} /etc/asterisk/iax.conf"
+        cmd = ("if sudo grep -qE '^;(adpcm|gsm)-only' /etc/asterisk/iax.conf; then "
+               f"sudo sed -i -E {shlex.quote(self._CODEC_OFF)} /etc/asterisk/iax.conf"
                " && sudo asterisk -rx 'iax2 reload' >/dev/null; fi")
         out = subprocess.run([self.ssh, cmd], capture_output=True, text=True, timeout=timeout)
         assert out.returncode == 0, f"iax.conf restore failed: {out.stderr.strip()[:200]}"
 
     async def restore_codecs(self) -> None:
-        """Undoes :meth:`adpcm_only`; does nothing (no reload) when it was
+        """Undoes :meth:`codec_only`; does nothing (no reload) when it was
         not applied. The ``asl3`` fixture runs it before every scenario."""
         await asyncio.to_thread(self._restore_sync)
 

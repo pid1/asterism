@@ -19,6 +19,14 @@ announce = ["dep:asterism-plugin-announce"]
 # node refuses every inbound call and link (AUTH-00 on hardware, #8). It
 # only leaves plugins out; it never adds a bypass.
 no-auth = []
+# Codec plugins (issues #18, #19): offered after μ-law, used only with peers
+# that cannot do μ-law. The board crates turn them on by default (CPU cost
+# per board in docs/plugins.md).
+codec-adpcm = ["dep:asterism-plugin-codec-adpcm"]
+codec-gsm = ["dep:asterism-plugin-codec-gsm"]
+# Test only: time the GSM 06.10 codec at boot and log its CPU cost per
+# 20 ms frame (docs/plugins.md, "codec-gsm").
+codec-bench = ["dep:asterism-plugin-codec-gsm"]
 
 [dependencies]
 esp-idf-svc = { workspace = true, features = ["std"] }
@@ -27,6 +35,8 @@ anyhow.workspace = true
 asterism-core.workspace = true
 asterism-device-config.workspace = true
 asterism-plugin-announce = { workspace = true, optional = true }
+asterism-plugin-codec-adpcm = { workspace = true, optional = true }
+asterism-plugin-codec-gsm = { workspace = true, optional = true }
 asterism-maintenance.workspace = true
 asterism-plugin-auth-asl-node.workspace = true
 asterism-plugin-auth-asl-public.workspace = true

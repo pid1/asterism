@@ -13,7 +13,7 @@ name = "asterism-e290"
 harness = false # no test harness on the device; keeps rust-analyzer quiet
 
 [features]
-default = ["announce"]
+default = ["announce", "codec-adpcm", "codec-gsm"]
 # Audio announcements: *70 status and link changes, as tones and CW until a
 # phrase-bank partition exists (see docs/configuration.md).
 announce = ["asterism-platform-esp32/announce"]
@@ -28,6 +28,13 @@ display = ["dep:asterism-plugin-display-e290", "dep:asterism-plugin-display-stat
 frame-log = ["display", "asterism-plugin-display-e290/frame-log"]
 # Test only: partial refreshes with a counter on the screen (issue #98).
 partial-demo = ["display", "asterism-plugin-display-e290/partial-demo"]
+# Codec plugins, offered after μ-law for peers that cannot do μ-law (on by
+# default; CPU cost per board in docs/plugins.md).
+codec-adpcm = ["asterism-platform-esp32/codec-adpcm"]
+codec-gsm = ["asterism-platform-esp32/codec-gsm"]
+# Test only: time the GSM 06.10 codec at boot and log the CPU cost per
+# 20 ms frame (issue #19; docs/plugins.md, "codec-gsm").
+codec-bench = ["asterism-platform-esp32/codec-bench"]
 
 [dependencies]
 esp-idf-svc = { workspace = true, features = ["std", "binstart"] }

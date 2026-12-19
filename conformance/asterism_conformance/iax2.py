@@ -15,6 +15,10 @@ Sources (clean room, no implementation code read):
   format (0x20), with the details ASL3 uses observed on the reference VM
   (see crates/asterism-plugin-codec-adpcm and reference/asl3/FINDINGS.md).
 
+One exception to the clean room: the GSM 06.10 decoder (format 0x2) is
+ported from crates/asterism-plugin-codec-gsm, itself a port of libgsm (the
+codec ASL3 uses); libgsm's notice is kept with it below.
+
 Everything here is pure functions and dataclasses; no I/O.
 """
 
@@ -693,6 +697,181 @@ class AdpcmState:
     def encode(self, samples: Iterable[int]) -> bytes:
         s = [max(-32768, min(32767, int(v))) for v in samples]
         return bytes(self._code(s[i]) << 4 | self._code(s[i + 1]) for i in range(0, len(s) - 1, 2))
+
+
+# --------------------------------------------------------------------------
+# GSM 06.10 full rate (format 0x2), decoder only: 33-byte frames (signature
+# nibble 0xD, then 76 parameters most significant bit first) to 160 samples.
+# Bit-exact with libgsm, which ASL3 uses. Ported from
+# crates/asterism-plugin-codec-gsm, itself a port of libgsm, whose notice is
+# kept as its licence requires:
+#
+#   Copyright 1992, 1993, 1994 by Jutta Degener and Carsten Bormann,
+#   Technische Universitaet Berlin
+#
+#   Any use of this software is permitted provided that this notice is not
+#   removed and that neither the authors nor the Technische Universitaet
+#   Berlin are deemed to have made any representations as to the
+#   suitability of this software for any purpose nor are held responsible
+#   for any defects of this software.  THERE IS ABSOLUTELY NO WARRANTY FOR
+#   THIS SOFTWARE.
+# --------------------------------------------------------------------------
+
+GSM_FRAME_BYTES = 33
+_GSM_QLB = (3277, 11469, 21299, 32767)
+_GSM_FAC = (18431, 20479, 22527, 24575, 26623, 28671, 30719, 32767)
+_GSM_LAR_DEC = ((0, -32, 13107), (0, -32, 13107), (2048, -16, 13107), (-2560, -16, 13107),
+                (94, -8, 19223), (-1792, -8, 17476), (-341, -4, 31454), (-1144, -4, 29708))
+_GSM_SEGMENTS = ((0, 13), (13, 27), (27, 40), (40, 160))
+
+
+def _w(v: int) -> int:
+    """Truncates to a signed 16-bit word, as C does on assignment."""
+    v &= 0xFFFF
+    return v - 0x10000 if v & 0x8000 else v
+
+
+def _sat(v: int) -> int:
+    return -32768 if v < -32768 else 32767 if v > 32767 else v
+
+
+def _mult_r(a: int, b: int) -> int:
+    if a == -32768 and b == -32768:
+        return 32767
+    return _w((a * b + 16384) >> 15)
+
+
+def _asr(a: int, n: int) -> int:
+    if n >= 16:
+        return -1 if a < 0 else 0
+    if n <= -16:
+        return 0
+    return _w(a << -n) if n < 0 else a >> n
+
+
+def _asl(a: int, n: int) -> int:
+    if n >= 16:
+        return 0
+    if n <= -16:
+        return -1 if a < 0 else 0
+    return _asr(a, -n) if n < 0 else _w(a << n)
+
+
+def gsm_unpack(frame: bytes) -> tuple | None:
+    """(larc[8], [(nc, bc, mc, xmaxc, xmc[13])] * 4), or None without the
+    0xD signature."""
+    if len(frame) != GSM_FRAME_BYTES or frame[0] >> 4 != 0xD:
+        return None
+    bits = int.from_bytes(frame, "big")
+    pos = 260  # bits left after the signature
+
+    def take(n: int) -> int:
+        nonlocal pos
+        pos -= n
+        return (bits >> pos) & ((1 << n) - 1)
+
+    larc = [take(n) for n in (6, 6, 5, 5, 4, 4, 3, 3)]
+    subs = [(take(7), take(2), take(2), take(6), [take(3) for _ in range(13)]) for _ in range(4)]
+    return larc, subs
+
+
+class GsmDecoder:
+    """One direction's GSM 06.10 decoder state, from the reset state."""
+
+    def __init__(self) -> None:
+        self.drp = [0] * 160
+        self.nrp = 40
+        self.v = [0] * 9
+        self.larpp = [[0] * 8, [0] * 8]
+        self.j = 0
+        self.msr = 0
+
+    @staticmethod
+    def _rpe(xmaxc: int, mc: int, xmc: list[int]) -> list[int]:
+        exp = (xmaxc >> 3) - 1 if xmaxc > 15 else 0
+        mant = xmaxc - (exp << 3)
+        if mant == 0:
+            exp, mant = -4, 7
+        else:
+            while mant <= 7:
+                mant = mant << 1 | 1
+                exp -= 1
+            mant -= 8
+        t1 = _GSM_FAC[mant]
+        t2 = _sat(6 - exp)
+        t3 = _asl(1, _sat(t2 - 1))
+        ep = [0] * 40
+        for i, c in enumerate(xmc):
+            ep[mc + 3 * i] = _asr(_sat(_mult_r(t1, ((c << 1) - 7) << 12) + t3), t2)
+        return ep
+
+    @staticmethod
+    def _rp(seg: int, prev: list[int], cur: list[int]) -> list[int]:
+        out = []
+        for p, c in zip(prev, cur):
+            if seg == 0:
+                v = _sat(_sat((p >> 2) + (c >> 2)) + (p >> 1))
+            elif seg == 1:
+                v = _sat((p >> 1) + (c >> 1))
+            elif seg == 2:
+                v = _sat(_sat((p >> 2) + (c >> 2)) + (c >> 1))
+            else:
+                v = c
+            t = 32767 if v == -32768 else abs(v)
+            r = t << 1 if t < 11059 else t + 11059 if t < 20070 else _sat((t >> 2) + 26112)
+            out.append(-r if v < 0 else r)
+        return out
+
+    def decode_frame(self, frame: bytes) -> list[int]:
+        """160 samples for one 33-byte frame ([] for a frame without the
+        signature, which libgsm refuses too)."""
+        u = gsm_unpack(frame)
+        if u is None:
+            return []
+        larc, subs = u
+        wt: list[int] = []
+        drp = self.drp
+        for nc, bc, mc, xmaxc, xmc in subs:
+            erp = self._rpe(xmaxc, mc, xmc)
+            nr = nc if 40 <= nc <= 120 else self.nrp
+            self.nrp = nr
+            brp = _GSM_QLB[bc]
+            for i in range(40):
+                drp[120 + i] = _sat(erp[i] + _mult_r(brp, drp[120 + i - nr]))
+            wt += drp[120:160]
+            drp[0:120] = drp[40:160]
+        cur = self.j
+        self.j ^= 1
+        lar = self.larpp[cur]
+        for i, (c, (b, mic, inva)) in enumerate(zip(larc, _GSM_LAR_DEC)):
+            t = _w(_sat(c + mic) << 10)
+            t = _mult_r(inva, _sat(t - (b << 1)))
+            lar[i] = _sat(t + t)
+        prev = self.larpp[self.j]
+        out = [0] * 160
+        v = self.v
+        for seg, (a, b) in enumerate(_GSM_SEGMENTS):
+            rp = self._rp(seg, prev, lar)
+            for k in range(a, b):
+                sri = wt[k]
+                for i in range(7, -1, -1):
+                    sri = _sat(sri - _mult_r(rp[i], v[i]))
+                    v[i + 1] = _sat(v[i] + _mult_r(rp[i], sri))
+                v[0] = sri
+                out[k] = sri
+        msr = self.msr
+        for k in range(160):
+            msr = _sat(out[k] + _mult_r(msr, 28180))
+            out[k] = _sat(msr + msr) & ~7
+        self.msr = msr
+        return out
+
+    def decode(self, data: bytes) -> list[int]:
+        """Every whole 33-byte frame in ``data``, in order."""
+        out: list[int] = []
+        for i in range(0, len(data) - GSM_FRAME_BYTES + 1, GSM_FRAME_BYTES):
+            out += self.decode_frame(data[i:i + GSM_FRAME_BYTES])
+        return out
 
 
 # --------------------------------------------------------------------------

@@ -38,6 +38,7 @@ reference/asl3/ssh sudo asterisk -rx 'rpt nodes 1998'   # run any command in the
 reference/asl3/ssh         # interactive shell
 reference/asl3/capture all # re-record the captures in conformance/captures/asl3/
 reference/asl3/capture adpcm   # ADPCM on the wire and ASL3 codec vectors (not part of `all`)
+reference/asl3/capture gsm     # GSM likewise, plus a wire-against-codec check (not part of `all`)
 reference/asl3/down        # power off (disk kept; next `up` takes ~20 s)
 reference/asl3/down --purge   # also delete the VM disk, EFI vars and cloud-init seed
 ```
@@ -156,6 +157,7 @@ answers, plays "connected to node ...", then runs `Rpt(<node>,P,<name>-P)`
 | `guest/provision.sh` | runs in the VM as root: installs ASL3, keeps a pristine copy of `/etc/asterisk` in `/etc/asterisk-shipped`, applies our edits and snippets, firewall, safety checks |
 | `snippets/` | stanzas this project wrote, installed into `/etc/asterisk/custom/` |
 | `adpcm-vectors.py` | runs in the VM (`capture adpcm` pipes it over SSH): ADPCM known-answer vectors from ASL3's own codec through `file convert` |
+| `gsm-vectors.py` | runs in the VM (`capture gsm` pipes it over SSH): GSM known-answer vectors from the libgsm ASL3's codec_gsm links, called directly and through `file convert` (which must agree) |
 | `FINDINGS.md` | protocol facts observed in the captures |
 | `.cache/` | VM image, overlay disk, SSH key, logs, `shipped-config/` (git-ignored) |
 
@@ -176,12 +178,13 @@ have changed shape.
 
 Two things change the running VM for a while and put it back afterwards
 (`up` also undoes both, since it starts again from the packaged files):
-`capture adpcm` and conformance scenario COD-01 limit iax.conf to ADPCM by
-commenting out every active `allow = ulaw` and `allow = gsm` line (marked
-`;adpcm-only`) and run `iax2 reload`; the `asl3` fixture restores any such
-line before every scenario. `capture adpcm` also adds a runtime-only
-`adpcmtone` extension to `[iax-client]` (removed afterwards; lost on any
-restart) and loads `res_convert` for `file convert`. Both write test tones
+`capture adpcm` and `capture gsm`, and conformance scenarios COD-01 and
+COD-02, limit iax.conf to one codec (ADPCM or GSM) by commenting out every
+other active `allow = ulaw`, `allow = adpcm` and `allow = gsm` line (marked
+`;adpcm-only` or `;gsm-only`) and run `iax2 reload`; the `asl3` fixture
+restores any such line before every scenario. The captures also add a
+runtime-only `adpcmtone` or `gsmtone` extension to `[iax-client]` (removed
+afterwards; lost on any restart) and load `res_convert` for `file convert`. Captures and scenarios write test tones
 (`asl3ref-tone1k.sln`, `asl3ref-twotone.sln`) to the VM's sounds directory. `reference/asl3/ssh sudo diff -r /etc/asterisk-shipped
 /etc/asterisk` shows every change.
 

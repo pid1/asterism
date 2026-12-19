@@ -44,6 +44,8 @@ fn main() -> anyhow::Result<()> {
     // First: notes whether this image is a new, unconfirmed update.
     let boot = BootCheck::start();
     sysinfo::log_boot_report();
+    #[cfg(feature = "codec-bench")]
+    asterism_platform_esp32::codec::bench();
 
     let peripherals = Peripherals::take()?;
     #[cfg(feature = "display")]

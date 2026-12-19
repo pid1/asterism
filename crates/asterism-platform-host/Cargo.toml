@@ -13,13 +13,15 @@ name = "asterism-host"
 path = "src/bin/asterism-host.rs"
 
 [features]
-default = ["announce", "codec-adpcm"]
+default = ["announce", "codec-adpcm", "codec-gsm"]
 # Audio announcements (*70 status, link changes): speech from a phrase bank,
 # tones and CW without one. `[announce]` in the config turns them off.
 announce = ["dep:asterism-plugin-announce"]
 # The ADPCM codec (IAX2 format 0x20), offered after mu-law for peers that
 # cannot do mu-law.
 codec-adpcm = ["dep:asterism-plugin-codec-adpcm"]
+# GSM 06.10 full rate (IAX2 format 0x2), offered after mu-law and ADPCM.
+codec-gsm = ["dep:asterism-plugin-codec-gsm"]
 
 [dependencies]
 asterism-core = { path = "../asterism-core" }
@@ -30,6 +32,7 @@ asterism-plugin-lookup-asl-dns = { path = "../asterism-plugin-lookup-asl-dns" }
 asterism-plugin-reg-asl-http = { path = "../asterism-plugin-reg-asl-http" }
 asterism-plugin-announce = { path = "../asterism-plugin-announce", optional = true }
 asterism-plugin-codec-adpcm = { path = "../asterism-plugin-codec-adpcm", optional = true }
+asterism-plugin-codec-gsm = { path = "../asterism-plugin-codec-gsm", optional = true }
 asterism-plugin-webui = { path = "../asterism-plugin-webui" }
 asterism-plugin-ota = { path = "../asterism-plugin-ota" }
 asterism-device-config = { path = "../asterism-device-config" }

@@ -40,6 +40,11 @@ exceptions = [
     # OSI-approved). It is linked only into the fuzz targets in fuzz/, never
     # into asterism-host or any firmware image.
     { allow = ["NCSA"], crate = "libfuzzer-sys" },
+    # 2026-12-18: our GSM 06.10 codec is a port of libgsm, whose notice it
+    # keeps (crates/asterism-plugin-codec-gsm/src/lib.rs). libgsm's licence
+    # (SPDX TU-Berlin-2.0) is permissive: any use, provided the notice stays
+    # and no warranty is implied. It is compatible with BSD-3-Clause.
+    { allow = ["TU-Berlin-2.0"], crate = "asterism-plugin-codec-gsm" },
 ]
 
 [licenses.private]

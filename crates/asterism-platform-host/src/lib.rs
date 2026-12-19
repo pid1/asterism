@@ -1352,11 +1352,14 @@ impl Host {
 }
 
 /// Installs the codec plugins built in (cargo features): offered after
-/// μ-law, used only with peers that cannot do μ-law.
+/// μ-law, used only with peers that cannot do μ-law. ADPCM comes before
+/// GSM: better audio for less CPU, where a peer offers both.
 fn install_codecs<A: asterism_core::Auth>(node: &mut Node<A>) {
     #[cfg(feature = "codec-adpcm")]
     node.add_codec(Box::new(asterism_plugin_codec_adpcm::Adpcm));
-    #[cfg(not(feature = "codec-adpcm"))]
+    #[cfg(feature = "codec-gsm")]
+    node.add_codec(Box::new(asterism_plugin_codec_gsm::Gsm));
+    #[cfg(not(any(feature = "codec-adpcm", feature = "codec-gsm")))]
     let _ = node;
 }
 

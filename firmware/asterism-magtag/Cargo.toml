@@ -13,7 +13,7 @@ name = "asterism-magtag"
 harness = false # no test harness on the device; keeps rust-analyzer quiet
 
 [features]
-default = ["announce"]
+default = ["announce", "codec-adpcm", "codec-gsm"]
 # Audio announcements: *70 status and link changes, played on the speaker.
 announce = ["asterism-platform-esp32/announce"]
 # A build with no auth plugin: refuses every inbound call (AUTH-00, #8).
@@ -21,6 +21,13 @@ no-auth = ["asterism-platform-esp32/no-auth"]
 # Test only: partial refreshes with a counter on the screen (issue #98).
 partial-demo = ["asterism-plugin-display-e290/partial-demo"]
 
+# Codec plugins, offered after μ-law for peers that cannot do μ-law (on by
+# default; CPU cost per board in docs/plugins.md).
+codec-adpcm = ["asterism-platform-esp32/codec-adpcm"]
+codec-gsm = ["asterism-platform-esp32/codec-gsm"]
+# Test only: time the GSM 06.10 codec at boot and log the CPU cost per
+# 20 ms frame (issue #19; docs/plugins.md, "codec-gsm").
+codec-bench = ["asterism-platform-esp32/codec-bench"]
 [dependencies]
 esp-idf-svc = { workspace = true, features = ["std", "binstart"] }
 asterism-core.workspace = true

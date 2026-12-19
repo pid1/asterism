@@ -13,7 +13,8 @@ build for `wasm32v1-none` too (no CI check covers that).
 | `asterism-plugin-reg-asl-http` | (none; the platform does the HTTPS POST) | HTTPS node registration without the I/O: the request body, the reply parser and the retry schedule |
 | `asterism-plugin-display-status` | (none; a status snapshot in, a framebuffer out) | The status screen for a 296 × 128 1-bit panel and the e-ink refresh policy |
 | `asterism-plugin-announce` | `announce::Voice` | Announcement audio: speech from a phrase bank, tones and CW without one |
-| `asterism-plugin-codec-adpcm` | `codec::Codec` | The ADPCM ASL3 sends as IAX2 format 0x20 (Dialogic ADPCM), bit-exact with ASL3, for peers that cannot do μ-law. In `asterism-host` (cargo feature `codec-adpcm`, on by default); not yet in any firmware build |
+| `asterism-plugin-codec-adpcm` | `codec::Codec` | The ADPCM ASL3 sends as IAX2 format 0x20 (Dialogic ADPCM), bit-exact with ASL3, for peers that cannot do μ-law. In `asterism-host` and every board's firmware (cargo feature `codec-adpcm`, on by default) |
+| `asterism-plugin-codec-gsm` | `codec::Codec` | GSM 06.10 full rate (IAX2 format 0x2), a port of libgsm, bit-exact with libgsm and ASL3, for peers that cannot do μ-law. In `asterism-host` and every board's firmware (cargo feature `codec-gsm`, on by default; the test-only `codec-bench` feature times it on a board) |
 | `asterism-plugin-webui` | (none; an HTTP request in, a response out, through its own `Backend` trait) | The LAN web UI without the HTTP server: LAN-only and Host checks, sessions, CSRF, admin password hashing, settings schema, export and import, HTML pages |
 | `asterism-plugin-ota` | (none; bytes in, a verdict out) | Updates without the I/O: the signed manifest, Ed25519 verification, versions, the update session, the post-boot self-test and the auto-update schedule. See [Updates](updates.md) |
 
@@ -246,8 +247,107 @@ scenario COD-01 links the DUT with ASL3 limited to ADPCM both ways and
 checks a 1 kHz tone each way.
 
 `asterism-host` installs it (feature `codec-adpcm`, on by default; build
-with `--no-default-features --features announce` to leave it out). The
-firmware builds do not install it yet.
+with `--no-default-features --features announce,codec-gsm` to leave it
+out). The board firmware installs it too (feature `codec-adpcm`, on by
+default).
+
+## codec-gsm: GSM 06.10 full rate
+
+`asterism-plugin-codec-gsm` is IAX2 format 0x2, GSM 06.10 full rate
+(RPE-LTP, 13 kbit/s): 160 samples per 20 ms in 33 bytes, packed as libgsm
+packs them and Asterisk sends them (the signature nibble 0xD, then the 76
+parameters most significant bit first; not the 65-byte WAV49 layout). A
+frame without the signature is dropped, as libgsm drops it. One encoder and
+one decoder per leg, from the reset state, carried across frames. The node
+offers it after μ-law and ADPCM (`asterism-host` installs ADPCM first: better
+audio for less CPU where a peer offers both).
+
+The code is a port to Rust of libgsm (Jutta Degener and Carsten Bormann, TU
+Berlin), the library ASL3's `codec_gsm` links. libgsm's licence (SPDX
+`TU-Berlin-2.0`) is permissive and asks that its notice be kept: it is in
+the crate docs (`src/lib.rs`), and `deny.toml` allows that licence for this
+crate only. The harness's decoder (`iax2.GsmDecoder`) is ported from the
+crate and keeps the notice too.
+
+How bit-exactness is shown (facts in
+[reference/asl3/FINDINGS.md](../reference/asl3/FINDINGS.md#gsm-iax2-format-0x2)):
+
+- `reference/asl3/gsm-vectors.py` runs in the ASL3 VM and drives its libgsm
+  directly and through ASL3's own `file convert`, which agree. The crate
+  reproduces every output bit for bit (`tests/asl3_vectors.rs`): a 1 kHz
+  tone, a 32 000-sample test signal (silence, full-scale noise and square
+  wave, a sweep, low-level noise, held extremes) and noise plus a tone at
+  16 levels, each encoded and decoded, and 1000 random frames decoded.
+- `reference/asl3/capture gsm` records ASL3 limited to GSM: the payloads
+  ASL3 sent on an IAX2 call playing the tone equal its codec's output for
+  that tone, frame for frame, and the crate encodes the same frames; the
+  frame it sends for silence on a node link is the crate's too.
+- The ETSI test sequences (`Seq01` to `Seq05`): `tests/etsi_sequences.rs`
+  runs them when `GSM0610_SEQUENCES` names a directory holding them; they
+  are not in the repository. *Not yet run.*
+- Conformance scenario COD-02 links the DUT with ASL3 limited to GSM both
+  ways and checks a 1 kHz tone each way.
+
+`asterism-host` and the board firmware install it (feature `codec-gsm`, on
+by default).
+
+### CPU cost per frame
+
+Eight GSM legs, each encoding and decoding one frame per 20 ms tick, must
+fit the tick with room to spare. Measured with `codec-bench` (1000 frames
+of a speech-like signal, CPU at 240 MHz, the crate at `opt-level = 3`),
+2026-12-18:
+
+| Board | Encode, mean (max) | Decode, mean (max) | 8 legs, mean (slowest) |
+|---|---|---|---|
+| Heltec Vision Master E290 (ESP32-S3) | 1055 µs (1105) | 371 µs (391) | 57% of the tick (59%) |
+| Adafruit MagTag (ESP32-S2, no FPU) | 1197 µs (1251) | 487 µs (524) | 67% (71%) |
+| Nanit Light & Sound (ESP32-S3) | 1073 µs (1110) | 369 µs (385) | 57% (59%) |
+
+Before the 240 MHz clock (#115) and the Xtensa-oriented loops below, the
+same eight legs took 119% of the tick on the E290 and 146% on the MagTag.
+Real calls on the MagTag and the Nanit (two ASL3 nodes linked over GSM,
+speech from one passed through the board to the other and played on its
+speaker) kept every tick within 1.7 ms (MagTag) and 2.2 ms (Nanit) of time
+and left 2.7 and 2.4 KiB of the node thread's 10 KiB stack free. The bench
+itself needs about 5.8 KiB of stack, so it runs in a thread of its own.
+For scale: on an Apple Silicon Mac (host, release build) encoding and
+decoding a frame takes a few microseconds.
+
+The inner loops are written for the boards' Xtensa cores (no SIMD, 14
+usable registers, and no saturating arithmetic LLVM emits): the short-term
+lattice filters run without branches on 16-bit values held in i32, and
+the LTP lag search and the autocorrelation compute three lags per pass
+over the samples (`xcorr3`). Each change is plain integer arithmetic
+that provably gives libgsm's result; the comments in `src/arith.rs`,
+`src/encoder.rs` and `src/short_term.rs` say why. On the host these
+forms are somewhat slower than ones LLVM vectorises, which does not
+matter at a few microseconds a frame.
+
+To measure on a board (the `codec-bench` feature is test only, on every
+board: it runs the timing at boot, before Wi-Fi and the node start, then
+boots normally). The E290 is shown; for the MagTag use `flash magtag`. Add
+it to the features the board normally runs (for example
+`--features display,codec-bench`), and wait at least 10 s after `flash`
+before `monitor --reset` (AGENTS.md rule 10):
+
+```sh
+ASTERISM_OTA_PUBKEY_FILE=$HOME/asterism-ota.pub.pem \
+  devenv shell -- flash e290 --no-provision --features codec-bench
+sleep 10
+devenv shell -- monitor --reset --seconds 30 --log target/codec-bench.log
+grep codec-bench target/codec-bench.log
+```
+
+It logs three lines: encode and decode times per frame (minimum, mean and
+maximum over 1000 frames of a speech-like test signal,
+`timing::test_frame`), and the share of the 20 ms tick eight legs take at
+the mean and at the slowest frame, and the most of its 16 KiB thread stack
+it used. Flash a normal build afterwards
+(`flash e290 --no-provision`). On the host:
+`cargo run --release -p asterism-plugin-codec-gsm --example bench`, which
+also times encoding and decoding alone in nanoseconds per frame (the
+per-frame microsecond clock is too coarse there).
 
 ## auth-asl-node: inbound node links
 

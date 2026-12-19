@@ -1,0 +1,9 @@
+1797594160.287968514	capture start (tcpdump -i lo 'udp port 4569')
+1797594160.363599764	iax.conf: GSM only ([general], [radio] and the client templates: allow = gsm), iax2 reload
+1797594160.426115472	1998: rpt fun 1998 *31999 (connect transceive 1998 -> 1999)
+1797594165.663013941	rpt nodes 1998 = T1999
+1797594180.730372928	1998: rpt playback 1998 asl3ref-tone1k (1 kHz sine, peak 8000, 3 s)
+1797594188.883377318	1998: rpt playback 1998 asl3ref-twotone (440 + 1330 Hz, peak 5000 each, 3 s)
+1797594197.026141459	1998: rpt fun 1998 *11999 (disconnect)
+1797594201.171295050	originate IAX2/asterism-test@127.0.0.1/gsmtone (callee plays asl3ref-tone1k then asl3ref-twotone on the IAX2 channel, no app_rpt)
+1797594213.319284115	capture stop
