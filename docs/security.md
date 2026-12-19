@@ -242,7 +242,7 @@ release images (another board id) and the public development key.
 |---|---|---|---|
 | Settings (Wi-Fi passphrase, node password, client account secrets) read from a powered-off board's flash chip | Readable in plain text | Encrypted (NVS keys in the `nvs_keys` partition, flash-encrypted) | Encrypted |
 | Settings read with USB and esptool | Readable (`read-flash`) | **Readable**: anyone can flash their own firmware, have the chip encrypt it, and read the settings with it | Not readable: flash cannot be read in Secure Download Mode, and only images encrypted with your key run |
-| Firmware replaced over USB | Yes, anything | Yes, anything (the chip encrypts it) | Only images encrypted with your key (`espsecure encrypt_flash_data` with `flash-encryption-key.bin`); anything else does not boot |
+| Firmware replaced over USB | Yes, anything | Yes, anything (the chip encrypts it) | In principle only images encrypted with your key (`espsecure encrypt_flash_data` with `flash-encryption-key.bin`). On an ESP32-S3 with Secure Boot, the ROM refused writes to either app slot in Secure Download Mode (below), so update such a board over the network |
 | Firmware replaced over the network | Signed updates only ([Updates](updates.md)); the override for a logged-in admin | Same, hardened builds signed with your key | Same |
 | JTAG | On | Off for good | Off for good |
 | `provision` over USB | Works | Works (encrypts with `hardening.local/nvs-keys.bin`) | Works (encrypts the same way, and writes with esptool: espflash cannot connect in Secure Download Mode, and esptool writes the NVS-encrypted image with `--force`, which it wants for any plaintext write there) |
@@ -474,10 +474,23 @@ wrote new encrypted settings (esptool, in Secure Download Mode) and the
 board used them, and it passed BR-03 with 7 talkers for 10 minutes (see
 the [Nanit page](platforms/nanit-light-and-sound.md)).
 
+**On hardware (2026-12-19, the Nanit upgraded above):**
+
+- **An update over the network works.** A signed update from `ota_url`
+  installed, passed the Secure Boot check and kept running
+  ([Updates](updates.md#secure-boot-boards)).
+- **USB recovery of the app does not.** In Secure Download Mode the ROM
+  accepted writes to `otadata` and the settings (`provision` works), but
+  refused every write to `ota_0` or `ota_1`, pre-encrypted or not, with
+  esptool 4.14 and 5.x (`Failed to enter flash download mode (result was
+  0106)`). So a release-mode Secure Boot board whose app slots both fail
+  can not be recovered over USB. Keep one known-good image in a slot, and
+  install new firmware only by update. Blanking `otadata` over USB still
+  works, and makes the board start from `ota_0`.
+
 **Not yet verified on hardware:** `harden apply --secure-boot --execute` on
-a fresh board (the eFuses its first boot burns in one go), the bootloader's
-own output (it logs nothing), an update to a Secure Boot board, and USB
-recovery with pre-encrypted images after it. What has run: `harden build --secure-boot` for the generic
+a fresh board (the eFuses its first boot burns in one go) and the
+bootloader's own output (it logs nothing). What has run: `harden build --secure-boot` for the generic
 build in both modes (the E290 and Nanit share its bootloader
 configuration but were not built with Secure Boot), the virtual-eFuse
 simulation for both chips in both
