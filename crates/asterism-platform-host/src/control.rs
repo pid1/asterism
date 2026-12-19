@@ -10,10 +10,19 @@
 //! | `disconnect-all` | `ok *76 ...` |
 //! | `status` | `status {json}` (see [`status_json`]) |
 //! | `quit` | `ok quit`, then the host stops |
+//! | `advance <ms>` | With `--sim-clock` only: moves the clock on by `<ms>` (a multiple of 20), ticking every 20 ms; `ok advance <now_ms>` |
+//! | `talk <ms>` | A test leg sends a 1 kHz tone into the bridge for `<ms>` ([`crate::radio::Talker`]); `ok talk <leg>` |
+//! | `radio status` | `radio {json}` (see [`crate::radio::status_json`]) |
+//! | `radio rx-file <path>` | Queues receive audio from a raw 16-bit little-endian 8 kHz file; `ok rx-file <samples>` |
+//! | `radio rx-tone <hz>[+<hz>] <ms> <dBFS>` | Queues a tone, or two summed (DTMF); `ok rx-tone <samples>` |
+//! | `radio dump-tx <path>` | Writes the transmitted audio and `<path>.json` (see [`crate::radio::SimPort::dump_tx`]); `ok dump-tx <frames>` |
+//! | `radio clear-tx` | Forgets the transmitted audio recorded so far |
 //!
-//! Commands run through the same path as DTMF commands
+//! Link commands run through the same path as DTMF commands
 //! (`Node::run_command`), as if from leg 0. Every node event is also
-//! printed as `event <text>`.
+//! printed as `event <text>`, and every radio event as `event radio ...`.
+//! Paths are read and written by the host process: the interface is its
+//! own stdin, for tests only.
 
 use asterism_core::node::StatusSnapshot;
 use asterism_core::{DtmfCommand, LegKind, LegRole};
@@ -27,6 +36,72 @@ pub enum ControlCommand {
     Status,
     /// Stop the host.
     Quit,
+    /// Move the simulated clock on (`--sim-clock`).
+    Advance(u64),
+    /// The test leg talks for this many ms.
+    Talk(u64),
+    /// A `radio` command.
+    Radio(RadioCommand),
+}
+
+/// `radio ...` commands for the simulated port.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RadioCommand {
+    /// `radio status`.
+    Status,
+    /// `radio rx-file <path>`.
+    RxFile(std::path::PathBuf),
+    /// `radio rx-tone <hz>[+<hz>] <ms> <dBFS>`.
+    RxTone {
+        /// One or two frequencies.
+        freqs: Vec<u32>,
+        /// Duration.
+        ms: u32,
+        /// Level of each tone.
+        dbfs: i32,
+    },
+    /// `radio dump-tx <path>`.
+    DumpTx(std::path::PathBuf),
+    /// `radio clear-tx`.
+    ClearTx,
+}
+
+fn number<T: std::str::FromStr>(v: Option<&str>, what: &str) -> Result<T, String> {
+    let v = v.ok_or_else(|| format!("missing {what}"))?;
+    v.parse()
+        .map_err(|_| format!("{v:?} is not a valid {what}"))
+}
+
+/// The rest of the line as a path (words joined by one space).
+fn rest_path(w: &mut std::str::SplitWhitespace<'_>) -> Result<std::path::PathBuf, String> {
+    let p: Vec<&str> = w.collect();
+    if p.is_empty() {
+        return Err("missing path".into());
+    }
+    Ok(p.join(" ").into())
+}
+
+fn parse_radio(w: &mut std::str::SplitWhitespace<'_>) -> Result<RadioCommand, String> {
+    Ok(match w.next() {
+        Some("status") => RadioCommand::Status,
+        Some("rx-file") => RadioCommand::RxFile(rest_path(w)?),
+        Some("dump-tx") => RadioCommand::DumpTx(rest_path(w)?),
+        Some("clear-tx") => RadioCommand::ClearTx,
+        Some("rx-tone") => {
+            let f = w.next().ok_or("missing frequency")?;
+            let freqs = f
+                .split('+')
+                .map(|x| number::<u32>(Some(x), "frequency"))
+                .collect::<Result<Vec<_>, _>>()?;
+            RadioCommand::RxTone {
+                freqs,
+                ms: number(w.next(), "duration")?,
+                dbfs: number(w.next(), "level")?,
+            }
+        }
+        Some(other) => return Err(format!("unknown radio command {other:?}")),
+        None => return Err("missing radio command".into()),
+    })
 }
 
 /// Parses one line. Blank lines are `Ok(None)`.
@@ -55,6 +130,15 @@ pub fn parse(line: &str) -> Result<Option<ControlCommand>, String> {
         "disconnect-all" => ControlCommand::Run(DtmfCommand::DisconnectAll),
         "status" => ControlCommand::Status,
         "quit" | "exit" => ControlCommand::Quit,
+        "advance" => {
+            let ms: u64 = number(w.next(), "duration")?;
+            if ms % 20 != 0 || ms > 86_400_000 {
+                return Err("advance takes a multiple of 20 ms, at most a day".into());
+            }
+            ControlCommand::Advance(ms)
+        }
+        "talk" => ControlCommand::Talk(number(w.next(), "duration")?),
+        "radio" => ControlCommand::Radio(parse_radio(&mut w)?),
         other => return Err(format!("unknown command {other:?}")),
     };
     if let Some(extra) = w.next() {
@@ -167,6 +251,34 @@ mod tests {
         assert!(parse("connect 1998 loud").is_err());
         assert!(parse("status now").is_err());
         assert!(parse("bogus").is_err());
+        assert_eq!(
+            parse("advance 1000").unwrap(),
+            Some(ControlCommand::Advance(1000))
+        );
+        assert!(parse("advance 1001").is_err());
+        assert!(parse("advance").is_err());
+        assert_eq!(parse("talk 200").unwrap(), Some(ControlCommand::Talk(200)));
+        assert_eq!(
+            parse("radio rx-tone 697+1209 100 -10").unwrap(),
+            Some(ControlCommand::Radio(RadioCommand::RxTone {
+                freqs: vec![697, 1209],
+                ms: 100,
+                dbfs: -10
+            }))
+        );
+        assert_eq!(
+            parse("radio rx-file /tmp/x.raw").unwrap(),
+            Some(ControlCommand::Radio(RadioCommand::RxFile(
+                "/tmp/x.raw".into()
+            )))
+        );
+        assert_eq!(
+            parse("radio status").unwrap(),
+            Some(ControlCommand::Radio(RadioCommand::Status))
+        );
+        assert!(parse("radio").is_err());
+        assert!(parse("radio rx-tone x 100 -10").is_err());
+        assert!(parse("radio status now").is_err());
     }
 
     #[test]

@@ -15,6 +15,7 @@ Details of the peer and every RFC ambiguity are in
 | Link scenarios with a managed DUT | `ASTERISM_HOST_BIN=$PWD/target/debug/asterism-host ASTERISM_ASL3=127.0.0.1:4569 conformance scenarios/test_links.py scenarios/test_announce.py` | A built `asterism-host`; the ASL3 VM for the scenarios marked VM below |
 | Registration scenarios | `ASTERISM_HOST_BIN=$PWD/target/debug/asterism-host conformance scenarios/test_registration.py` | A built `asterism-host` (the registration mock starts itself; no VM) |
 | Client-account scenarios with a managed DUT | `conformance-suite clients` (or `ASTERISM_HOST_BIN=... conformance scenarios/test_clients.py`) | A built `asterism-host`; no VM (CLI-03, AUTH-01) |
+| Radio scenarios with a simulated radio port | `conformance-suite radio` (or `ASTERISM_HOST_BIN=... conformance scenarios/test_radio.py`) | A built `asterism-host`; no VM, no radio (TOT-01, ID-01, DTM-01) |
 | Every DUT scenario, as CI runs it | `conformance-suite` | The ASL3 VM running (`reference/asl3/up`) |
 
 Managed-DUT scenarios start their own `asterism-host` as node 1997 on UDP
@@ -33,13 +34,15 @@ runs them all: `test_links.py` against the VM and scripted peers,
 with an MD5 client (TOK-02, CLI-01, HAR-CALL-01) and against one with
 `auth = "none"` (TOK-02, AUTH-00), then `test_clients.py` with its own
 `asterism-host`s holding several client accounts (CLI-03, AUTH-01, on
-`ASL3_DUT_PORT` + 4), and last `test_webui.py` against an `asterism-host`
-with the web UI on (WEB-01 to WEB-04). Give mode names (`links`,
-`registration`, `md5`, `none`, `clients`, `webui`) to run only those; all
-but `links` run without the VM. Unlike a plain
+`ASL3_DUT_PORT` + 4), then `test_webui.py` against an `asterism-host`
+with the web UI on (WEB-01 to WEB-04), and last `test_radio.py` against
+`asterism-host`s with a simulated radio port (TOT-01, ID-01, DTM-01, on
+`ASL3_DUT_PORT` + 10 and up; see [below](#radio-scenarios)). Give mode
+names (`links`, `registration`, `md5`, `none`, `clients`, `webui`,
+`radio`) to run only those; all but `links` run without the VM. Unlike a plain
 `conformance` run, a scenario that skips fails it, except AUTH-00 in the MD5
 run and CLI-01 and HAR-CALL-01 in the `auth = "none"` run. Reports, traces and
-pcaps go to `conformance/reports/suite/<links|registration|md5|none|clients|webui>/` (or
+pcaps go to `conformance/reports/suite/<links|registration|md5|none|clients|webui|radio>/` (or
 `$SUITE_REPORTS`). It reads the VM's ports from `ASL3_IAX_PORT` and
 `ASL3_DUT_PORT`, so it works with a second VM on other ports.
 
@@ -105,9 +108,9 @@ here. "VM" marks scenarios that need the ASL3 reference peer. Status is
 | REL-02 | Timestamp wrap on mini frames | Wrap at 65 536 ms in both directions with no audio gap over 40 ms (about 70 s) | | Implemented |
 | REG-01 | HTTP registration succeeds and refreshes | Request body matches the registration contract; the next registration comes `refresh` seconds later (16 s, then a `refresh` of 2 raised to the 15 s minimum), against the local registration mock, never the public service | | Implemented |
 | REG-02 | Registration server down, timing out, answering 5xx or malformed | Retries back off: 5 s then 10 s with the board's timing; with shortened timing the delay doubles to its cap for each failure mode and the host keeps to it; a client call stays up and answers PINGs throughout; after recovery the backoff resets | | Implemented |
-| DTM-01 | DTMF over a link and from RF audio | All 16 digits decoded; none falsely detected in a speech corpus | | Planned |
-| TOT-01 | Time-out timer | PTT drops at 180 s ± 0.5 s | | Planned |
-| ID-01 | CW ID cadence | An ID within every 600 s of transmit activity | | Planned |
+| DTM-01 | DTMF over a link and from RF audio | All 16 digits decoded from IAX2 DTMF (a client, both framings, and a node link; never forwarded) and from the simulated radio's receive audio (three levels, twists and timings); none falsely detected in the speech corpus, which is a substitute until a redistributable recorded one is added: synthetic speech (raw and through ADPCM) and codec output rebuilt from the ASL3 capture vectors and checked against ASL3's hashes. RF digits run no command unless `rf_commands` is on | | Implemented (simulated radio; speech corpus substitute) |
+| TOT-01 | Time-out timer | With bridge audio held for 250 s, PTT drops at 180 s ± 0.5 s (0.0 s off on the simulated clock), stays down while the audio goes on, rearms when it stops and sends the timeout tone; the next audio keys again; PTT off from the start; a 60 s setting drops at 60 s | | Implemented (simulated radio) |
+| ID-01 | CW ID cadence | Over 25 minutes of overs: an ID within 600 s of every moment of transmit activity and one after the last over (polite, over-traffic and idle IDs all seen), none on an idle channel after that; the ID decodes as the callsign at 20 WPM, 800 Hz, below the voice level; no transmission at all without a callsign | | Implemented (simulated radio) |
 | AUD-01 | Loopback audio quality | Speech and a 1 kHz tone looped through the DUT: μ-law loopback MOS ≥ 3.8 on the host build, SNR and THD on the tone, one-way latency ≤ 250 ms on Ethernet hardware (first targets, to be tuned) | yes | Planned |
 | WEB-01 | Web UI on a managed `asterism-host` (`[webui]`): status page open, admin pages behind login | Status 200 with the default-password warning; settings redirect to login; gzipped assets; a public DNS name in `Host` refused | | Implemented |
 | WEB-02 | Web UI login, CSRF and secrets | Login refused without its CSRF token and with a wrong password; a settings POST refused without the session's CSRF token or from another Origin; a saved secret shows only as Set and never appears in a response or the export | | Implemented |
@@ -124,8 +127,9 @@ procedure and results are in
 TOK-02, CLI-01, AUTH-00 and HAR-CALL-01 run against any DUT you started
 (`ASTERISM_DUT`). The other implemented scenarios are in
 `scenarios/test_links.py`, `scenarios/test_announce.py`,
-`scenarios/test_registration.py`, `scenarios/test_clients.py` and
-`scenarios/test_webui.py` and start their own `asterism-host`. Managed DUTs run with announcements off (the
+`scenarios/test_registration.py`, `scenarios/test_clients.py`,
+`scenarios/test_webui.py` and `scenarios/test_radio.py` and start their
+own `asterism-host`. Managed DUTs run with announcements off (the
 harness writes `[announce] enabled = false`) because link and bridge
 scenarios count the audio each leg receives; the ANN scenarios and TXT-01
 turn them on, so TXT-01 also shows the link TEXT is unchanged with an
@@ -133,6 +137,35 @@ announcer installed. CLI-03 and AUTH-01 exercise the `iaxclient` plugin and
 the core on the host; the board builds its client accounts into the same
 plugin from NVS (`crates/asterism-device-config`, unit-tested), but neither
 scenario has been run against a board yet.
+
+## Radio scenarios
+
+TOT-01, ID-01 and DTM-01 (`scenarios/test_radio.py`) need no radio: the
+managed `asterism-host` gets a `[radio]` section, which puts a simulated
+radio port on its bridge. The port logic is `asterism-radio`, the crate a
+board will use ([Radio](radio.md)); only the port is simulated. It records
+every PTT edge with the node's time and the transmitted audio, and takes
+receive audio from files the harness writes (`radio rx-file`). Bridge
+audio for the radio to transmit comes from the host's test leg (`talk
+<ms>`, a 1 kHz tone at −16 dBFS). TOT-01, ID-01 and the RF part of DTM-01
+start the host with `--sim-clock`: its clock moves only on the control
+command `advance <ms>`, 20 ms per tick, so ID-01's 35 simulated minutes
+take a few seconds and the timings are exact (TOT-01 measures 180.0 s).
+The link part of DTM-01 runs in real time against scripted peers. The DUTs
+use the placeholder callsign N0CALL.
+
+DTM-01's speech part uses a substitute corpus until a redistributable
+recording of speech is added to the repository: synthetic voiced speech
+(every harmonic of a gliding pitch through gliding formants, with noisy
+consonants), the same through ADPCM, and codec output rebuilt from the
+ASL3 capture vectors (1 000 random GSM frames decoded, random ADPCM codes
+decoded, the 1 kHz test tone through ADPCM), each checked bit for bit
+against the FNV-1a hashes ASL3 recorded
+(`captures/asl3/asl3-*-1998-1999.vectors.txt`).
+
+None of this has run on a board: no board has a radio yet ([#33](https://github.com/pid1/asterism/issues/33)),
+and the hardware runner ([#29](https://github.com/pid1/asterism/issues/29))
+will repeat the scenarios on one.
 
 ## Registration mock
 

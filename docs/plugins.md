@@ -17,6 +17,7 @@ build for `wasm32v1-none` too (no CI check covers that).
 | `asterism-plugin-codec-gsm` | `codec::Codec` | GSM 06.10 full rate (IAX2 format 0x2), a port of libgsm, bit-exact with libgsm and ASL3, for peers that cannot do μ-law. In `asterism-host` and every board's firmware (cargo feature `codec-gsm`, on by default; the test-only `codec-bench` feature times it on a board) |
 | `asterism-plugin-webui` | (none; an HTTP request in, a response out, through its own `Backend` trait) | The LAN web UI without the HTTP server: LAN-only and Host checks, sessions, CSRF, admin password hashing, settings schema, export and import, HTML pages |
 | `asterism-plugin-ota` | (none; bytes in, a verdict out) | Updates without the I/O: the signed manifest, Ed25519 verification, versions, the update session, the post-boot self-test and the auto-update schedule. See [Updates](updates.md) |
+| `asterism-plugin-id-cw` | (none; a callsign in, 20 ms PCM frames out) | Station ID in CW (20 WPM, 800 Hz, −20 dBFS), used by `asterism-radio`. Not in firmware yet: no board has a radio ([Radio](radio.md#station-identification-and-timeout)) |
 
 With no `Auth` plugin the core's `DenyAll` rejects every inbound call.
 

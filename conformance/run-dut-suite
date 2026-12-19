@@ -16,6 +16,9 @@
 #          client accounts (CLI-03, AUTH-01); needs no VM
 #   webui  scenarios/test_webui.py: managed asterism-host with the LAN web UI
 #          on (WEB-01 to WEB-04; no VM needed)
+#   radio  scenarios/test_radio.py: managed asterism-host with a simulated
+#          radio port and a simulated clock (TOT-01, ID-01, DTM-01; no VM
+#          needed), on $ASTERISM_DUT_PORT + 10 and up
 #
 # Unlike a plain `conformance` run, a scenario that skips here fails the run
 # (except the skips each mode expects), so a VM that is down cannot pass
@@ -28,7 +31,7 @@
 #   ASL3_SSH_PORT, ASL3_CACHE   passed through to reference/asl3/ssh
 #   SUITE_REPORTS      report directory
 #
-# Usage: conformance/run-dut-suite [links|registration|md5|none|clients|webui ...] [-- pytest args]
+# Usage: conformance/run-dut-suite [links|registration|md5|none|clients|webui|radio ...] [-- pytest args]
 set -uo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -37,12 +40,12 @@ cd "$REPO" || exit 1
 modes=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    links | registration | md5 | none | clients | webui) modes+=("$1"); shift ;;
+    links | registration | md5 | none | clients | webui | radio) modes+=("$1"); shift ;;
     --) shift; break ;;
-    *) echo "unknown argument: $1 (modes: links registration md5 none clients webui; pytest args after --)" >&2; exit 2 ;;
+    *) echo "unknown argument: $1 (modes: links registration md5 none clients webui radio; pytest args after --)" >&2; exit 2 ;;
   esac
 done
-[ ${#modes[@]} -gt 0 ] || modes=(links registration md5 none clients webui)
+[ ${#modes[@]} -gt 0 ] || modes=(links registration md5 none clients webui radio)
 
 IAX_PORT="${ASL3_IAX_PORT:-4569}"
 DUT_PORT="${ASL3_DUT_PORT:-4570}"
@@ -141,6 +144,11 @@ run_mode() {
     webui)
       (cd conformance && ASTERISM_HOST_BIN="$HOST_BIN" python -m pytest scenarios/test_webui.py \
         --conformance-report "$report" "$@")
+      rc=$?
+      check_report "$report" || rc=1 ;;
+    radio)
+      (cd conformance && ASTERISM_HOST_BIN="$HOST_BIN" ASTERISM_DUT_PORT=$((DUT_PORT + 10)) \
+        python -m pytest scenarios/test_radio.py --conformance-report "$report" "$@")
       rc=$?
       check_report "$report" || rc=1 ;;
   esac

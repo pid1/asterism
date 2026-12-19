@@ -12,7 +12,8 @@
 //! [`DIGIT_TIMEOUT_MS`] between digits. A node number ends after 6 digits,
 //! or after a pause of [`NODE_PAUSE_MS`] once it has at least 4. Digits
 //! are never forwarded to other legs. Only legs with `may_command` run
-//! commands.
+//! commands. Local legs (a radio port's decoded receive audio, through
+//! [`Node::local_dtmf`]) never may until the platform allows it.
 
 use alloc::format;
 use alloc::string::String;
@@ -174,11 +175,42 @@ impl<A: Auth> Node<A> {
         }
     }
 
+    /// A DTMF digit from a local leg (a radio port decoding its receive
+    /// audio): emits [`Event::Dtmf`] and, only if the leg may command (off
+    /// unless [`Node::set_may_command`] allowed it), feeds the same command
+    /// collector IAX2 DTMF goes to. False if there is no such local leg.
+    pub fn local_dtmf(
+        &mut self,
+        now_ms: u64,
+        leg: LegId,
+        digit: char,
+        out: &mut dyn Transmit,
+    ) -> bool {
+        let Some(l) = self.locals.iter_mut().find(|l| l.id == leg) else {
+            return false;
+        };
+        let outcome = if l.may_command {
+            l.dtmf.feed(now_ms, digit)
+        } else {
+            None
+        };
+        self.emit(Event::Dtmf { leg, digit });
+        if let Some((digits, r)) = outcome {
+            self.finish_dtmf(now_ms, leg, digits, r, out);
+        }
+        true
+    }
+
     pub(super) fn dtmf_timers(&mut self, now_ms: u64, out: &mut dyn Transmit) {
         let mut done = alloc::vec::Vec::new();
         for l in self.legs.iter_mut().filter(|l| l.is_up() && l.may_command) {
             if let Some(o) = l.dtmf.poll(now_ms) {
                 done.push((LegId(l.call.local_call), o));
+            }
+        }
+        for l in self.locals.iter_mut().filter(|l| l.may_command) {
+            if let Some(o) = l.dtmf.poll(now_ms) {
+                done.push((l.id, o));
             }
         }
         for (leg, (digits, r)) in done {

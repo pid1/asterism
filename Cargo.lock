@@ -92,6 +92,7 @@ dependencies = [
  "asterism-plugin-ota",
  "asterism-plugin-reg-asl-http",
  "asterism-plugin-webui",
+ "asterism-radio",
  "getrandom",
  "serde",
  "sha2",
@@ -152,6 +153,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "asterism-plugin-id-cw"
+version = "0.1.0"
+dependencies = [
+ "asterism-core",
+ "asterism-plugin-announce",
+]
+
+[[package]]
 name = "asterism-plugin-lookup-asl-dns"
 version = "0.1.0"
 dependencies = [
@@ -193,6 +202,17 @@ name = "asterism-portmap"
 version = "0.1.0"
 dependencies = [
  "proptest",
+]
+
+[[package]]
+name = "asterism-radio"
+version = "0.1.0"
+dependencies = [
+ "asterism-core",
+ "asterism-dsp-cos",
+ "asterism-dsp-dtmf",
+ "asterism-plugin-announce",
+ "asterism-plugin-id-cw",
 ]
 
 [[package]]

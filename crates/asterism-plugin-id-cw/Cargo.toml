@@ -1,0 +1,15 @@
+[package]
+name = "asterism-plugin-id-cw"
+version.workspace = true
+description = "Asterism station identification: the callsign in CW (20 WPM, 800 Hz, below voice level), streamed 20 ms at a time; no_std, no allocation, integer only"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.80"
+categories = ["embedded", "no-std", "multimedia::audio"]
+keywords = ["allstarlink", "ham-radio", "morse", "station-id", "no-std"]
+
+[dependencies]
+asterism-core = { path = "../asterism-core" }
+# The Morse table, the PARIS timing and the sine table.
+asterism-plugin-announce = { path = "../asterism-plugin-announce" }

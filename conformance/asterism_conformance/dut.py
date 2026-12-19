@@ -69,6 +69,11 @@ class DutConfig:
     # receives, and an announcement is audio. The ANN scenarios test it.
     announce: bool = False
     announce_audience: str = "local"
+    #: [radio]: a simulated radio port, e.g. {"callsign": "N0CALL", "timeout_ms": 180000}
+    #: (host-only settings; see docs/configuration.md). None: no radio.
+    radio: dict | None = None
+    #: Start with --sim-clock: time moves only on ``advance`` (DutHost.advance).
+    sim_clock: bool = False
 
     def toml(self) -> str:
         auth = ", ".join(json.dumps(a) for a in self.auth)
@@ -91,6 +96,8 @@ class DutConfig:
         for user, secret, may in self.clients:
             lines += ["[[client]]", f"username = {json.dumps(user)}", f"secret = {json.dumps(secret)}",
                       f"may_command = {'true' if may else 'false'}"]
+        if self.radio is not None:
+            lines += ["[radio]", *(f"{k} = {json.dumps(v)}" for k, v in self.radio.items())]
         if self.registration_mock:
             lines += ["[registration_mock]", "insecure_plain_http = true",
                       *(f"{k} = {json.dumps(v)}" for k, v in self.registration_mock.items())]
@@ -126,8 +133,11 @@ class DutHost:
 
     def start(self) -> "DutHost":
         log = open(self.log_path, "w")
+        args = [self.binary, "--config", str(self.config_path), "--control", "--pcap", str(self.pcap_path)]
+        if self.cfg.sim_clock:
+            args.append("--sim-clock")
         self.proc = subprocess.Popen(
-            [self.binary, "--config", str(self.config_path), "--control", "--pcap", str(self.pcap_path)],
+            args,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, text=True, bufsize=1,
         )
         threading.Thread(target=self._reader, daemon=True).start()
@@ -165,6 +175,34 @@ class DutHost:
                     return json.loads(line[len("status "):])
             time.sleep(0.02)
         raise TimeoutError("no status reply")
+
+    def request_sync(self, line: str, reply: str, timeout: float = 10.0) -> str:
+        """Sends ``line`` and returns the first later output line matching the
+        regex ``reply`` (or an ``error`` line, raised as AssertionError)."""
+        n = len(self.lines)
+        self.cmd(line)
+        rx = re.compile(reply)
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            for got in self.lines[n:]:
+                if rx.search(got):
+                    return got
+                if got.startswith("error "):
+                    raise AssertionError(f"{line!r}: {got}")
+            time.sleep(0.01)
+        raise TimeoutError(f"no reply to {line!r}")
+
+    async def request(self, line: str, reply: str, timeout: float = 10.0) -> str:
+        return await asyncio.to_thread(self.request_sync, line, reply, timeout)
+
+    async def advance(self, ms: int, timeout: float = 300.0) -> int:
+        """Moves a --sim-clock DUT's clock on by ``ms``; returns its new time."""
+        got = await self.request(f"advance {ms}", r"^ok advance \d+", timeout)
+        return int(got.split()[2])
+
+    async def radio_status(self) -> dict:
+        got = await self.request("radio status", r"^radio \{")
+        return json.loads(got[len("radio "):])
 
     async def status(self) -> dict:
         return await asyncio.to_thread(self.status_sync)

@@ -116,7 +116,7 @@ in
       cd "${root}/conformance" && python -m pytest "$@"
     '';
 
-    # conformance-suite [links|registration|md5|none ...] [-- pytest args]:
+    # conformance-suite [links|registration|md5|none|clients|webui|radio ...] [-- pytest args]:
     # every DUT scenario against a fresh asterism-host, the running ASL3
     # reference VM (reference/asl3/up) and the local registration mock;
     # unexpected skips fail. What CI's links job runs.

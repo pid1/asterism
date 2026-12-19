@@ -62,3 +62,10 @@ enable = false
 # allow_loopback = true   # a board never serves loopback
 # import = "asterism-config.json"   # start from a config export
 # ota_public_key = "<64 hex digits>"  # update stand-in: accept packages signed with this key
+
+# A simulated radio port (tests only; no host build drives a real radio).
+# See docs/configuration.md, "Simulated radio".
+# [radio]
+# callsign = "N0CALL"   # unset: nothing is transmitted
+# timeout_ms = 180000
+# rf_commands = false

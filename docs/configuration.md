@@ -816,6 +816,36 @@ reply parsing and retry timing are the board's
 registers only with `https://register.allstarlink.org/`, certificates
 checked against ESP-IDF's CA bundle.
 
+### Simulated radio (host only, tests)
+
+`[radio]` puts a simulated radio port on the host's bridge, for the
+conformance scenarios TOT-01, ID-01 and DTM-01 and for trying the radio
+port's behaviour ([Radio](radio.md#the-radio-port-asterism-radio)). No host
+build drives a real radio, and no board has these settings yet.
+
+```toml
+[radio]
+port = "sim"                  # the only port on the host
+callsign = "N0CALL"           # sent as the CW ID; unset: nothing is transmitted
+# timeout_ms = 180000         # timeout timer (ASL3 totime), 10 s to 30 min
+# hang_ms = 500               # PTT held after the last audio
+# id_interval_ms = 540000     # longest time from transmitting to the next ID, 60 to 600 s
+# polite_id_ms = 30000        # polite ID window (ASL3 politeid)
+# rf_commands = false         # decoded DTMF may run link commands
+# mute_dtmf = true            # keep DTMF off the links
+```
+
+A setting out of range stops the host at start. With `--control`, the
+`status` reply gains a `radio` object, radio events are printed as `event
+radio ...`, and the commands `radio status`, `radio rx-file <path>`,
+`radio rx-tone <hz>[+<hz>] <ms> <dBFS>`, `radio dump-tx <path>`,
+`radio clear-tx` and `talk <ms>` (a test leg sends a tone into the bridge)
+drive the simulated port (`crates/asterism-platform-host/src/control.rs`).
+`--sim-clock` (with `--control`) stops the node's clock: it moves only on
+`advance <ms>`, as fast as the machine runs, so minutes of radio time pass
+in a second. IAX2 peers cannot talk to a host with a stopped clock; use it
+for the simulated radio only.
+
 ## Planned
 
 - **Onboarding from Pocket Shack** (a native app, for iPhone users) over the
