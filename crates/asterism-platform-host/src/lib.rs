@@ -24,6 +24,11 @@
 //!
 //! `[webui] enable = true` serves the LAN web UI (the board's pages, from
 //! `asterism-plugin-webui`) on a TCP port of its own; see [`webui`].
+//!
+//! `[radio]` puts a simulated radio port on the bridge (`asterism-radio`
+//! driving [`radio::SimPort`]), and `--sim-clock` replaces the clock by one
+//! the control command `advance` moves: for the radio conformance
+//! scenarios. See [`radio`].
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -56,6 +61,7 @@ pub mod announce;
 pub mod control;
 pub mod lookup;
 pub mod pcap;
+pub mod radio;
 pub mod registration;
 pub mod webui;
 pub mod webui_ota;
@@ -282,6 +288,9 @@ pub struct HostConfig {
     /// The LAN web UI (off by default on the host).
     #[serde(default)]
     pub webui: webui::WebUiSettings,
+    /// A simulated radio port (tests only; see [`radio`]).
+    #[serde(default)]
+    pub radio: Option<radio::RadioSettings>,
 }
 
 impl HostConfig {
@@ -316,6 +325,9 @@ impl HostConfig {
         if let Some(r) = &cfg.registration_mock {
             // Port 0 (any) is resolved at bind time; check with a stand-in.
             r.check(cfg.node, cfg.port.max(1))?;
+        }
+        if let Some(r) = &cfg.radio {
+            r.radio_config()?;
         }
         Ok(cfg)
     }
@@ -542,6 +554,9 @@ pub struct HostOptions {
     pub log: bool,
     /// Read control commands from stdin and answer on stdout.
     pub control: bool,
+    /// The node's clock moves only on the control command `advance` (for
+    /// tests; IAX2 peers see a node whose time stands still otherwise).
+    pub sim_clock: bool,
 }
 
 struct Udp<'a> {
@@ -728,11 +743,21 @@ struct PendingNodeAuth {
 /// The pseudo-leg control commands run as.
 const CONTROL_LEG: LegId = LegId(0);
 
+/// A simulated radio and its port.
+struct SimRadio {
+    radio: asterism_radio::Radio,
+    port: radio::SimPort,
+}
+
 /// The running host: socket, clock and node.
 pub struct Host {
     socket: UdpSocket,
     node: Node<AuthChain>,
     start: Instant,
+    /// `Some(now_ms)` with `--sim-clock`.
+    sim_now: Option<u64>,
+    radio: Option<SimRadio>,
+    talker: Option<radio::Talker>,
     next_tick_ms: u64,
     echo: Option<Echo>,
     validator: Option<ValidatorThread>,
@@ -831,6 +856,31 @@ impl Host {
         {
             node.set_startup_link(&s.node, s.role);
         }
+        let sim_radio = match &cfg.radio {
+            Some(r) => {
+                let rc = r
+                    .radio_config()
+                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+                let radio = asterism_radio::Radio::new(&mut node, &rc).map_err(|e| {
+                    io::Error::new(io::ErrorKind::InvalidInput, format!("[radio] {e}"))
+                })?;
+                if opts.log {
+                    eprintln!(
+                        "asterism-host: simulated radio on {} (callsign {}, timeout {} ms, ID every {} ms, RF commands {})",
+                        radio.leg(),
+                        if rc.callsign.is_some() { "set" } else { "NOT set: transmitting is refused" },
+                        rc.tx.tot_ms,
+                        rc.tx.id_interval_ms,
+                        if rc.rf_commands { "on" } else { "off" }
+                    );
+                }
+                Some(SimRadio {
+                    radio,
+                    port: radio::SimPort::default(),
+                })
+            }
+            None => None,
+        };
         let echo = if opts.echo {
             let leg = node
                 .add_local_leg()
@@ -918,10 +968,16 @@ impl Host {
         } else {
             None
         };
+        if opts.sim_clock && opts.log {
+            eprintln!("asterism-host: simulated clock: time moves only on `advance` (tests only)");
+        }
         Ok(Host {
             socket,
             node,
             start,
+            sim_now: opts.sim_clock.then_some(0),
+            radio: sim_radio,
+            talker: None,
             next_tick_ms: 0,
             echo,
             validator,
@@ -1009,10 +1065,83 @@ impl Host {
     }
 
     fn now_ms(&self) -> u64 {
-        self.start.elapsed().as_millis() as u64
+        match self.sim_now {
+            Some(t) => t,
+            None => self.start.elapsed().as_millis() as u64,
+        }
+    }
+
+    /// The radio's status (`None` without `[radio]`).
+    pub fn radio_status(&self) -> Option<asterism_radio::RadioStatus> {
+        self.radio.as_ref().map(|r| r.radio.status())
+    }
+
+    /// The simulated radio port (`None` without `[radio]`).
+    pub fn radio_port(&mut self) -> Option<&mut radio::SimPort> {
+        self.radio.as_mut().map(|r| &mut r.port)
+    }
+
+    /// Moves the simulated clock on by `ms`, ticking every 20 ms. False
+    /// (nothing done) without `--sim-clock`.
+    pub fn advance(&mut self, ms: u64) -> bool {
+        let Some(mut t) = self.sim_now else {
+            return false;
+        };
+        let end = t + ms;
+        while t < end {
+            t += 20;
+            self.sim_now = Some(t);
+            self.tick_at(t);
+        }
+        true
+    }
+
+    /// One 20 ms tick at `now`: the node, then the local legs (echo, test
+    /// talker, radio), then helpers and events.
+    fn tick_at(&mut self, now: u64) {
+        if let Some(t) = self.talker.as_mut() {
+            if let Some(f) = t.frame(now) {
+                self.node.local_push(t.leg, f);
+            }
+        }
+        let mut out = Udp {
+            socket: &self.socket,
+            log: self.log,
+            pcap: self.pcap.as_mut(),
+        };
+        self.node.tick(now, &mut out);
+        if let Some(echo) = &mut self.echo {
+            echo.step(&mut self.node, now);
+        }
+        if let Some(t) = self.talker.as_ref() {
+            // The test leg only talks; what it hears is dropped.
+            while self.node.local_pull(t.leg).is_some() {}
+        }
+        if let Some(r) = self.radio.as_mut() {
+            r.port.begin_tick(now);
+            r.radio.tick(&mut self.node, &mut r.port, now, &mut out);
+        }
+        self.poll_validations();
+        if let Some(rx) = &self.dns_done {
+            if rx.try_iter().count() > 0 {
+                self.retry_node_auth();
+            }
+        }
+        self.drain_events();
     }
 
     fn drain_events(&mut self) {
+        if let Some(r) = self.radio.as_mut() {
+            while let Some(e) = r.radio.poll_event() {
+                let line = radio::describe(&e);
+                if self.log {
+                    eprintln!("asterism-host: {line}");
+                }
+                if self.control.is_some() {
+                    println!("event {line}");
+                }
+            }
+        }
         while let Some(e) = self.node.poll_event() {
             if self.log {
                 eprintln!("asterism-host: {}", describe(&e));
@@ -1173,12 +1302,31 @@ impl Host {
                         s.push_str(&r.status_json());
                         s.push('}');
                     }
+                    if let Some(r) = &self.radio {
+                        s.pop();
+                        s.push_str(",\"radio\":");
+                        s.push_str(&radio::status_json(
+                            &r.radio.status(),
+                            &r.port,
+                            self.now_ms(),
+                        ));
+                        s.push('}');
+                    }
                     println!("status {s}");
                 }
                 Ok(Some(control::ControlCommand::Quit)) => {
                     println!("ok quit");
                     self.quit = true;
                 }
+                Ok(Some(control::ControlCommand::Advance(ms))) => {
+                    if self.advance(ms) {
+                        println!("ok advance {}", self.now_ms());
+                    } else {
+                        println!("error advance: the host was not started with --sim-clock");
+                    }
+                }
+                Ok(Some(control::ControlCommand::Talk(ms))) => self.talk(ms),
+                Ok(Some(control::ControlCommand::Radio(c))) => self.radio_command(c),
                 Ok(Some(control::ControlCommand::Run(cmd))) => {
                     self.with_node(|n, now, out| n.run_command(now, CONTROL_LEG, cmd, out));
                 }
@@ -1186,6 +1334,58 @@ impl Host {
             }
         }
         let _ = io::stdout().flush();
+    }
+
+    fn talk(&mut self, ms: u64) {
+        let now = self.now_ms();
+        if self.talker.is_none() {
+            match self.node.add_local_leg() {
+                Some(leg) => self.talker = Some(radio::Talker::new(leg)),
+                None => {
+                    println!("error talk: no room on the bridge");
+                    return;
+                }
+            }
+        }
+        if let Some(t) = self.talker.as_mut() {
+            t.talk(now, ms);
+            println!("ok talk {}", t.leg);
+        }
+    }
+
+    fn radio_command(&mut self, c: control::RadioCommand) {
+        use control::RadioCommand;
+        let now = self.now_ms();
+        let Some(r) = self.radio.as_mut() else {
+            println!("error radio: no [radio] section in the configuration");
+            return;
+        };
+        match c {
+            RadioCommand::Status => {
+                println!(
+                    "radio {}",
+                    radio::status_json(&r.radio.status(), &r.port, now)
+                );
+            }
+            RadioCommand::RxFile(p) => match r.port.queue_rx_file(&p) {
+                Ok(n) => println!("ok rx-file {n}"),
+                Err(e) => println!("error rx-file: {e}"),
+            },
+            RadioCommand::RxTone { freqs, ms, dbfs } => {
+                match r.port.queue_rx_tone(&freqs, ms, dbfs) {
+                    Ok(n) => println!("ok rx-tone {n}"),
+                    Err(e) => println!("error rx-tone: {e}"),
+                }
+            }
+            RadioCommand::DumpTx(p) => match r.port.dump_tx(&p) {
+                Ok(n) => println!("ok dump-tx {n}"),
+                Err(e) => println!("error dump-tx: {e}"),
+            },
+            RadioCommand::ClearTx => {
+                r.port.clear_tx();
+                println!("ok clear-tx");
+            }
+        }
     }
 
     fn start_external_check(&mut self, ticket: AuthTicket, username: &str, calling_name: &str) {
@@ -1260,27 +1460,16 @@ impl Host {
     /// due, handles it, and ticks if due.
     pub fn step(&mut self, buf: &mut [u8]) -> io::Result<()> {
         let now = self.now_ms();
-        if now >= self.next_tick_ms {
-            let mut out = Udp {
-                socket: &self.socket,
-                log: self.log,
-                pcap: self.pcap.as_mut(),
-            };
-            self.node.tick(now, &mut out);
-            if let Some(echo) = &mut self.echo {
-                echo.step(&mut self.node, now);
-            }
+        if self.sim_now.is_some() {
+            // Ticks come from `advance`; keep answering control lines.
+            self.poll_control();
+            self.poll_web_links();
+        } else if now >= self.next_tick_ms {
+            self.tick_at(now);
             self.next_tick_ms += 20;
             if self.next_tick_ms <= now {
                 self.next_tick_ms = now + 20;
             }
-            self.poll_validations();
-            if let Some(rx) = &self.dns_done {
-                if rx.try_iter().count() > 0 {
-                    self.retry_node_auth();
-                }
-            }
-            self.drain_events();
             self.poll_control();
             self.poll_web_links();
             if let Some((shared, _)) = &self.webui {
@@ -1292,7 +1481,11 @@ impl Host {
                 }
             }
         }
-        let wait = self.next_tick_ms.saturating_sub(self.now_ms()).max(1);
+        let wait = if self.sim_now.is_some() {
+            20
+        } else {
+            self.next_tick_ms.saturating_sub(self.now_ms()).max(1)
+        };
         self.socket
             .set_read_timeout(Some(Duration::from_millis(wait)))?;
         match self.socket.recv_from(buf) {
@@ -1336,7 +1529,8 @@ impl Host {
                     eprintln!("asterism-host: receive error: {e}");
                 }
             }
-            let now = self.now_ms();
+            // Wall time: the simulated clock may stand still.
+            let now = self.start.elapsed().as_millis() as u64;
             if now.saturating_sub(last_flush) >= 500 {
                 last_flush = now;
                 if let Some(p) = self.pcap.as_mut() {
@@ -1466,6 +1660,38 @@ mod tests {
             .is_none());
         let real = "node = 123456\n[registration_mock]\nurl = \"https://register.allstarlink.org/\"\npassword = \"x\"\ninsecure_plain_http = true\n";
         assert!(HostConfig::from_toml(real).is_err());
+    }
+
+    #[test]
+    fn simulated_radio_on_a_simulated_clock() {
+        assert!(HostConfig::from_toml("node = 1\n[radio]\ncallsign = \"N0 CALL\"").is_err());
+        assert!(HostConfig::from_toml("node = 1\n[radio]\nid_interval_ms = 900000").is_err());
+        let cfg = HostConfig::from_toml(
+            "node = 1997\nport = 0\n[announce]\nenabled = false\n[radio]\ncallsign = \"N0CALL\"",
+        )
+        .unwrap();
+        let opts = HostOptions {
+            sim_clock: true,
+            ..HostOptions::default()
+        };
+        let mut host = Host::new(&cfg, opts).unwrap();
+        assert_eq!(host.now(), 0);
+        assert!(host.advance(1_000));
+        assert_eq!(host.now(), 1_000);
+        let st = host.radio_status().unwrap();
+        assert!(st.can_transmit && !st.ptt);
+        // PTT off at the first tick, and nothing else.
+        assert_eq!(host.radio_port().unwrap().edges, [(20, false)]);
+        // Receive audio: a DTMF digit is decoded on the radio's leg.
+        let port = host.radio_port().unwrap();
+        port.queue_rx_tone(&[697, 1209], 100, -10).unwrap();
+        assert!(host.advance(1_000));
+        assert_eq!(host.radio_port().unwrap().rx_queued(), 0);
+        // Without --sim-clock, advance does nothing.
+        let cfg = HostConfig::from_toml("node = 1997\nport = 0").unwrap();
+        let mut host = Host::new(&cfg, HostOptions::default()).unwrap();
+        assert!(!host.advance(20));
+        assert!(host.radio_status().is_none());
     }
 
     #[test]

@@ -25,7 +25,7 @@ plugin's documentation and the observed service, not from an independent reading
 | `asterism_conformance/dut.py` | Drivers for a managed `asterism-host` DUT (`--control`, `--pcap`) and the ASL3 VM (`reference/asl3/ssh`) |
 | `asterism_conformance/regmock.py` | A local mock of the AllStarLink registration service (REG-01, REG-02): contract check, redacted records, failure modes |
 | `tests/selftest/` | Peer-vs-peer tests on 127.0.0.1 (client role against server role) and codec unit tests |
-| `scenarios/` | Scenarios against a device under test (DUT); `test_links.py` and `test_registration.py` manage their own `asterism-host` |
+| `scenarios/` | Scenarios against a device under test (DUT); `test_links.py`, `test_registration.py` and the others but `test_scenarios.py` manage their own `asterism-host`; `test_radio.py` gives it a simulated radio port and clock (TOT-01, ID-01, DTM-01) |
 | `captures/asl3/`, `captures/asterism-dut/` | ASL3 reference captures, and Asterism linked with ASL3 |
 
 ## Running
