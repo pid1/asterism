@@ -151,6 +151,14 @@ trouble by itself:
   not throw away a good image. A passphrase the new image cannot use still
   counts, and rolls it back.
 
+**Tested on hardware** (a Nanit, 2026-12-18 and 19): power-on without the
+network; Wi-Fi lost mid-call on a phone hotspot and back (reconnected,
+registered at once, the startup link relinked); and the last resort: with a
+network name that does not exist, a summary about every 10 minutes, attempts
+backed off to every 5 minutes, one restart at 60 minutes, and after it "the
+next one waits 6 h". Not yet on hardware: a new address from the router, and
+DNS unreachable.
+
 Calls and links that were up drop within about a minute of the network
 going away. The [startup link](#the-startup-link) is placed again a few
 seconds after the network is back; other outbound links are not redialled.
