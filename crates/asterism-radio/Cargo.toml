@@ -1,0 +1,18 @@
+[package]
+name = "asterism-radio"
+version.workspace = true
+description = "Asterism radio port: software squelch, DTMF from receive audio, PTT with a timeout timer, CW station ID and a callsign gate, joined to the bridge as a local leg; sans-IO, no_std, integer only"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.80"
+categories = ["embedded", "no-std", "multimedia::audio"]
+keywords = ["allstarlink", "ham-radio", "ptt", "station-id", "no-std"]
+
+[dependencies]
+asterism-core = { path = "../asterism-core" }
+asterism-dsp-cos = { path = "../asterism-dsp-cos" }
+asterism-dsp-dtmf = { path = "../asterism-dsp-dtmf" }
+asterism-plugin-id-cw = { path = "../asterism-plugin-id-cw" }
+# The sine table, for the timeout tone.
+asterism-plugin-announce = { path = "../asterism-plugin-announce" }

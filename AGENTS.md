@@ -28,6 +28,8 @@ checks behavior against a real ASL3 reference peer (`reference/asl3`).
 | `crates/asterism-dsp-cos` | Software COS for a radio port: energy detector with a hiss check, pre-roll, kerchunk filter (integer, no_std, host-tested); not in firmware yet ([Radio](docs/radio.md)) |
 | `crates/asterism-dsp-ctcss` | CTCSS tone encoder and decoder for a radio port (integer, no_std, host-tested); not in firmware yet |
 | `crates/asterism-dsp-dtmf` | DTMF decoder for receive audio and link muting (fixed-point Goertzel, no_std, host-tested); not in firmware yet |
+| `crates/asterism-radio` | A radio port on the bridge: drives an `AudioPort` (the trait is `asterism_core::radio`) through the COS and DTMF crates into a local leg, and transmits with PTT, hang time, the timeout timer, station ID and the callsign gate (no transmitting without a callsign; RF commands off by default). no_std, host-tested with the simulated port of `asterism-platform-host` (`[radio]`, `--sim-clock`; TOT-01, ID-01, DTM-01); not in firmware yet ([Radio](docs/radio.md)) |
+| `crates/asterism-plugin-id-cw` | Station ID in CW: the callsign at 20 WPM, 800 Hz, −20 dBFS, streamed without allocation (Morse table and sine from `asterism-plugin-announce`); not in firmware yet |
 | `crates/asterism-portmap` | Router port mapping without I/O: PCP, NAT-PMP, UPnP IGD; one expiring mapping of the node's IAX2 UDP port; on the boards behind the `port_mapping` setting (off by default), tested against simulated routers only |
 | `crates/asterism-txqueue` | Lock-free single-producer single-consumer datagram ring: the ESP32 node thread queues what the core sends and the `udp-send` thread sends it (host-tested) |
 | `crates/asterism-device-config` | Device access settings (inbound node lists, client accounts) as stored in NVS: decoding and validation, host-tested |
@@ -71,7 +73,7 @@ All commands run inside `devenv shell` (or as `devenv shell -- <command>`).
 | `check-firmware` | `cargo clippy -D warnings` for `firmware/`, with and without the E290's `display` feature, with its `codec-bench` feature, and the MagTag for the ESP32-S2 |
 | `tests` | `cargo test --workspace` (host). `devenv test` runs `check` and `tests` |
 | `conformance` | pytest in `conformance/` |
-| `conformance-suite` | Every DUT scenario against a fresh `asterism-host`, the running ASL3 VM (`reference/asl3/up`) and the local registration mock; unexpected skips fail. CI's `links` job (`.github/workflows/links.yml`, also run weekly against the latest ASL3) |
+| `conformance-suite` | Every DUT scenario against a fresh `asterism-host`, the running ASL3 VM (`reference/asl3/up`), the local registration mock and a simulated radio port; unexpected skips fail. CI's `links` job (`.github/workflows/links.yml`, also run weekly against the latest ASL3) |
 | `fuzz [target\|all] [seconds] [libFuzzer options]` | A cargo-fuzz target (`parse_frame` by default, `parse_ies`, `dns_wire`, or `all`) for 60 s by default, on the nightly pinned in `fuzz/rust-toolchain.toml`, from the committed seeds plus the local corpus; a crash fails and leaves the input in `fuzz/artifacts/`. CI's `fuzz` jobs |
 | `deny [checks]` | `cargo deny` (advisories, licenses, sources by default) on all three workspaces with the one `deny.toml`. CI's `deny` job |
 | `esp-setup` | Install the Xtensa Rust toolchain (once) |

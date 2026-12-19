@@ -3,7 +3,7 @@
 //! Finds DTMF digits (`0`–`9`, `*`, `#`, `A`–`D`) in 8 kHz, 16-bit audio,
 //! one 20 ms frame ([`Pcm`], 160 samples) at a time. It is for a radio port
 //! (issue #37): users send link commands (`*3<node>` and so on) from their
-//! handhelds, the port decodes them from receive audio, and the digits will go
+//! handhelds, the port decodes them from receive audio, and the digits go
 //! to the same command collector as IAX2 DTMF. The same frames tell the port
 //! when a tone is on, so it can keep DTMF off the outgoing link audio
 //! ([`LinkMute`]).
@@ -85,11 +85,12 @@
 //! match one block (rare, and never reported as a digit) costs one muted
 //! frame.
 //!
-//! ## How a radio port will use it
+//! ## How a radio port uses it
 //!
-//! Not wired into the node yet (that, the simulated radio port and the
-//! DTM-01 scenario are issue #39). The intended use, per receive frame
-//! while the receiver is unsquelched (COS active):
+//! `asterism-radio` runs it on every receive frame (before the software
+//! squelch, and reset while the radio's squelch line is closed) and hands
+//! the digits to the node's command handler; DTM-01 checks it through the
+//! host's simulated radio. In outline:
 //!
 //! ```
 //! use asterism_dsp_dtmf::{Decoder, LinkMute};
