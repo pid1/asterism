@@ -21,12 +21,34 @@ internet. To manage the node from elsewhere, use a VPN into your network.
 
 ## What works without a port forward
 
+Without a port forward the node runs **outbound only**, and that is a fine
+way to run it:
+
 - The node registers and shows as online.
-- It can link **out** to other nodes.
+- It can link **out** to other nodes, including a
+  [startup link](configuration.md#the-startup-link) it keeps up by itself.
 - Clients on your own LAN can connect to it.
 
 Other nodes and apps on the internet cannot connect **in** until the port is
 forwarded.
+
+## Is the node reachable?
+
+The web UI's status page has a **From the internet** row (and
+`/status.json` a `reachability` field). The node compares the address and
+port the AllStarLink registration server saw with its own, and counts calls
+that arrive from internet addresses:
+
+| Shows | `reachability` | Means |
+|---|---|---|
+| Reachable | `confirmed` | A call from an internet address has reached the node since it started: the port forward works |
+| Public address | `public` | The server saw the board's own address: nothing to forward |
+| Not confirmed yet | `behind-nat` | Behind a router that kept the port. Inbound works only if the port is forwarded; no call from outside has shown it yet. Carrier-grade NAT can look like this too (a phone hotspot did) |
+| Probably not reachable | `port-changed` | The server saw another port: your router, or your provider's carrier-grade NAT, rewrites ports. Forward the port; behind carrier-grade NAT inbound can not work |
+
+`behind-nat` turns into `confirmed` with the first inbound call, so a
+forwarded node that nobody has called yet still says *Not confirmed yet*.
+Outbound links work in every case.
 
 ## Two of your own nodes behind one router
 
@@ -41,8 +63,11 @@ inbound side accept them.
 
 If your provider puts you behind carrier-grade NAT (common on cellular and
 some fibre), you have no public address to forward, so inbound connections
-cannot work. Outbound links are expected to work but have not been tested
-behind one.
+cannot work. Outbound links do: a Nanit on a phone's hotspot registered and
+kept a listen-only startup link up, and relinked by itself after the hotspot
+was switched off and on (2026-12-19). After the public address changes, the
+far node may refuse the link for a minute or two, until it has the new
+address; the startup link keeps retrying.
 
 ## Wi-Fi
 
