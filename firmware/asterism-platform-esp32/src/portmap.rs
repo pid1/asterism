@@ -6,14 +6,18 @@
 //!
 //! It asks only the default gateway, and only for the node's own UDP port
 //! to the board's own address, with the same port outside. Every mapping
-//! expires (2 h) and is renewed at half its lifetime; one left behind by a
-//! board that was unplugged lapses by itself. When the board's address or
-//! gateway changes, the mapper starts again for the new one.
+//! expires (2 h) and is renewed at half its lifetime. On a clean restart
+//! (settings saved, an update, Bluetooth setup, the last-resort restart) an
+//! ESP-IDF shutdown handler has the thread delete the mapping first, waiting
+//! at most [`SHUTDOWN_WAIT`]; one left behind by a crash or by a board that
+//! was unplugged lapses by itself. When the board's address or gateway
+//! changes, the mapper starts again for the new one.
 //!
 //! Logs one line per status change. Never logs the router's replies.
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, SocketAddrV4, TcpStream, UdpSocket};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -29,6 +33,28 @@ const MAX_HTTP: usize = 16 * 1024;
 /// Longest wait between looks at the network.
 const IDLE_MS: u64 = 1_000;
 
+/// Longest a restart waits for the mapping to be deleted.
+pub const SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
+
+/// Set by the shutdown handler: delete the mapping now.
+static STOP: AtomicBool = AtomicBool::new(false);
+/// Set by the thread once nothing is mapped (or the delete gave up).
+static STOPPED: AtomicBool = AtomicBool::new(true);
+
+/// Runs in `esp_restart` before the board restarts. ESP-IDF calls shutdown
+/// handlers newest first with the scheduler still running, so this one runs
+/// before Wi-Fi's (registered earlier) and the thread can still send.
+extern "C" fn on_shutdown() {
+    if STOPPED.load(Ordering::Acquire) {
+        return;
+    }
+    STOP.store(true, Ordering::Release);
+    let deadline = std::time::Instant::now() + SHUTDOWN_WAIT;
+    while !STOPPED.load(Ordering::Acquire) && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Shared view of the mapping, for status output.
 pub type Shared = Arc<Mutex<Status>>;
 
@@ -36,6 +62,11 @@ pub type Shared = Arc<Mutex<Status>>;
 pub fn spawn_thread(port: u16, net: Arc<NetSignal>) -> anyhow::Result<Shared> {
     let shared: Shared = Arc::new(Mutex::new(Status::Off));
     let out = shared.clone();
+    // SAFETY: registers a plain function; ESP-IDF calls it from esp_restart.
+    let r = unsafe { esp_idf_svc::sys::esp_register_shutdown_handler(Some(on_shutdown)) };
+    if r != 0 {
+        warn!("port mapping: no shutdown handler ({r}); a restart leaves the mapping to expire");
+    }
     spawn(
         ThreadSpec {
             name: c"port-map",
@@ -59,6 +90,14 @@ fn run(port: u16, net: Arc<NetSignal>, shared: Shared) {
     let mut logged_stack = false;
     let mut last_status = Status::Off;
     loop {
+        if STOP.load(Ordering::Acquire) {
+            shut_down(current.as_deref_mut(), &mut http_buf);
+            STOPPED.store(true, Ordering::Release);
+            // The board is restarting.
+            loop {
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        }
         let link = net.link();
         let generation = net.generation();
         let stale = match &current {
@@ -77,6 +116,7 @@ fn run(port: u16, net: Arc<NetSignal>, shared: Shared) {
         };
         a.step(&mut http_buf);
         let status = a.mapper.status();
+        STOPPED.store(matches!(status, Status::Off), Ordering::Release);
         if !logged_stack && !matches!(status, Status::Off | Status::Trying(_)) {
             logged_stack = true;
             info!(
@@ -86,6 +126,21 @@ fn run(port: u16, net: Arc<NetSignal>, shared: Shared) {
         }
         publish(&shared, &mut last_status, status);
     }
+}
+
+/// Deletes the mapping before a restart: sends the delete, then waits for
+/// its answer until the mapper settles (it gives up by itself).
+fn shut_down(active: Option<&mut Active>, http_buf: &mut [u8]) {
+    let Some(a) = active else { return };
+    if matches!(a.mapper.status(), Status::Off) {
+        return;
+    }
+    a.mapper.stop(now_ms());
+    let deadline = std::time::Instant::now() + SHUTDOWN_WAIT;
+    while a.mapper.next_timeout().is_some() && std::time::Instant::now() < deadline {
+        a.step(http_buf);
+    }
+    info!("port mapping: {} before restart", a.mapper.status());
 }
 
 fn publish(shared: &Shared, last: &mut Status, now: Status) {
