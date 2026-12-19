@@ -25,6 +25,9 @@ checks behavior against a real ASL3 reference peer (`reference/asl3`).
 | `crates/asterism-core` | Platform-agnostic core: IAX2, call tokens, μ-law, traits (`codec::Codec` for codec plugins) |
 | `crates/asterism-plugin-codec-adpcm` | ADPCM codec plugin (IAX2 format 0x20, bit-exact with ASL3), offered after μ-law; in `asterism-host` behind the `codec-adpcm` feature (on by default), not in firmware yet |
 | `crates/asterism-plugin-codec-gsm` | GSM 06.10 full-rate codec plugin (IAX2 format 0x2), a port of libgsm (its notice kept), bit-exact with libgsm and ASL3, offered after μ-law and ADPCM; in `asterism-host` behind the `codec-gsm` feature (on by default), not in firmware yet (the E290's test-only `codec-bench` feature times it) |
+| `crates/asterism-dsp-cos` | Software COS for a radio port: energy detector with a hiss check, pre-roll, kerchunk filter (integer, no_std, host-tested); not in firmware yet ([Radio](docs/radio.md)) |
+| `crates/asterism-dsp-ctcss` | CTCSS tone encoder and decoder for a radio port (integer, no_std, host-tested); not in firmware yet |
+| `crates/asterism-dsp-dtmf` | DTMF decoder for receive audio and link muting (fixed-point Goertzel, no_std, host-tested); not in firmware yet |
 | `crates/asterism-txqueue` | Lock-free single-producer single-consumer datagram ring: the ESP32 node thread queues what the core sends and the `udp-send` thread sends it (host-tested) |
 | `crates/asterism-device-config` | Device access settings (inbound node lists, client accounts) as stored in NVS: decoding and validation, host-tested |
 | `firmware/` | Separate Cargo workspace for ESP32 boards (Xtensa `esp` toolchain, ESP-IDF via embuild) |
