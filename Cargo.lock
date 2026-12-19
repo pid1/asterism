@@ -39,6 +39,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "asterism-dsp-cos"
+version = "0.1.0"
+dependencies = [
+ "asterism-core",
+ "asterism-plugin-codec-adpcm",
+]
+
+[[package]]
 name = "asterism-maintenance"
 version = "0.1.0"
 
