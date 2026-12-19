@@ -36,6 +36,8 @@ pub type Shared = Arc<Mutex<RegState>>;
 pub struct NetSignal {
     up: std::sync::atomic::AtomicBool,
     generation: std::sync::atomic::AtomicU32,
+    /// The station's address and its gateway while connected.
+    link: Mutex<Option<(std::net::Ipv4Addr, std::net::Ipv4Addr)>>,
 }
 
 impl NetSignal {
@@ -62,6 +64,19 @@ impl NetSignal {
     /// Changes each time an address is (re)gained or changes.
     pub fn generation(&self) -> u32 {
         self.generation.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Records the station's address and gateway (`None` while there is no
+    /// network), for the port mapping thread.
+    pub fn set_link(&self, link: Option<(std::net::Ipv4Addr, std::net::Ipv4Addr)>) {
+        if let Ok(mut l) = self.link.lock() {
+            *l = link;
+        }
+    }
+
+    /// The station's address and gateway, if connected.
+    pub fn link(&self) -> Option<(std::net::Ipv4Addr, std::net::Ipv4Addr)> {
+        self.link.lock().ok().and_then(|l| *l)
     }
 }
 

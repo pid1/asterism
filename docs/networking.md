@@ -32,6 +32,43 @@ way to run it:
 Other nodes and apps on the internet cannot connect **in** until the port is
 forwarded.
 
+## Automatic port forwarding
+
+Optional and **off by default**, because it changes your router's settings:
+set `port_mapping = "true"` (with `provision`, or *Automatic port
+forwarding* in the web UI) and the board asks the router to forward its
+IAX2 port, trying PCP, then NAT-PMP, then UPnP IGD.
+
+- It asks only your default gateway, and only for the board's own UDP port
+  to the board's own address, with the same port number outside.
+- Every forward expires (2 hours) and the board renews it every hour, so a
+  board that is unplugged leaves nothing permanent behind. Routers that only
+  allow permanent UPnP forwards are reported, not used.
+- If another device already holds the port, or the router offers only a
+  different outside port, the status says the external port is taken:
+  forward it by hand.
+- If the router's own outside address is private or in 100.64.0.0/10, the
+  status says the router is behind another NAT: the forward can not make
+  the node reachable (carrier-grade NAT); run outbound only.
+- A router that speaks none of the three is detected after about 2.5
+  minutes; the board tries again every 30 minutes.
+- When the board's address or gateway changes, it starts over.
+
+Built into every board's firmware except the MagTag's (its 4 MB flash has
+no room; build it with `--features port-mapping` and check the size). On a
+MagTag the setting logs that the build has no port mapping.
+
+The web UI's status page shows a **Port forwarding** row (and
+`/status.json` a `port_mapping` field) while it is on.
+
+**Tested** against simulated PCP, NAT-PMP and UPnP servers (host tests),
+and on one real router with UPnP (2026-12-19): an E290 mapped its port and
+showed it on the status page; with the port already forwarded by hand, the
+router refused and the status said the external port was taken; PCP and
+NAT-PMP went unanswered and the board fell back to UPnP after about 2.5
+minutes. Not yet tried on a router that speaks PCP or NAT-PMP, or on a
+second router.
+
 ## Is the node reachable?
 
 The web UI's status page has a **From the internet** row (and

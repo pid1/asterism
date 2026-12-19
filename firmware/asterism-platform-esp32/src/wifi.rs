@@ -164,6 +164,21 @@ impl Station {
             .map(|i| i.ip)
     }
 
+    /// The station's address and its gateway while it is connected and has
+    /// a lease.
+    pub fn connected_link(&self) -> Option<(Ipv4Addr, Ipv4Addr)> {
+        let ip = self.connected_ip()?;
+        let gw = self
+            .wifi
+            .wifi()
+            .sta_netif()
+            .get_ip_info()
+            .ok()?
+            .subnet
+            .gateway;
+        (!gw.is_unspecified()).then_some((ip, gw))
+    }
+
     /// The station's IPv4 address while it is connected and has a lease
     /// (associated with no address yet is `None`, not 0.0.0.0).
     pub fn connected_ip(&self) -> Option<Ipv4Addr> {

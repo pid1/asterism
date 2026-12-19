@@ -308,6 +308,11 @@ The node started without part of its configuration (an account or a node list it
     }
     let _ = write!(out, "</dd><dt>IAX2 port</dt><dd>{}</dd>", v.iax_port);
     reachability(out, v);
+    if let Some(m) = &v.port_mapping {
+        out.push_str("<dt>Port forwarding</dt><dd>");
+        esc(out, m);
+        out.push_str("</dd>");
+    }
     out.push_str("</dl></section>");
 
     out.push_str(

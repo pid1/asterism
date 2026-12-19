@@ -178,6 +178,8 @@ pub const FIELDS: &[Field] = &[
         "Empty: nodes.allstarlink.org."),
     field!("allow_same_nat", "same_nat", Kind::Flag { default: true }, false, Links, "Same-NAT rule",
         "Accept a link from this network for a node registered at this node's own public address. Any device here could then claim to be such a node."),
+    field!("port_mapping", "port_map", Kind::Flag { default: false }, false, Links, "Automatic port forwarding",
+        "Ask the router to forward the IAX2 port to this board (PCP, NAT-PMP or UPnP). Changes the router's settings; every forward expires unless renewed. Off: forward the port by hand, or run outbound only."),
     field!("announce", "announce", Kind::Flag { default: true }, false, Announcements, "Announcements",
         "Spoken (or tones and CW) status for *70 and link changes."),
     field!("announce_mode", "announce_mode", Kind::Choice(&["local", "all"]), false, Announcements, "Who hears them",

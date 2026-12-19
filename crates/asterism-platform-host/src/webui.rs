@@ -113,6 +113,7 @@ impl Backend for HostBackend {
             callsign: None,
             registration: Some(Registration::NotSupported),
             lan_address: Some(self.lan_address.clone()),
+            port_mapping: None,
             iax_port: self.port,
             config_problems: self.account_problems,
             ..StatusView::default()

@@ -1,0 +1,16 @@
+[package]
+name = "asterism-portmap"
+version.workspace = true
+description = "Asterism opt-in router port mapping without I/O: PCP (RFC 6887), NAT-PMP (RFC 6886) and UPnP IGD, for the node's own IAX2 UDP port only"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.80"
+categories = ["network-programming", "no-std", "embedded"]
+keywords = ["nat-pmp", "pcp", "upnp", "allstarlink", "no-std"]
+
+# No dependencies: the wire formats, the HTTP/SSDP text and the small XML
+# scan are hand-written over fixed buffers (no alloc).
+
+[dev-dependencies]
+proptest = "1"

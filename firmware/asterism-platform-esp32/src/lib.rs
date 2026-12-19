@@ -29,6 +29,8 @@ pub mod https;
 pub mod lookup;
 pub mod maintenance;
 pub mod node;
+#[cfg(feature = "port-mapping")]
+pub mod portmap;
 pub mod registration;
 pub mod sender;
 pub mod setup_trace;
@@ -108,8 +110,16 @@ pub struct Extras {
     pub speaker: Option<std::sync::mpsc::SyncSender<asterism_core::jitter::Pcm>>,
 }
 
+/// The port mapping thread's shared status (nothing without the feature).
+#[cfg(feature = "port-mapping")]
+type PortMapShared = portmap::Shared;
+#[cfg(not(feature = "port-mapping"))]
+#[derive(Clone)]
+struct PortMapShared;
+
 /// The running node, serviced by the caller's task.
 pub struct Running {
+    port_mapping: Option<PortMapShared>,
     log: Receiver<LogMsg>,
     stats: Arc<Mutex<NodeStats>>,
     registration: Option<registration::Shared>,
@@ -124,6 +134,7 @@ pub struct Running {
 /// Cheap to clone; every read takes a lock for a moment.
 #[derive(Clone)]
 pub struct StatusFeed {
+    port_mapping: Option<PortMapShared>,
     stats: Arc<Mutex<NodeStats>>,
     registration: Option<registration::Shared>,
     ip: Arc<Mutex<Option<Ipv4Addr>>>,
@@ -151,9 +162,51 @@ impl StatusFeed {
         self.ip.lock().ok().and_then(|ip| *ip)
     }
 
+    /// The router port mapping, in words; `None` when the `port_mapping`
+    /// setting is off (or the build has no port mapping).
+    pub fn port_mapping(&self) -> Option<String> {
+        #[cfg(feature = "port-mapping")]
+        {
+            self.port_mapping
+                .as_ref()
+                .and_then(|s| s.lock().ok().map(|s| s.to_string()))
+        }
+        #[cfg(not(feature = "port-mapping"))]
+        {
+            let _ = &self.port_mapping;
+            None
+        }
+    }
+
     /// 20 ms ticks the node thread has run (published once a second).
     pub fn ticks(&self) -> u64 {
         self.stats.lock().map(|s| s.ticks).unwrap_or(0)
+    }
+}
+
+/// Starts the port mapping thread when the `port_mapping` setting is on.
+fn start_port_mapping(
+    cfg: &DeviceConfig,
+    net: &Arc<registration::NetSignal>,
+) -> Option<PortMapShared> {
+    if !cfg.port_mapping {
+        return None;
+    }
+    #[cfg(feature = "port-mapping")]
+    {
+        match portmap::spawn_thread(cfg.iax_port, net.clone()) {
+            Ok(s) => Some(s),
+            Err(e) => {
+                warn!("port mapping: thread not started: {e}");
+                None
+            }
+        }
+    }
+    #[cfg(not(feature = "port-mapping"))]
+    {
+        let _ = net;
+        warn!("port mapping: `port_mapping` is on but this build has no port mapping (feature `port-mapping`)");
+        None
     }
 }
 
@@ -303,6 +356,7 @@ impl Running {
         let net = Arc::new(registration::NetSignal::new(
             station.connected_ip().is_some(),
         ));
+        net.set_link(station.connected_link());
         node::spawn_thread(NodeSetup {
             config: NodeConfig {
                 node_number: node_number.clone(),
@@ -344,8 +398,10 @@ impl Running {
                 None
             }
         };
+        let port_mapping = start_port_mapping(cfg, &net);
         let ip = Arc::new(Mutex::new(station.connected_ip()));
         Ok(Running {
+            port_mapping,
             log: log_rx,
             stats,
             registration,
@@ -365,6 +421,7 @@ impl Running {
     /// Handles for a status display.
     pub fn status_feed(&self) -> StatusFeed {
         StatusFeed {
+            port_mapping: self.port_mapping.clone(),
             stats: self.stats.clone(),
             registration: self.registration.clone(),
             ip: self.ip.clone(),
@@ -417,6 +474,7 @@ impl Running {
                             _ => {}
                         }
                         self.net.update(old, new);
+                        self.net.set_link(self.station.connected_link());
                         *ip = new;
                     }
                     match (new, no_network_since) {

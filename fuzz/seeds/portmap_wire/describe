@@ -1,0 +1,5 @@
+HTTP/1.1 200 OK
+Content-Type: text/xml
+Content-Length: 300
+
+<root><device><serviceList><service><serviceType>urn:schemas-upnp-org:service:WANIPConnection:1</serviceType><controlURL>/ctl/IPConn</controlURL></service></serviceList></device></root>

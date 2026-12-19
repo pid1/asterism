@@ -120,6 +120,8 @@ pub struct StatusView {
     pub registration: Option<Registration>,
     /// The node's address on this network.
     pub lan_address: Option<String>,
+    /// Router port mapping in words; `None` when it is off.
+    pub port_mapping: Option<String>,
     /// IAX2 port.
     pub iax_port: u16,
     /// Up links, sorted by name.
@@ -314,6 +316,7 @@ impl StatusView {
         text(&mut o, "registered_address", address);
         text(&mut o, "registration_error", reason);
         text(&mut o, "reachability", Some(self.reachability().as_str()));
+        text(&mut o, "port_mapping", self.port_mapping.as_deref());
         text(&mut o, "lan_address", self.lan_address.as_deref());
         text(&mut o, "maintenance", self.maintenance.as_deref());
         let _ = write!(

@@ -28,6 +28,7 @@ checks behavior against a real ASL3 reference peer (`reference/asl3`).
 | `crates/asterism-dsp-cos` | Software COS for a radio port: energy detector with a hiss check, pre-roll, kerchunk filter (integer, no_std, host-tested); not in firmware yet ([Radio](docs/radio.md)) |
 | `crates/asterism-dsp-ctcss` | CTCSS tone encoder and decoder for a radio port (integer, no_std, host-tested); not in firmware yet |
 | `crates/asterism-dsp-dtmf` | DTMF decoder for receive audio and link muting (fixed-point Goertzel, no_std, host-tested); not in firmware yet |
+| `crates/asterism-portmap` | Router port mapping without I/O: PCP, NAT-PMP, UPnP IGD; one expiring mapping of the node's IAX2 UDP port; on the boards behind the `port_mapping` setting (off by default), tested against simulated routers only |
 | `crates/asterism-txqueue` | Lock-free single-producer single-consumer datagram ring: the ESP32 node thread queues what the core sends and the `udp-send` thread sends it (host-tested) |
 | `crates/asterism-device-config` | Device access settings (inbound node lists, client accounts) as stored in NVS: decoding and validation, host-tested |
 | `firmware/` | Separate Cargo workspace for ESP32 boards (Xtensa `esp` toolchain, ESP-IDF via embuild) |

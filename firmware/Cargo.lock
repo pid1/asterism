@@ -162,6 +162,7 @@ dependencies = [
  "asterism-plugin-codec-gsm",
  "asterism-plugin-lookup-asl-dns",
  "asterism-plugin-reg-asl-http",
+ "asterism-portmap",
  "asterism-txqueue",
  "esp-idf-hal",
  "esp-idf-svc",
@@ -307,6 +308,10 @@ dependencies = [
  "esp-idf-svc",
  "log",
 ]
+
+[[package]]
+name = "asterism-portmap"
+version = "0.1.0"
 
 [[package]]
 name = "asterism-txqueue"
