@@ -61,8 +61,13 @@ MagTag the setting logs that the build has no port mapping.
 The web UI's status page shows a **Port forwarding** row (and
 `/status.json` a `port_mapping` field) while it is on.
 
-**Tested so far against simulated routers only** (PCP, NAT-PMP and UPnP
-servers in the host tests). It has not yet been tried on a real router.
+**Tested** against simulated PCP, NAT-PMP and UPnP servers (host tests),
+and on one real router with UPnP (2026-12-19): an E290 mapped its port and
+showed it on the status page; with the port already forwarded by hand, the
+router refused and the status said the external port was taken; PCP and
+NAT-PMP went unanswered and the board fell back to UPnP after about 2.5
+minutes. Not yet tried on a router that speaks PCP or NAT-PMP, or on a
+second router.
 
 ## Is the node reachable?
 

@@ -41,7 +41,9 @@ pub fn spawn_thread(port: u16, net: Arc<NetSignal>) -> anyhow::Result<Shared> {
             name: c"port-map",
             core: crate::sys::tls_core(),
             priority: 3,
-            stack: 8 * 1024,
+            // In PSRAM. The mapper itself lives on the heap (Box): with it
+            // on an 8 KB stack the thread overflowed into the PSRAM heap.
+            stack: 16 * 1024,
             stack_in: StackIn::Psram,
         },
         move || run(port, net, out),
@@ -53,7 +55,8 @@ fn run(port: u16, net: Arc<NetSignal>, shared: Shared) {
     crate::sys::share_cpu_with_idle();
     info!("port mapping: on; asks the gateway to forward UDP {port} to this board (PCP, NAT-PMP, UPnP)");
     let mut http_buf = vec![0u8; MAX_HTTP];
-    let mut current: Option<Active> = None;
+    let mut current: Option<Box<Active>> = None;
+    let mut logged_stack = false;
     let mut last_status = Status::Off;
     loop {
         let link = net.link();
@@ -63,7 +66,9 @@ fn run(port: u16, net: Arc<NetSignal>, shared: Shared) {
             None => link.is_some(),
         };
         if stale {
-            current = link.and_then(|(lan, gateway)| Active::new(lan, gateway, port, generation));
+            current = link
+                .and_then(|(lan, gateway)| Active::new(lan, gateway, port, generation))
+                .map(Box::new);
         }
         let Some(a) = current.as_mut() else {
             publish(&shared, &mut last_status, Status::Off);
@@ -71,7 +76,15 @@ fn run(port: u16, net: Arc<NetSignal>, shared: Shared) {
             continue;
         };
         a.step(&mut http_buf);
-        publish(&shared, &mut last_status, a.mapper.status());
+        let status = a.mapper.status();
+        if !logged_stack && !matches!(status, Status::Off | Status::Trying(_)) {
+            logged_stack = true;
+            info!(
+                "port mapping: thread least free stack {} of 16384 bytes",
+                crate::sys::stack_free_now()
+            );
+        }
+        publish(&shared, &mut last_status, status);
     }
 }
 
