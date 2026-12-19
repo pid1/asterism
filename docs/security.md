@@ -270,8 +270,11 @@ hardened build signed with the owner's key installed with `ota_url` into
 the other (encrypted) slot and passed its self-test; a normal Nanit package
 was refused (`built for board nanit, this board is nanit-hardened`).
 
-**Not yet verified on hardware:** Secure Boot (none of it, below), release mode (Secure Download Mode, flash
-that cannot be read back), any ESP32-S2 board (the MagTag's hardened build
+**Verified on the same Nanit, upgraded to release mode with Secure Boot,
+2026-12-19:** see [Secure Boot v2](#secure-boot-v2).
+
+**Not yet verified on hardware:** `harden apply` in release mode (the
+upgrade reached release mode another way), any ESP32-S2 board (the MagTag's hardened build
 compiles and its bootloader fits in the S2's 0x7000 bytes from 0x1000, so
 it logs nothing: `sdkconfig.hardened.esp32s2`; its eFuse steps pass on
 virtual eFuses), and the E290 and generic builds on hardware. Try release
@@ -279,7 +282,8 @@ mode first on a board you are prepared to lose.
 
 ### Secure Boot v2
 
-**Opt-in on top of hardening, permanent, and not yet run on any board.**
+**Opt-in on top of hardening, and permanent.** Run on one board so far, by
+`harden upgrade` (below).
 `--secure-boot` adds Secure Boot v2 to `plan`, `build`, `simulate` and
 `apply`. On its first boot such a board burns `SECURE_BOOT_EN`; from then
 on the chip's ROM runs only a bootloader signed with your Secure Boot key,
@@ -453,18 +457,29 @@ keeps flash encryption with encrypted settings and signed updates. The MagTag's 
 `harden simulate`, so the plan for it is checked as far as it goes. Flash
 encryption alone (without `--secure-boot`) is unchanged on the MagTag.
 
-**Not yet verified on hardware:** all of Secure Boot. No board has had
-`harden apply --secure-boot --execute` run on it; the first boot's
-behaviour (that ESP-IDF's bootloader accepts the pre-burned digest, that
-the elf2image app boots, the order and set of eFuses actually burned), an
-update to a Secure Boot board, `provision` and USB recovery after it are all
-unverified. What has run: `harden build --secure-boot` for the generic
+**Verified on one Nanit (ESP32-S3), 2026-12-19:** the board hardened in
+development mode on 2026-12-12 was upgraded with `harden upgrade --mode
+release --secure-boot --execute`. The key check passed (its bootloader,
+read raw and decrypted with `flash-encryption-key.bin`, was an ESP32-S3
+image); the encrypted writes, the digest burn and `SPI_BOOT_CRYPT_CNT 7
+DIS_DOWNLOAD_MANUAL_ENCRYPT 1` succeeded. On its first boot ESP-IDF's
+bootloader accepted the pre-burned digest and the signed app booted:
+`esptool get_security_info` (in Secure Download Mode) then showed Secure
+Boot enabled, `BLOCK_KEY1` as `SECURE_BOOT_DIGEST0`, digest slots 1 and 2
+revoked, `SPI_BOOT_CRYPT_CNT` 0x7, JTAG permanently off; espflash found the
+chip in Secure Download Mode and register reads refused. The node booted as
+board `nanit-hardened-sb` with its encrypted settings, joined Wi-Fi,
+registered and served its web UI, and restarted cleanly.
+
+**Not yet verified on hardware:** `harden apply --secure-boot --execute` on
+a fresh board (the eFuses its first boot burns in one go), the bootloader's
+own output (it logs nothing), an update to a Secure Boot board, `provision`
+and USB recovery with pre-encrypted images after it. What has run: `harden build --secure-boot` for the generic
 build in both modes (the E290 and Nanit share its bootloader
 configuration but were not built with Secure Boot), the virtual-eFuse
 simulation for both chips in both
 modes, and the host checks of signed images (tests with images signed by
-`espsecure`). Try it first, in development mode, on a board you are
-prepared to lose.
+`espsecure`). Try it first on a board you are prepared to lose.
 
 ## What is not protected yet
 
