@@ -245,13 +245,20 @@ impl StatusView {
         if self.counters.is_some_and(|c| c.inbound_from_internet > 0) {
             return Reachability::Confirmed;
         }
-        let Some(Registration::Registered { address: Some(seen) }) = &self.registration else {
+        let Some(Registration::Registered {
+            address: Some(seen),
+        }) = &self.registration
+        else {
             return Reachability::Unknown;
         };
         let Some((seen_ip, seen_port)) = split_address(seen) else {
             return Reachability::Unknown;
         };
-        let lan_ip = self.lan_address.as_deref().and_then(split_address).map(|(ip, _)| ip);
+        let lan_ip = self
+            .lan_address
+            .as_deref()
+            .and_then(split_address)
+            .map(|(ip, _)| ip);
         if lan_ip == Some(seen_ip) {
             return Reachability::Public;
         }
@@ -366,10 +373,15 @@ mod tests {
 
     fn reach(seen: Option<&str>, lan: &str, inbound: u64) -> Reachability {
         let v = StatusView {
-            registration: seen.map(|a| Registration::Registered { address: Some(a.into()) }),
+            registration: seen.map(|a| Registration::Registered {
+                address: Some(a.into()),
+            }),
             lan_address: Some(lan.into()),
             iax_port: 4569,
-            counters: Some(NodeCounters { inbound_from_internet: inbound, ..Default::default() }),
+            counters: Some(NodeCounters {
+                inbound_from_internet: inbound,
+                ..Default::default()
+            }),
             ..Default::default()
         };
         v.reachability()
@@ -379,27 +391,49 @@ mod tests {
     fn reachability_cases() {
         assert_eq!(reach(None, "192.168.1.5", 0), Reachability::Unknown);
         assert_eq!(reach(None, "192.168.1.5", 1), Reachability::Confirmed);
-        assert_eq!(reach(Some("203.0.113.9:4569"), "192.168.1.5", 0), Reachability::BehindNat);
-        assert_eq!(reach(Some("203.0.113.9"), "192.168.1.5", 0), Reachability::BehindNat);
+        assert_eq!(
+            reach(Some("203.0.113.9:4569"), "192.168.1.5", 0),
+            Reachability::BehindNat
+        );
+        assert_eq!(
+            reach(Some("203.0.113.9"), "192.168.1.5", 0),
+            Reachability::BehindNat
+        );
         assert_eq!(
             reach(Some("203.0.113.9:61022"), "192.168.1.5", 0),
             Reachability::PortChanged { seen: 61022 }
         );
-        assert_eq!(reach(Some("203.0.113.9:4569"), "203.0.113.9", 0), Reachability::Public);
-        assert_eq!(reach(Some("[2001:db8::5]:4569"), "2001:db8::5", 0), Reachability::Public);
-        assert_eq!(reach(Some("203.0.113.9:61022"), "192.168.1.5", 3), Reachability::Confirmed);
-        assert_eq!(reach(Some("not an address"), "192.168.1.5", 0), Reachability::Unknown);
+        assert_eq!(
+            reach(Some("203.0.113.9:4569"), "203.0.113.9", 0),
+            Reachability::Public
+        );
+        assert_eq!(
+            reach(Some("[2001:db8::5]:4569"), "2001:db8::5", 0),
+            Reachability::Public
+        );
+        assert_eq!(
+            reach(Some("203.0.113.9:61022"), "192.168.1.5", 3),
+            Reachability::Confirmed
+        );
+        assert_eq!(
+            reach(Some("not an address"), "192.168.1.5", 0),
+            Reachability::Unknown
+        );
     }
 
     #[test]
     fn reachability_is_in_the_json() {
         let v = StatusView {
-            registration: Some(Registration::Registered { address: Some("203.0.113.9:4569".into()) }),
+            registration: Some(Registration::Registered {
+                address: Some("203.0.113.9:4569".into()),
+            }),
             lan_address: Some("192.168.1.5".into()),
             iax_port: 4569,
             ..Default::default()
         };
-        assert!(v.to_json("b", "0.1.0", false, false).contains("\"reachability\":\"behind-nat\""));
+        assert!(v
+            .to_json("b", "0.1.0", false, false)
+            .contains("\"reachability\":\"behind-nat\""));
     }
 
     #[test]
