@@ -47,6 +47,11 @@ pub struct Observation {
     pub registered: Option<bool>,
     /// The node thread's tick counter; `None` before the node runs.
     pub ticks: Option<u64>,
+    /// The network is simply not there (the access point not found, or
+    /// gone): not the image's fault, so this time is not counted towards
+    /// the deadline. A router outage during an update does not roll back
+    /// a good image.
+    pub network_absent: bool,
 }
 
 /// What failed, for the log and the UI.
@@ -96,6 +101,9 @@ pub struct SelfTest {
     network_seen: bool,
     registered_seen: bool,
     done: Option<Verdict>,
+    /// Time counted towards the deadline, and the last observation's time.
+    counted_ms: u64,
+    last_ms: Option<u64>,
 }
 
 impl SelfTest {
@@ -107,6 +115,8 @@ impl SelfTest {
             network_seen: false,
             registered_seen: false,
             done: None,
+            counted_ms: 0,
+            last_ms: None,
         }
     }
 
@@ -115,6 +125,12 @@ impl SelfTest {
     pub fn observe(&mut self, o: Observation) -> Verdict {
         if let Some(v) = self.done {
             return v;
+        }
+        // The clock runs from boot, except while the network is absent.
+        let since = o.now_ms.saturating_sub(self.last_ms.unwrap_or(0));
+        self.last_ms = Some(o.now_ms);
+        if !o.network_absent {
+            self.counted_ms = self.counted_ms.saturating_add(since);
         }
         // Network and registration need only have been seen once: a
         // flap after that is not the image's fault.
@@ -138,7 +154,7 @@ impl SelfTest {
             self.done = Some(Verdict::Pass);
             return Verdict::Pass;
         }
-        if o.now_ms >= self.cfg.deadline_ms {
+        if self.counted_ms >= self.cfg.deadline_ms {
             let v = Verdict::Fail(Missing {
                 network: !self.network_seen,
                 registration: !registration_ok,
@@ -161,6 +177,7 @@ mod tests {
             network_up: net,
             registered: reg,
             ticks,
+            network_absent: false,
         }
     }
 
@@ -242,5 +259,39 @@ mod tests {
                 tick: true
             })
         );
+    }
+
+    #[test]
+    fn time_with_the_network_absent_is_not_counted() {
+        let mut t = SelfTest::new(SelfTestConfig::default());
+        let d = SelfTestConfig::default().deadline_ms;
+        let absent = |now_ms| Observation {
+            now_ms,
+            network_up: false,
+            registered: Some(false),
+            ticks: Some(now_ms / 20),
+            network_absent: true,
+        };
+        // A router outage three deadlines long: still pending.
+        for s in 1..=(3 * d / 1000) {
+            assert_eq!(t.observe(absent(s * 1000)), Verdict::Pending);
+        }
+        // The network back and registered: passes.
+        let back = 3 * d + 1000;
+        assert_eq!(
+            t.observe(obs(back, true, Some(true), Some(back / 20))),
+            Verdict::Pass
+        );
+    }
+
+    #[test]
+    fn a_present_network_that_never_connects_still_fails() {
+        let mut t = SelfTest::new(SelfTestConfig::default());
+        let d = SelfTestConfig::default().deadline_ms;
+        // Not absent (for example a passphrase the new image gets wrong).
+        assert!(matches!(
+            t.observe(obs(d, false, Some(false), Some(1))),
+            Verdict::Fail(_)
+        ));
     }
 }

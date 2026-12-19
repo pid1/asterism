@@ -115,6 +115,42 @@ Inbound calls are accepted from:
 
 Everything else is rejected.
 
+## When Wi-Fi fails
+
+A node is meant to sit on a shelf for months, so it recovers from network
+trouble by itself:
+
+- **At power-on without Wi-Fi** (router off, wrong passphrase) the node
+  starts anyway and keeps trying; it never restarts in a loop.
+- **Wi-Fi lost while running**: it checks every 10 s and reconnects. The
+  log says why each drop happened (`reason 201 (the network was not
+  found)`, `15 (the passphrase was rejected …)`, `200 (the access point
+  stopped answering …)`) and never names the network. Joined but given no
+  address (the router's DHCP not answering), it starts over.
+- **Back online**: it registers again at once (`registration: network back;
+  registering now`) rather than waiting out its retry delay, and does not
+  build up that delay while the network is down.
+- **A new address from the router**: logged as `Wi-Fi: address changed a ->
+  b`; calls and links on the old address drop (as on every AllStarLink
+  node) and the node registers from the new one. A port forward still points
+  at the old address: give the board a DHCP reservation ([Networking](networking.md)).
+- **DNS unreachable**: nodes it already looked up stay reachable at their
+  last good address for up to an hour; new lookups fail until DNS is back.
+  The static node table never needs DNS.
+- **Last resort**: after 60 minutes with no network at all, the node
+  restarts once (`restarting as a last resort`); after such a restart, the
+  next one waits 6 hours. It never restarts an update that has not yet
+  passed its self-test, which would roll it back.
+- **Updates and outages**: a new update must reach the network and register
+  within 5 minutes or it is rolled back, but time while the access point is
+  missing or gone does not count, so a router outage during an update does
+  not throw away a good image. A passphrase the new image cannot use still
+  counts, and rolls it back.
+
+Calls and links that were up drop within about a minute of the network
+going away. The [startup link](#the-startup-link) is placed again a few
+seconds after the network is back; other outbound links are not redialled.
+
 ## Node links and DNS commands
 
 The node looks node numbers up in its static node table (`nodes`) first,
@@ -158,7 +194,8 @@ node restarted or Wi-Fi dropped.
 - **It listens only** unless `startup_link_mode = "transceive"`.
 - **Waits grow** while the other node cannot be reached: 15 s, then double, up
   to 5 minutes between attempts. A link that stays up for 5 minutes starts the
-  waits over. Failed attempts are logged but not announced.
+  waits over, and so does the node's own network coming back. Failed attempts
+  are logged but not announced.
 - **Your commands win.** Disconnecting that node (`*1`, `*76` or the web UI)
   stops it until the next restart. Linking to it again by command starts it
   again, in the mode you chose, until the next restart.
