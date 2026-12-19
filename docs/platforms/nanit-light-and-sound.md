@@ -120,7 +120,14 @@ On one unit, 2026-12-11, firmware 0.1.0 built at commit 255badb, flashed with
     minute, and after about 4 min the Wi-Fi task held core 0 past the
     watchdog (#103). Since 2026-12-18 the S3 boards keep Wi-Fi's hot
     paths in IRAM with 16 RX and 16 TX buffers, with which an E290 passed
-    8 talkers for 10 minutes; not yet rerun on a Nanit.
+    8 talkers for 10 minutes.
+  - **7 talkers, rerun 2026-12-19** (the board's full bridge: its speaker
+    is the eighth leg), on the IRAM build and on a Nanit hardened in
+    release mode with Secure Boot: **passed**. 10 minutes, every leg up
+    to the end with 100 % of its frames and no gap over 20 ms, 147 of 147
+    PINGs answered (worst 18.7 ms), every HANGUP acknowledged; on the
+    board 0 send errors, 0 dropped from the send ring (at most 2.4 of
+    8 KiB used), no tick later than 5 ms (worst 2.4 ms), no reset.
   - **Node ticks** stayed on time throughout.
 - **Not yet checked:** the passkey on the clock, the top button's 3 s Bluetooth press, a
   transceive link to a node of our own.

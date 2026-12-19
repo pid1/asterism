@@ -471,7 +471,8 @@ chip in Secure Download Mode and register reads refused. The node booted as
 board `nanit-hardened-sb` with its encrypted settings, joined Wi-Fi,
 registered and served its web UI, and restarted cleanly. `provision` then
 wrote new encrypted settings (esptool, in Secure Download Mode) and the
-board used them.
+board used them, and it passed BR-03 with 7 talkers for 10 minutes (see
+the [Nanit page](platforms/nanit-light-and-sound.md)).
 
 **Not yet verified on hardware:** `harden apply --secure-boot --execute` on
 a fresh board (the eFuses its first boot burns in one go), the bootloader's
