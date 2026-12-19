@@ -168,7 +168,14 @@ impl Station {
     /// a lease.
     pub fn connected_link(&self) -> Option<(Ipv4Addr, Ipv4Addr)> {
         let ip = self.connected_ip()?;
-        let gw = self.wifi.wifi().sta_netif().get_ip_info().ok()?.subnet.gateway;
+        let gw = self
+            .wifi
+            .wifi()
+            .sta_netif()
+            .get_ip_info()
+            .ok()?
+            .subnet
+            .gateway;
         (!gw.is_unspecified()).then_some((ip, gw))
     }
 

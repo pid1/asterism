@@ -146,7 +146,8 @@ impl Active {
                 Some(Transmit::Http { id, to, request }) => Some((id, to, request.to_vec())),
             };
             if let Some((id, to, request)) = http {
-                let timeout = Duration::from_millis(u64::from(self.mapper.config().http_timeout_ms));
+                let timeout =
+                    Duration::from_millis(u64::from(self.mapper.config().http_timeout_ms));
                 let n = http_exchange(to, &request, http_buf, timeout);
                 self.mapper
                     .handle_http(now_ms(), id, n.map(|n| &mut http_buf[..n]));
@@ -158,7 +159,9 @@ impl Active {
             .next_timeout()
             .map_or(IDLE_MS, |t| t.saturating_sub(now))
             .clamp(10, IDLE_MS);
-        let _ = self.socket.set_read_timeout(Some(Duration::from_millis(wait)));
+        let _ = self
+            .socket
+            .set_read_timeout(Some(Duration::from_millis(wait)));
         let mut buf = [0u8; 1_100];
         if let Ok((n, SocketAddr::V4(from))) = self.socket.recv_from(&mut buf) {
             self.mapper.handle_udp(now_ms(), from, &buf[..n]);
@@ -168,7 +171,12 @@ impl Active {
 
 /// One HTTP exchange: connect, write, read until the server closes or the
 /// buffer is full. Returns the bytes read, `None` on any failure.
-fn http_exchange(to: SocketAddrV4, request: &[u8], buf: &mut [u8], timeout: Duration) -> Option<usize> {
+fn http_exchange(
+    to: SocketAddrV4,
+    request: &[u8],
+    buf: &mut [u8],
+    timeout: Duration,
+) -> Option<usize> {
     let mut s = TcpStream::connect_timeout(&SocketAddr::V4(to), timeout).ok()?;
     s.set_read_timeout(Some(timeout)).ok()?;
     s.set_write_timeout(Some(timeout)).ok()?;
