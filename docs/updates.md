@@ -344,8 +344,12 @@ check, tested against images signed by `espsecure`). `body` and `attach`
 take `--secure-boot-digest` too.
 
 An update never replaces the bootloader: it stays the one `harden apply`
-flashed. **Not verified on hardware:** no Secure Boot board exists yet, so
-no update has been installed on one.
+flashed. **Verified on hardware (2026-12-19):** a Nanit in release mode with
+Secure Boot installed such an update from the one-shot `ota_url`: ESP-IDF
+checked the image's Secure Boot signature against the board's eFuses before
+selecting the slot, the board restarted on it (its boot log shows the new
+image's ELF hash) and kept it across restarts. `sign` refused the same build
+without a Secure Boot signature.
 
 ## The web UI's Firmware page
 
