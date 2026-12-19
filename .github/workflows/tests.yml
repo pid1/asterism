@@ -29,8 +29,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: host-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'crates/*/Cargo.toml') }}
-          restore-keys: host-${{ runner.os }}-
+          key: host-${{ runner.os }}-${{ hashFiles('devenv.lock') }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'crates/*/Cargo.toml') }}
+          restore-keys: host-${{ runner.os }}-${{ hashFiles('devenv.lock') }}-
 
       - name: check (fmt + clippy -D warnings)
         run: devenv shell -- check
@@ -100,8 +100,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             firmware/.embuild
-          key: firmware-${{ runner.os }}-${{ hashFiles('firmware/rust-toolchain.toml', 'firmware/.cargo/config.toml', 'firmware/Cargo.lock') }}
-          restore-keys: firmware-${{ runner.os }}-
+          key: firmware-${{ runner.os }}-${{ hashFiles('devenv.lock') }}-${{ hashFiles('firmware/rust-toolchain.toml', 'firmware/.cargo/config.toml', 'firmware/Cargo.lock') }}
+          restore-keys: firmware-${{ runner.os }}-${{ hashFiles('devenv.lock') }}-
 
       - name: Install the Xtensa toolchain
         env:

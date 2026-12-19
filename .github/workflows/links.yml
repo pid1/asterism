@@ -58,10 +58,10 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: links-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'crates/*/Cargo.toml') }}
+          key: links-${{ runner.os }}-${{ hashFiles('devenv.lock') }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'crates/*/Cargo.toml') }}
           restore-keys: |
-            links-${{ runner.os }}-
-            host-${{ runner.os }}-
+            links-${{ runner.os }}-${{ hashFiles('devenv.lock') }}-
+            host-${{ runner.os }}-${{ hashFiles('devenv.lock') }}-
 
       # Only the pristine Debian image is cached, keyed by its published
       # SHA-512; `up` verifies it against SHA512SUMS again before use.
