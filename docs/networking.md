@@ -54,6 +54,10 @@ IAX2 port, trying PCP, then NAT-PMP, then UPnP IGD.
   minutes; the board tries again every 30 minutes.
 - When the board's address or gateway changes, it starts over.
 
+Built into every board's firmware except the MagTag's (its 4 MB flash has
+no room; build it with `--features port-mapping` and check the size). On a
+MagTag the setting logs that the build has no port mapping.
+
 The web UI's status page shows a **Port forwarding** row (and
 `/status.json` a `port_mapping` field) while it is on.
 
