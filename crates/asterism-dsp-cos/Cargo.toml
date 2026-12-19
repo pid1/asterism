@@ -1,0 +1,16 @@
+[package]
+name = "asterism-dsp-cos"
+version.workspace = true
+description = "Asterism radio receive: software carrier-operated squelch (an energy detector with a hiss check), pre-roll and a kerchunk filter; no_std, no allocation, integer only"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.80"
+categories = ["multimedia::audio", "no-std", "embedded"]
+keywords = ["allstarlink", "squelch", "ham-radio", "dsp", "no-std"]
+
+[dependencies]
+asterism-core = { path = "../asterism-core" }
+
+[dev-dependencies]
+asterism-plugin-codec-adpcm = { path = "../asterism-plugin-codec-adpcm" }
