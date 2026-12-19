@@ -123,6 +123,47 @@ Warning: the admin password is still the default.</strong> Anyone on this networ
     out.push_str("</body></html>\n");
 }
 
+/// The "From the internet" row: whether other nodes can connect in.
+fn reachability(out: &mut String, v: &StatusView) {
+    use crate::status::Reachability;
+    let port = v.iax_port;
+    let note = |out: &mut String, s: &str| {
+        out.push_str("<br><span class=\"muted\">");
+        out.push_str(s);
+        out.push_str("</span>");
+    };
+    match v.reachability() {
+        Reachability::Unknown => return,
+        Reachability::Confirmed => {
+            out.push_str("<dt>From the internet</dt><dd>");
+            state(out, "ok", "\u{2713}", "Reachable");
+            note(out, "A call from the internet has reached this node.");
+        }
+        Reachability::Public => {
+            out.push_str("<dt>From the internet</dt><dd>");
+            state(out, "ok", "\u{2713}", "Public address");
+            note(out, "Nothing to forward.");
+        }
+        Reachability::PortChanged { seen } => {
+            out.push_str("<dt>From the internet</dt><dd>");
+            state(out, "warn", "!", "Probably not reachable");
+            let _ = write!(
+                out,
+                "<br><span class=\"muted\">Your router changed the port to {seen}. Forward UDP port {port} to this board. Behind carrier-grade NAT (common on cellular) inbound can not work. Links out work either way.</span>"
+            );
+        }
+        Reachability::BehindNat => {
+            out.push_str("<dt>From the internet</dt><dd>");
+            state(out, "muted", "?", "Not confirmed yet");
+            let _ = write!(
+                out,
+                "<br><span class=\"muted\">Behind a router: other nodes can connect in only if UDP port {port} is forwarded to this board (never behind carrier-grade NAT, common on cellular). Links out work either way.</span>"
+            );
+        }
+    }
+    out.push_str("</dd>");
+}
+
 fn nav_link(out: &mut String, path: &str, label: &str, current: bool) {
     out.push_str("<li><a href=\"");
     out.push_str(path);
@@ -265,11 +306,9 @@ The node started without part of its configuration (an account or a node list it
         Some(a) => esc(out, a),
         None => out.push_str("Not connected"),
     }
-    let _ = write!(
-        out,
-        "</dd><dt>IAX2 port</dt><dd>{}</dd></dl></section>",
-        v.iax_port
-    );
+    let _ = write!(out, "</dd><dt>IAX2 port</dt><dd>{}</dd>", v.iax_port);
+    reachability(out, v);
+    out.push_str("</dl></section>");
 
     out.push_str(
         "<section class=\"card\" aria-labelledby=\"h-links\"><h2 id=\"h-links\">Links</h2>",

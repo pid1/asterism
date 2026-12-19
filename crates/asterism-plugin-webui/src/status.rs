@@ -189,6 +189,79 @@ impl StatusView {
     }
 }
 
+/// Whether other nodes and apps on the internet can reach this node, as far
+/// as the node can tell ([`StatusView::reachability`]). Outbound links work
+/// in every case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reachability {
+    /// Not registered yet, so nothing to compare.
+    Unknown,
+    /// A call from an internet address has arrived: the port is forwarded,
+    /// or the board has a public address.
+    Confirmed,
+    /// The registration server saw the board's own address: no NAT,
+    /// nothing to forward.
+    Public,
+    /// The server saw another port than the node's: the router (or a
+    /// carrier-grade NAT) rewrites ports, so inbound needs a port forward
+    /// and, behind carrier-grade NAT, can not work.
+    PortChanged {
+        /// The port the server saw.
+        seen: u16,
+    },
+    /// Behind a router that kept the port: inbound works only if the port
+    /// is forwarded, which nothing has shown yet.
+    BehindNat,
+}
+
+impl Reachability {
+    /// The name in `status.json`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Reachability::Unknown => "unknown",
+            Reachability::Confirmed => "confirmed",
+            Reachability::Public => "public",
+            Reachability::PortChanged { .. } => "port-changed",
+            Reachability::BehindNat => "behind-nat",
+        }
+    }
+}
+
+/// `ip`, `ip:port` or `[v6]:port` into its parts.
+fn split_address(a: &str) -> Option<(core::net::IpAddr, Option<u16>)> {
+    if let Ok(ip) = a.parse() {
+        return Some((ip, None));
+    }
+    let sa: core::net::SocketAddr = a.parse().ok()?;
+    Some((sa.ip(), Some(sa.port())))
+}
+
+impl StatusView {
+    /// What the node can tell about being reachable from the internet: an
+    /// inbound call from an internet address settles it; otherwise the
+    /// address and port the registration server saw are compared with the
+    /// board's own.
+    pub fn reachability(&self) -> Reachability {
+        if self.counters.is_some_and(|c| c.inbound_from_internet > 0) {
+            return Reachability::Confirmed;
+        }
+        let Some(Registration::Registered { address: Some(seen) }) = &self.registration else {
+            return Reachability::Unknown;
+        };
+        let Some((seen_ip, seen_port)) = split_address(seen) else {
+            return Reachability::Unknown;
+        };
+        let lan_ip = self.lan_address.as_deref().and_then(split_address).map(|(ip, _)| ip);
+        if lan_ip == Some(seen_ip) {
+            return Reachability::Public;
+        }
+        match seen_port {
+            Some(p) if p != self.iax_port => Reachability::PortChanged { seen: p },
+            _ => Reachability::BehindNat,
+        }
+    }
+}
+
 impl StatusView {
     /// The status page's facts as JSON (`GET /status.json`), for programs.
     /// As open as the page: nothing here is a secret.
@@ -233,6 +306,7 @@ impl StatusView {
         text(&mut o, "registration", Some(state));
         text(&mut o, "registered_address", address);
         text(&mut o, "registration_error", reason);
+        text(&mut o, "reachability", Some(self.reachability().as_str()));
         text(&mut o, "lan_address", self.lan_address.as_deref());
         text(&mut o, "maintenance", self.maintenance.as_deref());
         let _ = write!(
@@ -289,6 +363,44 @@ impl StatusView {
 mod tests {
     use super::*;
     use asterism_plugin_reg_asl_http::{FailReason, Perceived};
+
+    fn reach(seen: Option<&str>, lan: &str, inbound: u64) -> Reachability {
+        let v = StatusView {
+            registration: seen.map(|a| Registration::Registered { address: Some(a.into()) }),
+            lan_address: Some(lan.into()),
+            iax_port: 4569,
+            counters: Some(NodeCounters { inbound_from_internet: inbound, ..Default::default() }),
+            ..Default::default()
+        };
+        v.reachability()
+    }
+
+    #[test]
+    fn reachability_cases() {
+        assert_eq!(reach(None, "192.168.1.5", 0), Reachability::Unknown);
+        assert_eq!(reach(None, "192.168.1.5", 1), Reachability::Confirmed);
+        assert_eq!(reach(Some("203.0.113.9:4569"), "192.168.1.5", 0), Reachability::BehindNat);
+        assert_eq!(reach(Some("203.0.113.9"), "192.168.1.5", 0), Reachability::BehindNat);
+        assert_eq!(
+            reach(Some("203.0.113.9:61022"), "192.168.1.5", 0),
+            Reachability::PortChanged { seen: 61022 }
+        );
+        assert_eq!(reach(Some("203.0.113.9:4569"), "203.0.113.9", 0), Reachability::Public);
+        assert_eq!(reach(Some("[2001:db8::5]:4569"), "2001:db8::5", 0), Reachability::Public);
+        assert_eq!(reach(Some("203.0.113.9:61022"), "192.168.1.5", 3), Reachability::Confirmed);
+        assert_eq!(reach(Some("not an address"), "192.168.1.5", 0), Reachability::Unknown);
+    }
+
+    #[test]
+    fn reachability_is_in_the_json() {
+        let v = StatusView {
+            registration: Some(Registration::Registered { address: Some("203.0.113.9:4569".into()) }),
+            lan_address: Some("192.168.1.5".into()),
+            iax_port: 4569,
+            ..Default::default()
+        };
+        assert!(v.to_json("b", "0.1.0", false, false).contains("\"reachability\":\"behind-nat\""));
+    }
 
     #[test]
     fn registration_states() {

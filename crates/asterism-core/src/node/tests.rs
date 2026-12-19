@@ -2126,3 +2126,34 @@ fn refuse_new_rejects_new_calls_and_links_but_keeps_existing_ones() {
         .is_ok());
     assert_eq!(n.active_calls(), 3, "a link being set up counts");
 }
+
+#[test]
+fn news_from_the_internet_are_counted_and_lan_ones_are_not() {
+    let mut n = node(TestAuth::default());
+    let mut rec = Rec::default();
+    let mut lan = Client::new(SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 5)), 4569), 0x1111);
+    let d = lan.new_frame(None, format::ULAW);
+    n.handle_datagram(T0, lan.addr, &d, &mut rec);
+    assert_eq!(n.snapshot().counters.inbound_from_internet, 0);
+    let mut c = Client::new(addr(7, 4569), 0x2222);
+    let d = c.new_frame(None, format::ULAW);
+    n.handle_datagram(T0 + 10, c.addr, &d, &mut rec);
+    assert_eq!(n.snapshot().counters.inbound_from_internet, 1);
+}
+
+#[test]
+fn internet_addresses() {
+    use crate::node::is_internet_address as inet;
+    let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+    for a in ["198.51.100.7", "8.8.8.8", "2001:db8::1", "::ffff:203.0.113.9"] {
+        assert!(inet(ip(a)), "{a}");
+    }
+    for a in [
+        "10.0.0.1", "172.16.0.1", "192.168.4.1", "100.64.0.1", "100.127.255.254", "127.0.0.1",
+        "169.254.1.1", "0.0.0.0", "224.0.0.1", "255.255.255.255", "::1", "::", "fd00::1",
+        "fe80::1", "ff02::1", "::ffff:192.168.1.1",
+    ] {
+        assert!(!inet(ip(a)), "{a}");
+    }
+    assert!(inet(ip("100.128.0.1")) && inet(ip("100.63.255.255")));
+}
