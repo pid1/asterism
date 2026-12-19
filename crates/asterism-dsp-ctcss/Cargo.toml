@@ -1,0 +1,16 @@
+[package]
+name = "asterism-dsp-ctcss"
+version.workspace = true
+description = "Asterism radio DSP: CTCSS (sub-audible tone) encoder and decoder in integer arithmetic, no_std, for a radio port"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.80"
+categories = ["multimedia::audio", "no-std", "embedded"]
+keywords = ["ctcss", "allstarlink", "ham-radio", "dsp", "no-std"]
+
+[dependencies]
+asterism-core = { path = "../asterism-core" }
+
+[dev-dependencies]
+asterism-plugin-codec-adpcm = { path = "../asterism-plugin-codec-adpcm" }
