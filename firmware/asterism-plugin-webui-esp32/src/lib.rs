@@ -115,6 +115,7 @@ impl Backend for FirmwareBackend {
             callsign: self.callsign.clone(),
             registration: Some(Registration::from_state(self.feed.registration().as_ref())),
             lan_address: self.feed.ip().map(|ip| ip.to_string()),
+            port_mapping: self.feed.port_mapping(),
             iax_port: self.iax_port,
             maintenance: asterism_platform_esp32::maintenance::current()
                 .map(|a| a.describe().to_string()),

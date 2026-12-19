@@ -89,6 +89,7 @@ impl Backend for Fake {
                 address: Some("203.0.113.5:4569".into()),
             }),
             lan_address: Some(HOST.into()),
+            port_mapping: None,
             iax_port: 4569,
             links: vec![Link {
                 name: "654321".into(),

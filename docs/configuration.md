@@ -56,6 +56,7 @@ printed by the firmware, by `provision` or by `build-firmware`.
 | `nodes` | `nodes` | no | Static node table, consulted before DNS: comma-separated `node=ip:port` entries (port defaults to 4569; IP addresses only, no host names; at most 16 entries). For your own nodes on your LAN. See [The static node table](#the-static-node-table) |
 | `dns_domain` | `dns_domain` | no | Zone for node records, default `nodes.allstarlink.org` |
 | `allow_same_nat` | `same_nat` (u8) | no | Default `true`. Accept an inbound node link from a LAN address when the calling node's address is this node's own public address. See [Same NAT](#same-nat) |
+| `port_mapping` | `port_map` (u8) | no | Default `false`. Ask the router to forward `iax_port` (UDP) to the board with PCP, NAT-PMP or UPnP. Changes the router's settings. See [Networking](networking.md#automatic-port-forwarding) |
 | `announce` | `announce` (u8) | no | Default `true`. Audio announcements for `*70` and link changes. See [Announcements](#announcements) |
 | `announce_mode` | `announce_mode` | no | Who hears them: `local` (default) or `all`. See [Announcements](#announcements) |
 | `webui` | `webui` (u8) | no | Default `true`. The [web UI](#the-web-ui) on port 80 of the board's LAN address. `false` turns it off (the web UI can do that too); only `provision` turns it back on |

@@ -33,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [parse_frame, parse_ies, dns_wire]
+        target: [parse_frame, parse_ies, dns_wire, portmap_wire]
     env:
       FUZZ_SECONDS: ${{ inputs.seconds || '180' }}
       # Run steps read the target from the environment, not from an expression in the script.

@@ -1,0 +1,7 @@
+HTTP/1.1 200 OK
+CACHE-CONTROL: max-age=120
+ST: urn:schemas-upnp-org:device:InternetGatewayDevice:1
+USN: uuid:example::urn:schemas-upnp-org:device:InternetGatewayDevice:1
+LOCATION: http://192.0.2.1:5000/rootDesc.xml
+SERVER: example
+
