@@ -2178,3 +2178,63 @@ fn internet_addresses() {
     }
     assert!(inet(ip("100.128.0.1")) && inet(ip("100.63.255.255")));
 }
+
+#[test]
+fn local_leg_dtmf_commands_are_off_until_allowed() {
+    let mut n = node(TestAuth::default());
+    let mut rec = Rec::default();
+    let local = n.add_local_leg().unwrap();
+    assert!(!n.snapshot().legs[0].may_command);
+    // Digits are reported, but no command runs.
+    for (i, d) in "*70".chars().enumerate() {
+        assert!(n.local_dtmf(T0 + i as u64 * 200, local, d, &mut rec));
+    }
+    n.tick(T0 + 10_000, &mut rec);
+    let ev = drain(&mut n);
+    let digits: String = ev
+        .iter()
+        .filter_map(|e| match e {
+            Event::Dtmf { leg, digit } if *leg == local => Some(*digit),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(digits, "*70");
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e, Event::DtmfCommand { .. } | Event::Status { .. })),
+        "{ev:?}"
+    );
+    // Allowed: the same digits run *70.
+    assert!(n.set_may_command(local, true));
+    assert!(n.snapshot().legs[0].may_command);
+    for (i, d) in "*70".chars().enumerate() {
+        n.local_dtmf(T0 + 20_000 + i as u64 * 200, local, d, &mut rec);
+    }
+    let ev = drain(&mut n);
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, Event::Status { leg, .. } if *leg == local)),
+        "{ev:?}"
+    );
+    // A pause ends an unfinished node number on the local leg too.
+    for (i, d) in "*31998".chars().enumerate() {
+        n.local_dtmf(T0 + 30_000 + i as u64 * 200, local, d, &mut rec);
+    }
+    n.tick(T0 + 30_000 + 1_000 + NODE_PAUSE_MS, &mut rec);
+    let ev = drain(&mut n);
+    assert!(
+        ev.iter().any(|e| matches!(
+            e,
+            Event::DtmfCommand { leg, digits, .. } if *leg == local && digits == "*31998"
+        )),
+        "{ev:?}"
+    );
+    // Forbidding again drops a half-entered command; unknown legs refuse.
+    n.local_dtmf(T0 + 40_000, local, '*', &mut rec);
+    assert!(n.set_may_command(local, false));
+    n.tick(T0 + 50_000, &mut rec);
+    assert!(!drain(&mut n)
+        .iter()
+        .any(|e| matches!(e, Event::DtmfCommand { .. })));
+    assert!(!n.local_dtmf(T0, LegId(9_999), '1', &mut rec));
+}

@@ -423,7 +423,8 @@ pub enum Event {
         /// Why.
         reason: DownReason,
     },
-    /// A DTMF digit (DTMF_END frame).
+    /// A DTMF digit: a DTMF_END frame, or a digit a local leg decoded
+    /// ([`Node::local_dtmf`]).
     Dtmf {
         /// The leg.
         leg: LegId,
@@ -878,6 +879,10 @@ impl Leg {
 struct Local {
     id: LegId,
     leg: LocalLeg,
+    /// May run DTMF commands ([`Node::local_dtmf`]); false until the
+    /// platform allows it with [`Node::set_may_command`].
+    may_command: bool,
+    dtmf: dtmf::Collector,
 }
 
 /// Builds the link-list TEXT payload sent to a leg: `"L "` then
@@ -1116,10 +1121,17 @@ impl<A: Auth> Node<A> {
 
     /// Allows or forbids DTMF commands from a leg. Defaults: true for
     /// clients authenticated by MD5 alone, false for every other leg
-    /// (accepted without a password, external checks, node links). Returns
-    /// false if there is no such leg.
+    /// (accepted without a password, external checks, node links, local
+    /// legs such as a radio port). Returns false if there is no such leg.
     pub fn set_may_command(&mut self, leg: LegId, allowed: bool) -> bool {
-        match self.legs.iter_mut().find(|l| l.call.local_call == leg.0) {
+        if let Some(l) = self.legs.iter_mut().find(|l| l.call.local_call == leg.0) {
+            l.may_command = allowed;
+            if !allowed {
+                l.dtmf = dtmf::Collector::default();
+            }
+            return true;
+        }
+        match self.locals.iter_mut().find(|l| l.id == leg) {
             Some(l) => {
                 l.may_command = allowed;
                 if !allowed {
@@ -1844,7 +1856,8 @@ impl<A: Auth> Node<A> {
     // ---- Local legs ----
 
     /// Adds a platform-side leg (radio interface, test echo). Returns `None`
-    /// if the bridge is full.
+    /// if the bridge is full. It may not run DTMF commands until
+    /// [`Node::set_may_command`] allows it.
     pub fn add_local_leg(&mut self) -> Option<LegId> {
         if self.up_count() >= self.config.max_legs {
             return None;
@@ -1853,6 +1866,8 @@ impl<A: Auth> Node<A> {
         self.locals.push(Local {
             id,
             leg: LocalLeg::default(),
+            may_command: false,
+            dtmf: dtmf::Collector::default(),
         });
         Some(id)
     }
@@ -2179,7 +2194,7 @@ impl<A: Auth> Node<A> {
             jitter: JitterStats::default(),
             mode: LegMode::TRANSCEIVE,
             outbound: false,
-            may_command: false,
+            may_command: l.may_command,
             remote_links: Vec::new(),
         }));
         StatusSnapshot {

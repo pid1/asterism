@@ -29,6 +29,10 @@
 //! - [`text`]: link-list and telemetry TEXT strings (from ASL3 captures).
 //! - [`announce`]: audio announcements: queue, targeting and timing (the
 //!   sound comes from a [`announce::Voice`] plugin).
+//! - [`radio`]: the [`radio::AudioPort`] trait a radio interface implements
+//!   (receive frames in, transmit frames and PTT out); the port logic
+//!   (squelch, DTMF, timeout timer, station ID) is the `asterism-radio`
+//!   crate.
 //!
 //! The parser is meant for untrusted input from the internet: it never panics,
 //! never indexes out of bounds and never allocates based on input.
@@ -54,6 +58,7 @@ pub mod ie;
 pub mod jitter;
 pub mod lookup;
 pub mod node;
+pub mod radio;
 pub mod text;
 pub mod token;
 pub mod ulaw;
