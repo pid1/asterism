@@ -114,7 +114,8 @@ pub struct Extras {
 #[cfg(feature = "port-mapping")]
 type PortMapShared = portmap::Shared;
 #[cfg(not(feature = "port-mapping"))]
-type PortMapShared = ();
+#[derive(Clone)]
+struct PortMapShared;
 
 /// The running node, serviced by the caller's task.
 pub struct Running {
