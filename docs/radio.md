@@ -121,6 +121,7 @@ the bridge as a local leg.
 | `polite_id_ms` | 30 000 | Polite ID window (ASL3 `politeid`); below the interval |
 | `rf_commands` | false | Decoded DTMF may run link commands |
 | `mute_dtmf` | true | Keep DTMF off the links |
+| `half_duplex` | true | Never key up while the receiver hears someone (the squelch line, or the software squelch with a burst pending or open): link audio that arrives meanwhile is dropped, and an ID waits for a clear channel. An over already keyed finishes. Turn off only for a full-duplex (repeater) port |
 
 On the host the port is simulated (`[radio]` in the configuration and
 `--sim-clock` for a clock tests move; see
@@ -133,6 +134,13 @@ settings for these do not exist yet.
 > host's simulated radio today; no board has a radio yet.
 
 What the firmware will do when it transmits:
+
+- **Half duplex by default.** It never keys up while the receiver hears
+  someone, so link audio does not talk over a station on a simplex
+  channel; that audio is dropped, and an ID due meanwhile goes out once the
+  channel is clear. A link and a station starting in the same instant still
+  collide (an over already keyed finishes). `half_duplex = false` is for a
+  full-duplex port.
 
 - **Station identification.** The callsign in CW at 20 WPM on 800 Hz, at
   −20 dBFS peak, below voice. The first transmission after an ID starts a

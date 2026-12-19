@@ -69,3 +69,4 @@ enable = false
 # callsign = "N0CALL"   # unset: nothing is transmitted
 # timeout_ms = 180000
 # rf_commands = false
+# half_duplex = true    # never key up while someone is on the channel

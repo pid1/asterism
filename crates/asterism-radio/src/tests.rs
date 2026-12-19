@@ -275,3 +275,88 @@ fn receive_audio_reaches_the_bridge() {
     // The radio's own audio is not transmitted back.
     assert_eq!(b.port.tx_frames, 0);
 }
+
+/// `ms` of a 600 Hz tone at −10 dBFS as receive audio: someone on the
+/// channel (a tone passes the software squelch's hiss check).
+fn on_channel(ms: usize) -> Vec<Pcm> {
+    let a = 32767.0 * 10f64.powf(-10.0 / 20.0);
+    (0..ms / 20)
+        .map(|f| {
+            core::array::from_fn(|i| {
+                let n = (f * FRAME_SAMPLES + i) as f64;
+                (a * (2.0 * PI * 600.0 * n / 8000.0).sin()) as i16
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn half_duplex_holds_while_someone_is_on_the_channel() {
+    let mut b = Bench::new(callsign());
+    b.run(1_000, false);
+    b.port.rx.extend(on_channel(3_000));
+    // Someone is already on the channel when link audio arrives (link
+    // audio and a signal starting in the same frame collide either way).
+    b.run(200, false);
+    b.run(2_800, true);
+    assert!(!b.port.ptt, "keyed over the person on the channel");
+    assert_eq!(b.port.calls, ["ptt off"]);
+    assert_eq!(b.port.tx_frames, 0);
+    // Channel clear (the squelch closes 500 ms after the audio stops).
+    b.run(2_000, true);
+    assert!(b.port.ptt, "did not key once the channel was clear");
+    b.run(2_000, false);
+    assert_eq!(b.port.calls, ["ptt off", "ptt on", "ptt off"]);
+    assert_eq!(b.port.tx_while_off, 0);
+}
+
+#[test]
+fn full_duplex_keys_while_receiving() {
+    let mut b = Bench::new(RadioConfig {
+        half_duplex: false,
+        ..callsign()
+    });
+    b.run(1_000, false);
+    b.port.rx.extend(on_channel(3_000));
+    b.run(1_500, true);
+    assert!(b.port.ptt, "full duplex should key with link audio");
+}
+
+#[test]
+fn a_keyed_transmission_finishes_when_the_channel_gets_busy() {
+    let mut b = Bench::new(callsign());
+    b.run(1_000, false);
+    b.run(1_000, true);
+    assert!(b.port.ptt);
+    b.port.rx.extend(on_channel(2_000));
+    b.run(1_000, true);
+    assert!(b.port.ptt, "an over in progress was cut off");
+    b.run(3_000, false);
+    assert!(!b.port.ptt);
+}
+
+#[test]
+fn an_id_waits_for_the_channel_to_clear() {
+    let mut b = Bench::new(callsign());
+    b.run(1_000, false);
+    b.run(1_000, true);
+    b.run(1_000, false);
+    let due = b.radio.status().id_due_ms.expect("an ID is owed");
+    // Someone on the channel from before the ID is due until after it.
+    while b.t + 2_000 < due {
+        b.run(10_000.min(due - b.t - 2_000), false);
+    }
+    let ons_before = b.port.calls.iter().filter(|c| **c == "ptt on").count();
+    b.port.rx.extend(on_channel(6_000));
+    b.run(6_000, false);
+    assert_eq!(
+        b.port.calls.iter().filter(|c| **c == "ptt on").count(),
+        ons_before,
+        "keyed for the ID over the person on the channel"
+    );
+    b.run(5_000, false);
+    assert!(
+        b.port.calls.iter().filter(|c| **c == "ptt on").count() > ons_before,
+        "the ID never went out once the channel was clear"
+    );
+}
