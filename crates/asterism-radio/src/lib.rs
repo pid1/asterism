@@ -108,6 +108,11 @@ pub struct RadioConfig {
     pub mute_dtmf: bool,
     /// Software squelch settings.
     pub cos: asterism_dsp_cos::Config,
+    /// Half duplex (true): never key up while the receiver hears someone
+    /// (the squelch line, or the software squelch with a burst pending or
+    /// open). Link audio that arrives meanwhile is dropped. False: transmit
+    /// whenever there is link audio, for a full-duplex (repeater) port.
+    pub half_duplex: bool,
 }
 
 impl Default for RadioConfig {
@@ -118,6 +123,7 @@ impl Default for RadioConfig {
             rf_commands: false,
             mute_dtmf: true,
             cos: asterism_dsp_cos::Config::default(),
+            half_duplex: true,
         }
     }
 }
@@ -254,6 +260,9 @@ pub struct Radio {
     mute_dtmf: bool,
     rf_commands: bool,
     tx: Transmitter,
+    half_duplex: bool,
+    /// The port's squelch line at the last receive.
+    squelch: Option<bool>,
     next_frame_ms: Option<u64>,
     port_ptt: Option<bool>,
     events: VecDeque<RadioEvent>,
@@ -276,6 +285,8 @@ impl Radio {
             mute_dtmf: cfg.mute_dtmf,
             rf_commands: cfg.rf_commands,
             tx: Transmitter::new(cfg.tx, id),
+            half_duplex: cfg.half_duplex,
+            squelch: None,
             next_frame_ms: None,
             port_ptt: None,
             events: VecDeque::new(),
@@ -344,6 +355,7 @@ impl Radio {
         out: &mut dyn Transmit,
     ) {
         let squelch = port.squelch();
+        self.squelch = squelch;
         let gates = Gates {
             squelch,
             tone: None,
@@ -397,7 +409,16 @@ impl Radio {
         }
     }
 
+    /// Half duplex: the receiver hears someone (the squelch line says so,
+    /// or the software squelch has a burst pending or open).
+    fn channel_busy(&self) -> bool {
+        self.half_duplex
+            && (self.squelch == Some(true) || self.cos.phase() != asterism_dsp_cos::Phase::Idle)
+    }
+
     fn transmit<A: Auth>(&mut self, node: &mut Node<A>, port: &mut dyn AudioPort, now_ms: u64) {
+        let busy = self.channel_busy();
+        self.tx.set_channel_busy(busy);
         let step = u64::from(FRAME_MS);
         let mut next = self.next_frame_ms.unwrap_or(now_ms);
         let mut n = 0;

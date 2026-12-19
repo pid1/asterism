@@ -134,6 +134,8 @@ pub struct Transmitter {
     cfg: TxConfig,
     id: Option<CwId>,
     ptt: bool,
+    /// Half duplex: the receiver hears someone, so do not key up.
+    busy: bool,
     last_traffic_ms: Option<u64>,
     key_start_ms: Option<u64>,
     timed_out: bool,
@@ -153,6 +155,7 @@ impl Transmitter {
             cfg,
             id,
             ptt: false,
+            busy: false,
             last_traffic_ms: None,
             key_start_ms: None,
             timed_out: false,
@@ -224,6 +227,16 @@ impl Transmitter {
         }
     }
 
+    /// Half duplex: tells the transmitter whether the receiver hears
+    /// someone. While it does, an unkeyed transmitter stays unkeyed: link
+    /// audio for those frames is dropped (a simplex radio could not send it
+    /// without talking over the person on the channel) and an ID or the
+    /// timeout tone waits for the channel to clear. A transmission already
+    /// keyed finishes as usual.
+    pub fn set_channel_busy(&mut self, busy: bool) {
+        self.busy = busy;
+    }
+
     /// Runs one 20 ms frame at `now_ms` with the bridge's audio for the
     /// radio (`None`: no traffic). Writes what to transmit into `out` and
     /// returns whether PTT is on for this frame.
@@ -236,6 +249,10 @@ impl Transmitter {
                 self.emit(TxEvent::Refused { at_ms: now_ms });
             }
             self.refused = has;
+            return false;
+        }
+        if self.busy && !self.ptt {
+            // Half duplex, someone on the channel: nothing keys up.
             return false;
         }
         if has {
