@@ -402,7 +402,7 @@ provision --port /dev/cu.usbmodem1101
 ```
 
 `provision` builds an NVS partition image with ESP-IDF's NVS partition
-generator (`esp_idf_nvs_partition_gen` 0.1.9) and writes it to the `nvs`
+generator (`esp_idf_nvs_partition_gen` 0.4.0) and writes it to the `nvs`
 partition (offset 0x9000, 64 KiB, from `firmware/partitions.csv`) with
 `espflash write-bin`, or `esptool write-flash` when espflash is not on the
 PATH (`--flasher esptool|espflash` picks one; the MagTag needs

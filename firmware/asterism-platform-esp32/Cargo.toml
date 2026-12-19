@@ -30,6 +30,10 @@ codec-bench = ["dep:asterism-plugin-codec-gsm"]
 
 [dependencies]
 esp-idf-svc = { workspace = true, features = ["std"] }
+# Named here so the workspace's `=` pins on the two crates esp-idf-svc
+# builds on take effect (an unused workspace dependency pins nothing).
+esp-idf-hal.workspace = true
+esp-idf-sys.workspace = true
 log.workspace = true
 anyhow.workspace = true
 asterism-core.workspace = true

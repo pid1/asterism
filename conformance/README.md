@@ -4,7 +4,7 @@ A scripted IAX2 peer and a pytest scenario suite for checking an IAX2 node (Aste
 other implementation) against RFC 5456 and AllStarLink behaviour. It produces a machine-readable
 JSON report plus a JSON-lines frame trace and a pcap for every scenario.
 
-Python 3.12, standard library only at runtime; pytest and pytest-asyncio for tests. BSD-3-Clause.
+Python 3.12 or later (3.15 in the devenv), standard library only at runtime; pytest and pytest-asyncio for tests. BSD-3-Clause.
 
 **Clean room.** Written from RFC 5456, the IANA IAX parameters registry and Digium's public
 "IAX2 Security" document only. No code from Asterisk (chan_iax2), Ampersand/&-ASL, Wireshark or any
@@ -37,10 +37,10 @@ Without devenv, with Nix:
 ```bash
 cd conformance
 nix shell --impure --expr 'let pkgs = (builtins.getFlake "nixpkgs").legacyPackages.${builtins.currentSystem};
-  in pkgs.python312.withPackages (p: [p.pytest p.pytest-asyncio])' -c python -m pytest
+  in pkgs.python315.withPackages (p: [p.pytest p.pytest-asyncio])' -c python -m pytest
 ```
 
-(`nix shell nixpkgs#python312 nixpkgs#python312Packages.pytest ...` does not work here: the pytest
+(`nix shell nixpkgs#python315 nixpkgs#python315Packages.pytest ...` does not work here: the pytest
 in that shell does not see pytest-asyncio.)
 
 With no `ASTERISM_DUT` set, the self-tests run and every DUT scenario is skipped.

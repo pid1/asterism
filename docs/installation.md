@@ -32,7 +32,7 @@ offset 0x0), the separate bootloader, partition table and app images,
 `SHA256SUMS`, and build provenance. You need no Rust toolchain, ESP-IDF or
 devenv: provisioning uses `firmware/tools/provision.py` from the release's
 source with two pinned Python packages (`requirements-provision.txt`:
-esp-idf-nvs-partition-gen 0.1.9, esptool 5.6.0).
+esp-idf-nvs-partition-gen 0.4.0, esptool 5.7.0).
 
 1. Download the release's `asterism-esp32s3-generic-<version>-merged.bin`
    and `SHA256SUMS`, and its source (the "Source code" archive, or `git
