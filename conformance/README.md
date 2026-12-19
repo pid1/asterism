@@ -12,7 +12,10 @@ IAX2 library was read, and nothing in `crates/` was read: the harness is an inde
 the RFC, so it can catch the Rust implementation's misreadings. One exception: HTTP registration is
 in no RFC, so the registration mock (`regmock.py`) follows the contract recorded in
 [docs/conformance.md](../docs/conformance.md#registration-mock), which comes from the registration
-plugin's documentation and the observed service, not from an independent reading.
+plugin's documentation and the observed service, not from an independent reading. Likewise
+statpost (STP-01 to STP-03): its receiver (`statpost_receiver.py`) only records requests, and the
+scenarios compare Asterism's reports with ASL3's own, captured with that receiver
+([docs/conformance.md](../docs/conformance.md#statpost-receiver)).
 
 ## Layout
 
@@ -24,6 +27,7 @@ plugin's documentation and the observed service, not from an independent reading
 | `asterism_conformance/pytest_plugin.py` | `scenario` marker, per-scenario trace fixture, JSON report |
 | `asterism_conformance/dut.py` | Drivers for a managed `asterism-host` DUT (`--control`, `--pcap`) and the ASL3 VM (`reference/asl3/ssh`) |
 | `asterism_conformance/regmock.py` | A local mock of the AllStarLink registration service (REG-01, REG-02): contract check, redacted records, failure modes |
+| `asterism_conformance/statpost_receiver.py` | A local fake receiver for statpost reports (STP-01 to STP-03, and `reference/asl3/capture statpost`): records each request exactly, 127.0.0.1 only |
 | `tests/selftest/` | Peer-vs-peer tests on 127.0.0.1 (client role against server role) and codec unit tests |
 | `scenarios/` | Scenarios against a device under test (DUT); `test_links.py`, `test_registration.py` and the others but `test_scenarios.py` manage their own `asterism-host`; `test_radio.py` gives it a simulated radio port and clock (TOT-01, ID-01, DTM-01) |
 | `captures/asl3/`, `captures/asterism-dut/` | ASL3 reference captures, and Asterism linked with ASL3 |

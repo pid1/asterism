@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Capture real ASL3 IAX2 traffic inside the reference VM and decode it.
-#   reference/asl3/capture <scenario>...     (scenarios: link client pyclient spoof dut all; adpcm gsm)
+#   reference/asl3/capture <scenario>...     (scenarios: link client pyclient spoof dut all; adpcm gsm statpost)
 #   reference/asl3/capture summarize <file.pcap> [markers.txt]
 # Output: conformance/captures/asl3/<scenario>.pcap, .summary.txt, .markers.txt
 # Only private nodes 1997-1999 are used; the VM has no outbound internet.
@@ -286,6 +286,98 @@ for call, ps in sorted(calls.items()):
 PY
 }
 
+# statpost (issue #21): the status reports app_rpt sends to the stats
+# service, received by a local fake receiver on the Mac
+# (conformance/asterism_conformance/statpost_receiver.py) on 127.0.0.1, which
+# the VM reaches as 10.0.2.2. Runtime-only change, undone at the end (and by
+# any `up`): `statpost_url = http://10.0.2.2:<port>/uhandler` in node 1998's
+# stanza (custom/rpt/asl3ref.conf, marked `;asl3ref-statpost`), then an
+# Asterisk restart so uptime and seqno start over. Before the restart the VM
+# checks that every active statpost_url line in its config points at
+# http://10.0.2.2:<port>/ and nowhere else; nftables still drops everything
+# but 10.0.2.2. Not part of `all`.
+#   ASL3_STATPOST_PORT  host TCP port of the receiver (default 4680)
+#   ASL3_STATPOST_TIME  statpost_time for the capture (unset: ASL3's default, 60 s)
+scenario_statpost() {
+  local name=asl3-statpost-1998 port="${ASL3_STATPOST_PORT:-4680}" conf="$ASL3_DIR/../../conformance"
+  local url="http://10.0.2.2:$port/uhandler" rxpid rxlog="$CACHE/statpost-receiver.log"
+  [[ "$port" =~ ^[0-9]+$ ]] && [ "$port" -ge 1024 ] && [ "$port" -le 65535 ] \
+    || { echo "ASL3_STATPOST_PORT must be a port number 1024-65535" >&2; return 1; }
+  [[ "$url" =~ ^http://10\.0\.2\.2:[0-9]+/uhandler$ ]] || { echo "bad statpost URL $url" >&2; return 1; }
+  if lsof -nP -iTCP:"$port" >/dev/null 2>&1; then
+    echo "Something already uses host TCP $port; set ASL3_STATPOST_PORT" >&2; return 1
+  fi
+  local time_line=""
+  if [ -n "${ASL3_STATPOST_TIME:-}" ]; then
+    [[ "$ASL3_STATPOST_TIME" =~ ^[0-9]+$ ]] || { echo "ASL3_STATPOST_TIME must be seconds" >&2; return 1; }
+    time_line="statpost_time = $ASL3_STATPOST_TIME ;asl3ref-statpost"
+  fi
+  # The receiver appends JSON lines to the cache; the committed fixture is
+  # the same records as one JSON array, one request per line.
+  local raw="$CACHE/$name.requests.jsonl" reqs="$OUT/$name.requests.json"; : > "$raw"
+  (cd "$conf" && exec python3 -m asterism_conformance.statpost_receiver --port "$port" --out "$raw") \
+    > "$rxlog" 2>&1 &
+  rxpid=$!
+  # shellcheck disable=SC2064
+  trap "kill $rxpid 2>/dev/null || true; trap - RETURN" RETURN
+  sleep 1
+  kill -0 "$rxpid" 2>/dev/null || { echo "statpost receiver did not start:" >&2; cat "$rxlog" >&2; return 1; }
+
+  vm_ssh "echo 'statpost_url = $url ;asl3ref-statpost' | sudo tee -a /etc/asterisk/custom/rpt/asl3ref.conf >/dev/null"
+  [ -z "$time_line" ] || vm_ssh "echo '$time_line' | sudo tee -a /etc/asterisk/custom/rpt/asl3ref.conf >/dev/null"
+  # The VM's own check: every active statpost_url must point at the Mac's
+  # receiver (10.0.2.2), nothing else.
+  if ! vm_ssh "sudo sh -c 'grep -rhE \"^[[:space:]]*statpost_url[[:space:]]*=\" /etc/asterisk | grep -vE \"^[[:space:]]*statpost_url[[:space:]]*=[[:space:]]*http://10\\.0\\.2\\.2:[0-9]+/[^[:space:]]*[[:space:]]*(;.*)?\$\"'" >/dev/null; then
+    :
+  else
+    echo "SAFETY: a statpost_url line points somewhere other than 10.0.2.2; restoring" >&2
+    vm_ssh "sudo sed -i '/;asl3ref-statpost\$/d' /etc/asterisk/custom/rpt/asl3ref.conf"
+    return 1
+  fi
+  NAME="$name"; MARKS="$OUT/$name.markers.txt"; : > "$MARKS"
+  echo "== $name (fake receiver on the Mac, 127.0.0.1:$port; the VM posts to $url)"
+  mark "node 1998: statpost_url = $url${time_line:+, $time_line}; systemctl restart asterisk"
+  vm_ssh "sudo systemctl restart asterisk"
+  local i
+  for i in $(seq 1 30); do
+    ast "rpt localnodes" 2>/dev/null | grep -q '^1998' && break
+    sleep 1
+  done
+  mark "app_rpt nodes up; idle, no links, for 130 s"
+  sleep 130
+  mark "1998: rpt fun 1998 *31999 (connect transceive 1998 -> 1999)"; ast "rpt fun 1998 *31999" >/dev/null
+  sleep 5; mark "rpt nodes 1998 = $(ast 'rpt nodes 1998' | grep -v '^\s*$' | grep -v CONNECTED | tr -d '\n')"
+  sleep 20
+  mark "1998: rpt playback 1998 rpt/goodafternoon (1998 transmits: a TX keyup)"; ast "rpt playback 1998 rpt/goodafternoon" >/dev/null
+  sleep 50
+  mark "1998: rpt fun 1998 *11999 (disconnect)"; ast "rpt fun 1998 *11999" >/dev/null
+  sleep 8
+  mark "1998: rpt fun 1998 *21999 (connect MONITOR-only 1998 -> 1999)"; ast "rpt fun 1998 *21999" >/dev/null
+  sleep 5; mark "rpt nodes 1998 = $(ast 'rpt nodes 1998' | grep -v '^\s*$' | grep -v CONNECTED | tr -d '\n')"
+  sleep 60
+  mark "1998: rpt fun 1998 *31997 (link to the DUT 1997 at 10.0.2.2:$ASL3_DUT_PORT; nothing listens there, so it stays connecting)"
+  ast "rpt fun 1998 *31997" >/dev/null
+  sleep 15
+  mark "1998: rpt fun 1998 *11997 and *11999 (disconnect both)"
+  ast "rpt fun 1998 *11997" >/dev/null; ast "rpt fun 1998 *11999" >/dev/null
+  sleep 70
+  mark "capture stop"
+  vm_ssh "sudo sh -c 'grep -hE \"statpost\" /var/log/asterisk/messages.log /var/log/asterisk/asl3ref-full.log 2>/dev/null | tail -n 20'" \
+    > "$CACHE/statpost-asterisk-log.txt" || true
+
+  # Undo: drop our lines, restart Asterisk without statpost.
+  vm_ssh "sudo sed -i '/;asl3ref-statpost\$/d' /etc/asterisk/custom/rpt/asl3ref.conf"
+  if vm_ssh "sudo grep -rqE '^[[:space:]]*statpost_url' /etc/asterisk"; then
+    echo "statpost_url still configured in the VM; run reference/asl3/up to restore" >&2
+  fi
+  vm_ssh "sudo systemctl restart asterisk"
+  kill "$rxpid" 2>/dev/null || true
+  sleep 1
+  { echo "["; sed '$!s/$/,/' "$raw"; echo "]"; } > "$reqs"
+  python3 -c 'import json, sys; json.load(open(sys.argv[1]))' "$reqs" || echo "   $reqs is not valid JSON" >&2
+  echo "   -> $reqs ($(wc -l < "$raw" | tr -d ' ') requests), $MARKS"
+}
+
 case "${1:-}" in
   summarize) shift; summarize "$@"; exit 0 ;;
   ""|-h|--help) sed -n 2,6p "$0"; exit 0 ;;
@@ -294,7 +386,7 @@ is_running || { echo "VM not running; run reference/asl3/up" >&2; exit 1; }
 for s in "$@"; do
   case "$s" in
     all) scenario_link; scenario_client; scenario_pyclient; scenario_spoof; scenario_dut ;;
-    link|client|spoof|dut|pyclient|adpcm|gsm) "scenario_$s" ;;
+    link|client|spoof|dut|pyclient|adpcm|gsm|statpost) "scenario_$s" ;;
     *) echo "unknown scenario: $s" >&2; exit 2 ;;
   esac
 done

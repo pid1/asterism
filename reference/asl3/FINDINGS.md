@@ -156,6 +156,21 @@ summary, markers and vectors).
   `d820a2e15a5000492492…` (all LARs 0, lag 40, gain 0, every pulse at code 4),
   which is libgsm's encoding of digital silence.
 
+## Statpost (`capture statpost`)
+
+- Plain HTTP `GET <statpost_url>?node=..&time=..&seqno=..<pairs>`, no body,
+  headers `Host`, `User-Agent: asterisk-libcurl-agent/1.0`, `Accept: */*`.
+  Nothing in the query is encoded (`nodes=C1997,R1999`).
+- A link report at start (uptime 0, `keytime` 10), then every 60 s from the
+  last link report, and 0.2 to 0.8 s after a link is answered or added
+  (connecting: `C`); none when a link goes away.
+- Newest link first. `totalkerchunks` is always 0; `totalkeyups` counted a
+  TX keyup for the link's telemetry and for playback; `totalexecdcommands`
+  counted every `rpt fun`.
+- app_rpt 3.10.9 posts for an unregistered node; 3.11.0's source checks
+  registration first (not captured). Fields and timing:
+  [conformance/captures/asl3/README.md](../../conformance/captures/asl3/README.md).
+
 ## Not verified
 
 CONTROL KEY form; DNS-lookup source-IP path; meaning of CODEC_PREFS "DGC" and IE 57; one run showed ANSWER ~500 ms after ACCEPT for the 192.0.2.1 mismatch call (srcip 724-726), not reproduced with debug on.

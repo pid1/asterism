@@ -118,6 +118,11 @@ KEYS: dict[str, tuple[str, str, bool]] = {
     "dns_domain": ("dns_domain", "string", False),
     "allow_same_nat": ("same_nat", "u8", False),
     "port_mapping": ("port_map", "u8", False),
+    # Statpost (status reports to the AllStarLink stats service): off unless
+    # `statpost` is true; see docs/configuration.md.
+    "statpost": ("statpost", "u8", False),
+    "statpost_url": ("statpost_url", "string", False),
+    "statpost_interval": ("statpost_int", "string", False),
     "announce": ("announce", "u8", False),
     "announce_mode": ("announce_mode", "string", False),
     # The LAN web UI (on when unset); see docs/configuration.md.
@@ -406,7 +411,7 @@ def read_nvs(offset: int, size: int, port: str | None, flasher: str, out: Path) 
 
 
 # u8 keys written as 1 or 0 from true/false.
-BOOL_KEYS = ("echo_test", "test_may_command", "allow_same_nat", "port_mapping", "announce", "webui", "ota_allow_older", "ble_boot_window")
+BOOL_KEYS = ("echo_test", "test_may_command", "allow_same_nat", "port_mapping", "statpost", "announce", "webui", "ota_allow_older", "ble_boot_window")
 BOOL_WORDS = ("1", "0", "true", "false", "yes", "no", "on", "off")
 # Most entries in `nodes` (MAX_NODE_TABLE in the firmware's config.rs).
 MAX_NODE_TABLE = 16
@@ -746,6 +751,32 @@ def valid_domain(d: str) -> bool:
     return all(re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label) for label in d.split("."))
 
 
+def valid_statpost_url(u: str) -> bool:
+    """The rules of asterism-plugin-statpost's check_url (the firmware's)."""
+    u = u.strip()
+    if not u or len(u) > 200 or not u.isascii() or any(c in u for c in " ?#") \
+            or any(ord(c) < 0x20 or ord(c) == 0x7f for c in u):
+        return False
+    m = re.fullmatch(r"(?i:https?)://([^/]*)(/.*)?", u)
+    if not m or "@" in m[1]:
+        return False
+    host, port = m[1], None
+    if host.startswith("["):
+        end = host.find("]")
+        if end < 0:
+            return False
+        host, rest = host[:end + 1], host[end + 1:]
+        if rest:
+            if not rest.startswith(":"):
+                return False
+            port = rest[1:]
+    elif ":" in host:
+        host, _, port = host.rpartition(":")
+    if host in ("", "[]"):
+        return False
+    return port is None or (port.isascii() and port.isdigit() and 1 <= int(port) <= 65535)
+
+
 def validate(values: dict[str, str]) -> list[str]:
     """Problems, by key name only (never values)."""
     errs = []
@@ -813,6 +844,13 @@ def validate(values: dict[str, str]) -> list[str]:
         v = values["brightness"].strip()
         if not (v.isascii() and v.isdigit() and int(v) <= 7):
             errs.append("brightness must be 0 to 7")
+    if "statpost_url" in values and not valid_statpost_url(values["statpost_url"]):
+        errs.append("statpost_url must be an http:// or https:// URL with a host and no user@, ? or # "
+                    "(at most 200 characters)")
+    if "statpost_interval" in values:
+        v = values["statpost_interval"].strip()
+        if not (v.isascii() and v.isdigit() and 30 <= int(v) <= 600):
+            errs.append("statpost_interval must be 30 to 600 (seconds)")
     if "announce_mode" in values and values["announce_mode"] not in ("local", "all"):
         errs.append("announce_mode must be local or all")
     for k in BOOL_KEYS:

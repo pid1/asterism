@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]  # conformance/
 USER, SECRET = "demo-client", "demo-secret-abcdefghijklmnop"
 LINK_SCENARIOS = ("TOK-03", "LNK-01", "LNK-02", "LNK-03", "LNK-04", "LNK-05", "LNK-06", "TXT-01", "CLI-02", "BR-01", "BR-02",
                   "REL-01", "REL-02", "TOK-01", "REG-01", "REG-02", "COD-01", "COD-02",
+                  "STP-01", "STP-02", "STP-03",
                   # scenarios/test_clients.py (managed DUT as well)
                   "CLI-03", "AUTH-01",
                   "ANN-01", "ANN-02",

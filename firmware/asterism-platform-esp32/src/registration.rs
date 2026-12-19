@@ -57,7 +57,7 @@ impl NetSignal {
         }
     }
 
-    fn up(&self) -> bool {
+    pub(crate) fn up(&self) -> bool {
         self.up.load(std::sync::atomic::Ordering::Relaxed)
     }
 
@@ -82,11 +82,13 @@ impl NetSignal {
 
 /// Starts the registration thread. Each successful registration stores
 /// the server-perceived address in `own_public` (for the `asl-node`
-/// plugin's same-NAT rule); a failure keeps the last one.
+/// plugin's same-NAT rule); a failure keeps the last one. Each reply's
+/// `Date` sets `clock` (statpost's wall clock).
 pub fn spawn_thread(
     reg: Registration,
     own_public: Arc<OwnPublicIp>,
     net: Arc<NetSignal>,
+    clock: crate::statpost::Clock,
 ) -> anyhow::Result<Shared> {
     let shared: Shared = Arc::new(Mutex::new(RegState::Unregistered));
     let out = shared.clone();
@@ -99,12 +101,18 @@ pub fn spawn_thread(
             stack: 12 * 1024,
             stack_in: StackIn::Psram,
         },
-        move || run(reg, out, own_public, net),
+        move || run(reg, out, own_public, net, clock),
     )?;
     Ok(shared)
 }
 
-fn run(reg: Registration, shared: Shared, own_public: Arc<OwnPublicIp>, net: Arc<NetSignal>) {
+fn run(
+    reg: Registration,
+    shared: Shared,
+    own_public: Arc<OwnPublicIp>,
+    net: Arc<NetSignal>,
+    clock: crate::statpost::Clock,
+) {
     crate::sys::share_cpu_with_idle();
     let mut sched = Scheduler::new();
     let mut seen_generation = net.generation();
@@ -138,9 +146,13 @@ fn run(reg: Registration, shared: Shared, own_public: Arc<OwnPublicIp>, net: Arc
         }
         let body = reg.body();
         let result = https::post_json(REGISTER_URL, body.as_bytes(), DEADLINE, MAX_BODY);
+        // The reply's `Date`: statpost's clock, set once the state is
+        // published (so its first report finds the node registered).
+        let mut date = None;
         drop(body);
         let outcome = match result {
             Ok(rep) => {
+                date = rep.date.clone();
                 let shape = response_shape(&rep.body);
                 if last_shape.as_deref() != Some(shape.as_str()) {
                     info!(
@@ -179,6 +191,7 @@ fn run(reg: Registration, shared: Shared, own_public: Arc<OwnPublicIp>, net: Arc
         if let Ok(mut s) = shared.lock() {
             *s = sched.state().clone();
         }
+        crate::statpost::set_clock(&clock, now, date.as_deref());
         sys::record_stack_high_water(sys::StackSlot::Register);
     }
 }

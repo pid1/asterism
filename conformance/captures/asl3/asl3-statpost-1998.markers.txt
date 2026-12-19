@@ -1,0 +1,11 @@
+1797693290.935848215	node 1998: statpost_url = http://10.0.2.2:4680/uhandler; systemctl restart asterisk
+1797693293.665820527	app_rpt nodes up; idle, no links, for 130 s
+1797693423.860952466	1998: rpt fun 1998 *31999 (connect transceive 1998 -> 1999)
+1797693429.088470649	rpt nodes 1998 = T1999
+1797693449.299567070	1998: rpt playback 1998 rpt/goodafternoon (1998 transmits: a TX keyup)
+1797693499.592203245	1998: rpt fun 1998 *11999 (disconnect)
+1797693507.769585627	1998: rpt fun 1998 *21999 (connect MONITOR-only 1998 -> 1999)
+1797693512.993061423	rpt nodes 1998 = R1999
+1797693573.222391061	1998: rpt fun 1998 *31997 (link to the DUT 1997 at 10.0.2.2:4670; nothing listens there, so it stays connecting)
+1797693588.445344914	1998: rpt fun 1998 *11997 and *11999 (disconnect both)
+1797693658.805384638	capture stop

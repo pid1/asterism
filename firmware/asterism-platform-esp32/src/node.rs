@@ -95,6 +95,9 @@ pub struct NodeStats {
     pub validation_timeouts: u64,
     /// Latest core snapshot (shared, so publishing it copies nothing).
     pub snapshot: Option<Arc<StatusSnapshot>>,
+    /// Statpost's totals (keyups, transmit time, commands) as of the
+    /// snapshot, counted from every event.
+    pub statpost: asterism_plugin_statpost::Counters,
 }
 
 /// What the node thread needs.
@@ -334,6 +337,8 @@ struct Runner {
     /// The web UI's command in progress: its digits and where its answer
     /// goes. A lookup can take a few seconds.
     answering: Option<(String, SyncSender<Answer>)>,
+    /// Statpost's totals, counted from the events (cheap: a few integers).
+    activity: asterism_plugin_statpost::Activity,
 }
 
 impl Runner {
@@ -381,6 +386,7 @@ impl Runner {
             self.log_msg(LogMsg::Setup(Box::new(line)));
         }
         while let Some(e) = self.node.poll_event() {
+            self.activity.on_event(sys::now_ms(), &e);
             // A note for a few events; the line itself is formatted by
             // the logger.
             let mut line = String::new();
@@ -702,6 +708,7 @@ fn run(setup: NodeSetup, socket: Arc<UdpSocket>, sender: Sender) -> io::Result<(
         own_public: setup.own_public,
         commands: setup.commands,
         answering: None,
+        activity: asterism_plugin_statpost::Activity::new(),
     };
     let wdt = sys::watchdog_subscribe();
     r.say(format!(
@@ -771,6 +778,7 @@ fn run(setup: NodeSetup, socket: Arc<UdpSocket>, sender: Sender) -> io::Result<(
                     r.node.network_back(now_ms);
                 }
                 r.stats.snapshot = Some(Arc::new(r.node.snapshot()));
+                r.stats.statpost = r.activity.counters(now_ms);
                 // The sender's 32-bit counters, widened by their change
                 // since the last read (they may wrap).
                 let sent = r.sender.stats.sent.load(Ordering::Relaxed);

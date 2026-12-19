@@ -22,6 +22,10 @@
 //! For the conformance harness only, `[registration_mock]` registers with a
 //! local mock of it over plain HTTP (see [`registration`]).
 //!
+//! For the conformance harness only, `[statpost]` sends status reports
+//! (as ASL3's statpost) to a local receiver while the node is registered
+//! with the mock (see [`statpost`]).
+//!
 //! `[webui] enable = true` serves the LAN web UI (the board's pages, from
 //! `asterism-plugin-webui`) on a TCP port of its own; see [`webui`].
 //!
@@ -63,6 +67,7 @@ pub mod lookup;
 pub mod pcap;
 pub mod radio;
 pub mod registration;
+pub mod statpost;
 pub mod webui;
 pub mod webui_ota;
 
@@ -282,6 +287,10 @@ pub struct HostConfig {
     /// see [`registration`]).
     #[serde(default)]
     pub registration_mock: Option<registration::RegistrationMockSettings>,
+    /// Report the node's status to a local receiver (tests only; see
+    /// [`statpost`]).
+    #[serde(default)]
+    pub statpost: Option<statpost::StatpostSettings>,
     /// `[announce]`: audio announcements.
     #[serde(default)]
     pub announce: announce::AnnounceSettings,
@@ -325,6 +334,9 @@ impl HostConfig {
         if let Some(r) = &cfg.registration_mock {
             // Port 0 (any) is resolved at bind time; check with a stand-in.
             r.check(cfg.node, cfg.port.max(1))?;
+        }
+        if let Some(s) = &cfg.statpost {
+            s.check(cfg.node)?;
         }
         if let Some(r) = &cfg.radio {
             r.radio_config()?;
@@ -749,6 +761,16 @@ struct SimRadio {
     port: radio::SimPort,
 }
 
+/// Statpost on the host: the schedule, the counters and the sender.
+struct StatpostRun {
+    sched: asterism_plugin_statpost::Statpost,
+    activity: asterism_plugin_statpost::Activity,
+    sender: statpost::Sender,
+    /// The last report was dropped because the node was not registered
+    /// (logged once per run of them).
+    unregistered: bool,
+}
+
 /// The running host: socket, clock and node.
 pub struct Host {
     socket: UdpSocket,
@@ -771,6 +793,7 @@ pub struct Host {
     pcap: Option<pcap::PcapWriter>,
     quit: bool,
     registration: Option<registration::RegistrationThread>,
+    statpost: Option<StatpostRun>,
     webui: Option<(webui::SharedSnapshot, SocketAddr)>,
     /// Link commands from the web UI, and the one being answered (its
     /// digits).
@@ -946,6 +969,39 @@ impl Host {
             }
             None => None,
         };
+        let statpost = match &cfg.statpost {
+            Some(s) => {
+                let h = s
+                    .check(cfg.node)
+                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+                let ep = h.config.endpoint();
+                let host_header = match ep.port {
+                    Some(p) => format!("{}:{p}", ep.host),
+                    None => ep.host.to_string(),
+                };
+                if opts.log {
+                    eprintln!(
+                        "asterism-host: statpost: node {} reports to a LOCAL receiver at {} every {} s while registered ([statpost]; tests only, never the real stats service){}",
+                        cfg.node,
+                        h.config.url(),
+                        h.config.interval_secs(),
+                        if registration.is_none() {
+                            "; no [registration_mock], so nothing will be sent"
+                        } else {
+                            ""
+                        }
+                    );
+                }
+                let sender = statpost::Sender::spawn(h.addr, host_header, opts.log)?;
+                Some(StatpostRun {
+                    sched: asterism_plugin_statpost::Statpost::new(h.config, 0),
+                    activity: asterism_plugin_statpost::Activity::new(),
+                    sender,
+                    unregistered: false,
+                })
+            }
+            None => None,
+        };
         let mut web_links = None;
         let webui = if cfg.webui.enable {
             let (links, rx) = mpsc::sync_channel(1);
@@ -991,6 +1047,7 @@ impl Host {
             pcap: None,
             quit: false,
             registration,
+            statpost,
             webui,
             web_links,
             web_answer: None,
@@ -1128,11 +1185,59 @@ impl Host {
             }
         }
         self.drain_events();
+        self.poll_statpost(now);
+    }
+
+    /// Sends the statpost reports due (while registered).
+    fn poll_statpost(&mut self, now: u64) {
+        let Some(sp) = self.statpost.as_mut() else {
+            return;
+        };
+        let links = asterism_plugin_statpost::links(&self.node.snapshot());
+        let counters = sp.activity.counters(now);
+        let registered = self.registration.as_ref().is_some_and(|r| {
+            r.status.lock().is_ok_and(|s| {
+                matches!(
+                    s.state,
+                    asterism_plugin_reg_asl_http::RegState::Registered(_)
+                )
+            })
+        });
+        while let Some(p) = sp.sched.poll(now, statpost::unix_now(), &links, &counters) {
+            if !registered {
+                if !sp.unregistered && self.log {
+                    eprintln!(
+                        "asterism-host: statpost: report {} not sent: the node is not registered (reports wait for registration, as ASL3's do)",
+                        p.seqno
+                    );
+                }
+                sp.unregistered = true;
+                continue;
+            }
+            sp.unregistered = false;
+            let seqno = p.seqno;
+            if !sp.sender.send(p) && self.log {
+                eprintln!("asterism-host: statpost: report {seqno} dropped: the sender is behind");
+            }
+        }
     }
 
     fn drain_events(&mut self) {
+        let now = self.now_ms();
         if let Some(r) = self.radio.as_mut() {
             while let Some(e) = r.radio.poll_event() {
+                if let Some(sp) = self.statpost.as_mut() {
+                    match &e {
+                        asterism_radio::RadioEvent::RxOpen { .. } => sp.sched.rx_keyed(now, true),
+                        asterism_radio::RadioEvent::RxClosed { .. } => {
+                            sp.sched.rx_keyed(now, false)
+                        }
+                        asterism_radio::RadioEvent::Tx(asterism_radio::TxEvent::TimedOut {
+                            ..
+                        }) => sp.activity.timeout(),
+                        _ => {}
+                    }
+                }
                 let line = radio::describe(&e);
                 if self.log {
                     eprintln!("asterism-host: {line}");
@@ -1145,6 +1250,9 @@ impl Host {
         while let Some(e) = self.node.poll_event() {
             if self.log {
                 eprintln!("asterism-host: {}", describe(&e));
+            }
+            if let Some(sp) = self.statpost.as_mut() {
+                sp.activity.on_event(now, &e);
             }
             if let Event::DtmfCommand {
                 leg: CONTROL_LEG,

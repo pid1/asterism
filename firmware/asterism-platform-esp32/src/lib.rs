@@ -11,6 +11,9 @@
 //!   `allstar-public` logins, over bounded channels;
 //! - **asl-register** (core 0, low priority): HTTPS registration with
 //!   register.allstarlink.org when a node password is configured;
+//! - **statpost** (core 0, low priority): status reports to the
+//!   AllStarLink stats service, only when the `statpost` setting is on
+//!   ([`statpost`]);
 //! - **asl-dns** (core 0, low priority): AllStarLink DNS node lookups (TXT
 //!   over UDP) for inbound node links and DTMF link commands
 //!   ([`lookup`]);
@@ -34,6 +37,7 @@ pub mod portmap;
 pub mod registration;
 pub mod sender;
 pub mod setup_trace;
+pub mod statpost;
 pub mod sys;
 pub mod usbcon;
 pub mod validator;
@@ -220,6 +224,38 @@ fn start_port_mapping(
     }
 }
 
+/// Starts the statpost thread when the `statpost` setting is on (off by
+/// default). An unusable `statpost_url` or `statpost_interval` keeps it off,
+/// with a warning.
+fn start_statpost(cfg: &DeviceConfig, node_number: &str, inputs: statpost::Inputs) {
+    if !cfg.statpost {
+        return;
+    }
+    if let Some(p) = cfg.statpost_problem {
+        warn!("statpost: off: {p}; fix it and re-run `provision` or the web UI");
+        return;
+    }
+    let url = cfg
+        .statpost_url
+        .as_deref()
+        .unwrap_or(asterism_plugin_statpost::DEFAULT_URL);
+    let config = match asterism_plugin_statpost::Config::new(
+        node_number,
+        url,
+        cfg.statpost_interval,
+        env!("CARGO_PKG_VERSION"),
+    ) {
+        Ok(c) => c,
+        Err(e) => {
+            warn!("statpost: off: {e}");
+            return;
+        }
+    };
+    if let Err(e) = statpost::spawn_thread(config, inputs) {
+        warn!("statpost: thread not started: {e}");
+    }
+}
+
 /// The `asl-node` plugin: inbound links as user `radio`, the caller's
 /// source IP checked against the node table or its DNS record (with the
 /// same-NAT rule when `allow_same_nat` is on and the node is registered),
@@ -395,11 +431,17 @@ impl Running {
             net: net.clone(),
         })?;
 
+        let clock: statpost::Clock = Arc::default();
         let registration = match cfg.node_password.as_deref() {
             Some(p) => {
                 let reg = Registration::new(&node_number, NodePassword::new(p), cfg.iax_port)
                     .map_err(|e| anyhow::anyhow!("registration: {e}"))?;
-                Some(registration::spawn_thread(reg, own_public, net.clone())?)
+                Some(registration::spawn_thread(
+                    reg,
+                    own_public,
+                    net.clone(),
+                    clock.clone(),
+                )?)
             }
             None => {
                 warn!(
@@ -409,6 +451,16 @@ impl Running {
             }
         };
         let port_mapping = start_port_mapping(cfg, &net);
+        start_statpost(
+            cfg,
+            &node_number,
+            statpost::Inputs {
+                stats: stats.clone(),
+                registration: registration.clone(),
+                clock,
+                net: net.clone(),
+            },
+        );
         let ip = Arc::new(Mutex::new(station.connected_ip()));
         Ok(Running {
             usb: Arc::new(Mutex::new(None)),
