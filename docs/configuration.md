@@ -512,7 +512,7 @@ same rules as the pages (local network only, login, CSRF token):
 
 | Request | Login | What it does |
 |---|---|---|
-| `GET /status.json` | no | The status page's facts: `node`, `registration` (`registered`, `pending`, `failed`, `no-password`, ...), `links` (each with `name`, `kind`, `mode`, `receiving`, `sending`), `connecting`, `reachability` ([Networking](networking.md#is-the-node-reachable)), `default_password`, `restart_needed` and more |
+| `GET /status.json` | no | The status page's facts: `node`, `registration` (`registered`, `pending`, `failed`, `no-password`, ...), `links` (each with `name`, `kind`, `mode`, `receiving`, `sending`), `connecting`, `reachability` ([Networking](networking.md#is-the-node-reachable)), `port_mapping`, `usb_console` (ESP32-S3 boards: whether a computer is polling the USB console port and whether console output is waiting; readable when the console is not), `default_password`, `restart_needed` and more |
 | `POST /links.json` | yes, and the default admin password changed | Form fields `csrf` (from any page after login), `action` (`monitor`, `transceive`, `disconnect` or `disconnect-all`) and `node` (4 to 6 digits). Answers `{"ok": true, "message": "..."}`, or `"ok": false` with the node's reason and status 400, 403, 409 or 503 |
 
 A link command does what `*2`, `*3`, `*1` and `*76` do, so `link_allowlist`

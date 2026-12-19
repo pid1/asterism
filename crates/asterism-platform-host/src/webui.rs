@@ -114,6 +114,7 @@ impl Backend for HostBackend {
             registration: Some(Registration::NotSupported),
             lan_address: Some(self.lan_address.clone()),
             port_mapping: None,
+            usb_console: None,
             iax_port: self.port,
             config_problems: self.account_problems,
             ..StatusView::default()
