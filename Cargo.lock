@@ -189,6 +189,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "asterism-portmap"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+]
+
+[[package]]
 name = "asterism-txqueue"
 version = "0.1.0"
 dependencies = [
