@@ -51,7 +51,10 @@ pub fn network_absent() -> bool {
 /// words for the log. Never includes the SSID.
 pub fn reason_text(code: u16) -> &'static str {
     match code {
-        2 | 15 | 204 => "the passphrase was rejected (or the handshake timed out)",
+        // 2 (AUTH_EXPIRE) is also what a station sees when its access point
+        // disappears, as a phone hotspot does when it is switched off.
+        2 => "the access point stopped answering (authentication expired)",
+        15 | 204 => "the passphrase was rejected (or the handshake timed out)",
         3 | 8 => "the access point ended the connection",
         4 | 200 => "the access point stopped answering (beacon timeout)",
         6 | 7 => "the access point does not know this station",
