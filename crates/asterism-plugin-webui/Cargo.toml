@@ -16,8 +16,8 @@ asterism-plugin-auth-asl-node = { path = "../asterism-plugin-auth-asl-node" }
 asterism-plugin-lookup-asl-dns = { path = "../asterism-plugin-lookup-asl-dns" }
 asterism-plugin-ota = { path = "../asterism-plugin-ota" }
 asterism-plugin-reg-asl-http = { path = "../asterism-plugin-reg-asl-http" }
-hmac = { version = "0.12", default-features = false }
-sha2 = { version = "0.10", default-features = false }
+hmac = { version = "0.13", default-features = false }
+sha2 = { version = "0.11", default-features = false }
 
 [build-dependencies]
 # Gzips assets/ into OUT_DIR at build time; nothing of it is linked.

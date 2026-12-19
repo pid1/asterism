@@ -94,7 +94,7 @@ fn phrase_bank() -> Result<asterism_plugin_announce::PhraseBank<&'static [u8]>, 
             part,
             0,
             size,
-            sys::esp_partition_mmap_memory_t_ESP_PARTITION_MMAP_DATA,
+            sys::esp_partition_mmap_flag_t_ESP_PARTITION_MMAP_DATA,
             &mut ptr,
             &mut handle,
         )

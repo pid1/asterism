@@ -36,13 +36,15 @@ jobs:
         target: [parse_frame, parse_ies, dns_wire]
     env:
       FUZZ_SECONDS: ${{ inputs.seconds || '180' }}
+      # Run steps read the target from the environment, not from an expression in the script.
+      FUZZ_TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
 
       - name: Install devenv
-        run: nix profile install nixpkgs#devenv
+        run: nix profile install github:NixOS/nixpkgs/0239e8531fa85b5e6c75eb4bac462c20a9aae230#devenv # devenv 2.4.0, from the nixpkgs that devenv.lock locks
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -51,8 +53,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             fuzz/target
-          key: fuzz-build-${{ runner.os }}-${{ hashFiles('fuzz/rust-toolchain.toml', 'fuzz/Cargo.lock') }}
-          restore-keys: fuzz-build-${{ runner.os }}-
+          key: fuzz-build-${{ runner.os }}-${{ hashFiles('devenv.lock') }}-${{ hashFiles('fuzz/rust-toolchain.toml', 'fuzz/Cargo.lock') }}
+          restore-keys: fuzz-build-${{ runner.os }}-${{ hashFiles('devenv.lock') }}-
 
       # The newest corpus for this target: from this branch, else from main.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -63,17 +65,17 @@ jobs:
 
       - name: Corpus before the run
         run: |
-          mkdir -p "fuzz/corpus/${{ matrix.target }}"
-          echo "cached corpus: $(find "fuzz/corpus/${{ matrix.target }}" -type f | wc -l) inputs; committed seeds: $(find "fuzz/seeds/${{ matrix.target }}" -type f | wc -l)"
+          mkdir -p "fuzz/corpus/$FUZZ_TARGET"
+          echo "cached corpus: $(find "fuzz/corpus/$FUZZ_TARGET" -type f | wc -l) inputs; committed seeds: $(find "fuzz/seeds/$FUZZ_TARGET" -type f | wc -l)"
 
       - name: fuzz ${{ matrix.target }} for ${{ env.FUZZ_SECONDS }} s
         id: fuzz
-        run: devenv shell -- fuzz "${{ matrix.target }}" "$FUZZ_SECONDS"
+        run: devenv shell -- fuzz "$FUZZ_TARGET" "$FUZZ_SECONDS"
 
       # Keep only inputs that add coverage, so the cache stays small.
       - name: Minimise the corpus
         if: success()
-        run: devenv shell -- bash -c 'cd fuzz && cargo fuzz cmin "${{ matrix.target }}" "corpus/${{ matrix.target }}"' 2>&1 | tail -n 3
+        run: devenv shell -- bash -c 'cd fuzz && cargo fuzz cmin "$1" "corpus/$1"' _ "$FUZZ_TARGET" 2>&1 | tail -n 3
 
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: success()
@@ -87,7 +89,7 @@ jobs:
       - name: Show the reproducer
         if: failure() && steps.fuzz.outcome == 'failure'
         run: |
-          for f in fuzz/artifacts/${{ matrix.target }}/*; do
+          for f in "fuzz/artifacts/$FUZZ_TARGET"/*; do
             [ -f "$f" ] || continue
             echo "== $f ($(stat -c %s "$f") bytes)"
             xxd "$f" | head -n 40
