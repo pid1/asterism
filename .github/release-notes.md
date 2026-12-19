@@ -1,8 +1,10 @@
 **Experimental.** Asterism is in early development. This release is the
-generic ESP32-S3 firmware built from commit @COMMIT@. That build has not yet
-been run on real hardware by the project: it builds in CI, and hardware
-verification is pending. The same core and plugins run on the Heltec Vision
-Master E290, where they are verified on hardware; see
+generic ESP32-S3 firmware built from commit @COMMIT@. The release
+workflow's images were flashed and tested on a Heltec Vision Master E290
+(the same 16 MB flash and 8 MB PSRAM) from an earlier commit: they
+registered and passed the call-token, client and call conformance tests.
+These exact images build in CI and have not been flashed, and the build has
+not been run on a plain ESP32-S3 dev kit. See
 [docs/platforms](https://github.com/pid1/asterism/tree/v@VERSION@/docs/platforms).
 
 ## Read before you flash
