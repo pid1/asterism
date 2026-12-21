@@ -215,6 +215,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "asterism-plugin-tts-elevenlabs"
+version = "0.1.0"
+dependencies = [
+ "asterism-core",
+]
+
+[[package]]
 name = "asterism-plugin-webui"
 version = "0.1.0"
 dependencies = [
@@ -247,6 +254,10 @@ dependencies = [
  "asterism-plugin-announce",
  "asterism-plugin-id-cw",
 ]
+
+[[package]]
+name = "asterism-sx1262-rx"
+version = "0.1.0"
 
 [[package]]
 name = "asterism-txqueue"

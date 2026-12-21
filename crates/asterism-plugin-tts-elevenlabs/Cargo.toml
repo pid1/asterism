@@ -1,0 +1,13 @@
+[package]
+name = "asterism-plugin-tts-elevenlabs"
+version.workspace = true
+description = "Asterism plugin: speech from ElevenLabs as 8 kHz mu-law, without I/O (the request and the reply; the platform does the HTTPS)"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.80"
+categories = ["multimedia::audio", "no-std", "embedded"]
+keywords = ["elevenlabs", "tts", "ham-radio", "no-std"]
+
+[dependencies]
+asterism-core = { path = "../asterism-core" }
