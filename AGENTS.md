@@ -42,6 +42,7 @@ checks behavior against a real ASL3 reference peer (`reference/asl3`).
 | `crates/asterism-mesh-text` | What both meshes share: the message, key parsing, and which messages are read out and as what words (repeats, age, rate, length, daily characters) |
 | `crates/asterism-plugin-tts-elevenlabs` | ElevenLabs speech without I/O: request, reply clean-up, errors without the text or the key |
 | `crates/asterism-sx1262-rx` | SX1262 LoRa receiver driver with no transmit command (a test checks every command it sends). Never add one |
+| `crates/asterism-lan-peers` | When the boards ask again for a LAN caller's hardware address, so a reply doesn't wait for ARP (issue #62); no I/O |
 | `crates/asterism-portmap` | Router port mapping without I/O: PCP, NAT-PMP, UPnP IGD; one expiring mapping of the node's IAX2 UDP port; on the boards (not the MagTag's default build) behind the `port_mapping` setting (off by default); tested against simulated routers and one real UPnP router |
 | `crates/asterism-txqueue` | Lock-free single-producer single-consumer datagram ring: the ESP32 node thread queues what the core sends and the `udp-send` thread sends it (host-tested) |
 | `crates/asterism-device-config` | Device access settings (inbound node lists, client accounts) as stored in NVS: decoding and validation, host-tested |

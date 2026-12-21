@@ -344,6 +344,8 @@ struct Runner {
     answering: Option<(String, SyncSender<Answer>)>,
     /// Statpost's totals, counted from the events (cheap: a few integers).
     activity: asterism_plugin_statpost::Activity,
+    /// Recent LAN callers, whose hardware addresses are kept (issue #62).
+    lan_peers: asterism_lan_peers::Keeper,
 }
 
 impl Runner {
@@ -724,6 +726,7 @@ fn run(setup: NodeSetup, socket: Arc<UdpSocket>, sender: Sender) -> io::Result<(
         speech: setup.speech,
         answering: None,
         activity: asterism_plugin_statpost::Activity::new(),
+        lan_peers: asterism_lan_peers::Keeper::new(),
     };
     let wdt = sys::watchdog_subscribe();
     r.say(format!(
@@ -760,6 +763,7 @@ fn run(setup: NodeSetup, socket: Arc<UdpSocket>, sender: Sender) -> io::Result<(
                 r.node.tick(now_ms, &mut out);
             }
             r.sender.flush();
+            crate::arp::poll(&mut r.lan_peers, now_ms);
             if let Some(echo) = &mut r.echo {
                 echo.step(&mut r.node, now_ms);
             }
@@ -828,6 +832,7 @@ fn run(setup: NodeSetup, socket: Arc<UdpSocket>, sender: Sender) -> io::Result<(
                     r.stats.rx_retransmits += 1;
                 }
                 let now_ms = sys::now_ms();
+                crate::arp::on_datagram(&mut r.lan_peers, now_ms, from, &buf[..n]);
                 r.setup.note(now_ms, "rx", from, &buf[..n]);
                 let mut out = Queued {
                     sender: &mut r.sender,

@@ -1,0 +1,10 @@
+[package]
+name = "asterism-lan-peers"
+version.workspace = true
+description = "Asterism: when to ask for the hardware addresses of recent LAN callers, so a reply never waits for ARP; no I/O"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.80"
+categories = ["network-programming", "no-std", "embedded"]
+keywords = ["arp", "lwip", "allstarlink", "no-std"]

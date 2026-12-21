@@ -477,55 +477,32 @@ bytes at 64412 ms`. Tokens, challenges and MD5 results are never logged.
 
 ### Late first reply after five minutes of silence (issue #62)
 
-2026-12-01. After five minutes with no traffic between the board and a LAN
-host, the first packet the board sends that host can arrive 0.4 to 1.6 s
-late. Measured with 50 LAN client calls (the fixed harness client, firmware
-on `main` plus #63 and #72, Wi-Fi power save off), each after a set time
-with no traffic between the Mac and the board:
+**Fixed 2026-12-21.** lwIP forgets a host's hardware address 300 s after
+learning it (`ARP_MAXAGE`), and a received packet doesn't renew it. So after
+five quiet minutes, the board's first reply to a LAN caller waited for an ARP
+exchange. A lost ARP request is repeated only by a 1 s timer, which explains
+the longest delays (0.9 to 1.6 s).
 
-| Silence before the call | Calls | First reply, median | Later than 100 ms |
+The cause was confirmed with a diagnostic build that logged, for each call,
+whether the board still had the caller's entry. In 32 calls after 330 s of
+silence (a Mac and a Linux host, same Wi-Fi), every reply that waited for
+an entry took 28 to 344 ms, and every reply that didn't took at most 34 ms.
+After only 30 s of silence, 80 of 80 first replies took under 45 ms.
+
+The fix (`asterism-lan-peers`): the board keeps the last six LAN callers'
+entries for a day after their last call, asking again every 90 s (two
+requests can be lost before an entry lapses). After a NEW from a caller with
+no entry, it asks again after 100, 250 and 500 ms instead of waiting for
+lwIP's timer. At most eight requests a second, whatever arrives.
+
+| First reply after 330 s of silence | Calls | Median | Slowest |
 |---|---|---|---|
-| 30 s | 10 | 11.9 ms | 0 |
-| 60 s | 10 | 13.3 ms | 0 |
-| 120 s | 10 | 13.7 ms | 0 |
-| 300 s | 10 | 18.6 ms | 1 (1230 ms) |
-| 300 s, the Mac pings the gateway first | 5 | 16.4 ms | 2 (440 and 1567 ms) |
-| 300 s, the Mac pings the board first | 5 | 9.5 ms | 0; one ping took 926 ms |
+| Before, `main` at 83805c9 | 53 | 92 ms | 910 ms |
+| With the fix | 40 | 9.7 ms | 21 ms |
 
-All 50 calls connected. What the evidence shows:
-
-- **The delay is on the way from the board to the Mac.** In the late calls
-  the board received the client's NEW and each re-sent NEW on time
-  (500 ms apart, as sent), and answered each within 2 ms. The client then
-  received all of those answers together, 1.5 ms apart, 1.2 or 1.6 s after
-  its first NEW. Packets from the Mac to the board were never late.
-- **It is not call setup.** When the Mac pinged the board first, the ping
-  took the delay (926 ms) and the call right after it was fast. It is the
-  first packet of any kind from the board to that host.
-- **It only follows about five minutes of silence**, never 30 to 120 s.
-- **Not Wi-Fi power save:** it is off on the board throughout.
-
-This matches how ESP-IDF's lwIP handles ARP: an entry for a host lasts
-300 s and is refreshed only while it is used (`ARP_MAXAGE`), so after five
-silent minutes the board must ask for the Mac's hardware address again
-before it can send. Packets wait in a queue meanwhile and go out together
-once the answer comes (`ARP_QUEUEING`). An unanswered request is repeated
-by a 1 s timer. A delay of 0.4 to 1.6 s fits a first ARP request that went
-unanswered and a repeat that was answered. Why the first request went
-unanswered (a broadcast lost over Wi-Fi, or the access point or the Mac
-holding it) could not be seen: capturing packets on the Mac needs root.
-The same applies to the first call after a restart, when the ARP table is
-empty.
-
-Effect: a LAN client's first call after five quiet minutes can take up to
-about 1.6 s to set up. IAX2 retransmission covers it, and clients connect
-normally. Internet peers are reached through the gateway, and a registered
-node sends to it at least every 60 s, which keeps that entry fresh (lwIP
-renews an entry that is in use before it expires); this was not measured
-separately. The
-ESP-IDF configuration exposes neither the ARP lifetime nor static entries
-for a station, so nothing in `sdkconfig.defaults` changes this; the
-options are listed on issue #62.
+Calls right after a restart took 48 and 16 ms. Not seen on hardware: the
+early retry, because no ARP request was lost during the run. A caller unknown
+for a day still waits for one exchange, typically under 0.35 s.
 
 ## Manual check: an ASL3 node linking in
 

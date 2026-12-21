@@ -126,6 +126,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "asterism-lan-peers"
+version = "0.1.0"
+
+[[package]]
 name = "asterism-magtag"
 version = "0.1.0"
 dependencies = [
@@ -173,6 +177,7 @@ dependencies = [
  "anyhow",
  "asterism-core",
  "asterism-device-config",
+ "asterism-lan-peers",
  "asterism-maintenance",
  "asterism-mesh-text",
  "asterism-plugin-announce",
