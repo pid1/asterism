@@ -203,7 +203,7 @@ ${fig(overview, 'The dashed line is the isolation. Audio crosses it as magnetism
 <h3>PTT needs a live heartbeat</h3>
 <p>The firmware must do two things to transmit: hold one pin high, and keep switching another on and off from its audio loop. A capacitor blocks a pin that stops switching, whichever way it stuck.</p>
 ${fig(ptt, 'In simulation PTT releases 0.05 to 0.25 seconds after the heartbeat stops. The heartbeat must come from the audio loop itself. A hardware timer would keep running after a crash.')}
-<ul class="ruled"><li><span class="item-name">Different from the 200-second one-shot in issue 35</span><span class="item-gloss">This reacts to a crash far sooner, with cheaper parts. It does not limit a transmission while the firmware is healthy. Asterism’s own timeout and each radio’s timeout setting do that.</span></li>
+<ul class="ruled"><li><span class="item-name">Chosen over the 200-second one-shot in issue 35</span><span class="item-gloss">This reacts to a crash far sooner, with cheaper parts. It does not limit a transmission while the firmware is healthy. Asterism’s own timeout and each radio’s timeout setting do that.</span></li>
 <li><span class="item-name">The pins</span><span class="item-gloss">GPIO10 and GPIO11 are not boot-mode pins, and Espressif’s datasheet shows them only dipping low at power-up, so they cannot key the radio then.</span></li></ul>
 <h3>Audio passes through a transformer each way</h3>
 ${fig(audio, 'By calculation, the Baofeng’s full 4 V output reaches the receive trimmer as about 1.7 V. The transmit trimmer gives the mic input 0 to about 20 mV. The measurements may change R6 to R9.')}

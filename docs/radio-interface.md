@@ -195,9 +195,10 @@ timer or PWM, which would keep running after a crash. Two limits:
 - A pin that goes high and stays there still passes one pulse of up to about
   0.25 s, if the enable pin is also high.
 - It does not limit a transmission while the firmware is healthy. The
-  firmware's timeout timer and the radio's own do that. This differs from the
-  200 s one-shot described in
-  [#35](https://github.com/pid1/asterism/issues/35).
+  firmware's timeout timer and the radio's own do that.
+
+The maintainer chose this on 2026-12-21 in place of the 200 s one-shot
+described in [#35](https://github.com/pid1/asterism/issues/35).
 
 ## Off-the-shelf interfaces
 
