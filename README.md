@@ -67,7 +67,7 @@ What has been tested on each board, feature by feature, is in the
 [tested-hardware chart](docs/platforms/README.md#tested-hardware).
 
 <p align="center">
-  <img src="docs/images/display/e290-photo.jpg" width="600" alt="Photograph of a Heltec Vision Master E290 running Asterism. The e-ink screen shows the node number in large type, a tick and the word Registered, the board's local network address, and one connected client marked T with a two-way arrow."><br>
+  <img src="docs/images/display/e290-photo.jpg" width="600" alt="Photograph of a Heltec Vision Master E290 running Asterism. The e-ink screen shows the node number in large type, a tick and the word Registered, the board's local network address, one connected client marked T with a two-way arrow, and a QR code that opens the web UI."><br>
   <em>The E290's e-ink status screen: registered, with one client connected.</em>
 </p>
 
