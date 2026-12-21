@@ -6,8 +6,8 @@
 > [measurements](#measurements) are filled in. For the software side, see
 > [Radio audio processing](radio.md).
 
-Target radios: a Baofeng handheld with the Kenwood-style two-pin (K1)
-connector, and an AnyTone AT-778UV mobile through its 8-pin microphone socket.
+Target radios: a Baofeng UV-5RM Plus handheld with the Kenwood-style two-pin
+(K1) connector, and an AnyTone AT-778UV mobile through its 8-pin microphone socket.
 
 ## Safety rules
 
@@ -82,6 +82,19 @@ Joining the two sleeves transmits.
 No Baofeng service manual was found. Models differ, above all on the 3.5 mm
 tip.
 
+**UV-5RM Plus.** The [manual](https://baofeng.s3.amazonaws.com/Baofeng_UV-5RM_PLUS_K5PLUS_User_Manual_20250427.pdf)
+lists the accessory connector only as a "2 pin Kenwood jack", with no contact
+assignment. The UV-5R drawings above are a different radio, so for this model
+the table is a prediction until measured. From the same manual:
+
+- Speaker output is rated 1 W into 16 Ω, which is about 4 V RMS: far more than
+  a codec's line input takes, so the receive divider has to be sized for it.
+- Its troubleshooting table gives a headset that is not fully plugged in as a
+  cause of the radio transmitting continuously. The cable's plug has to seat
+  fully, and a half-inserted plug can key the radio.
+- Transmit power is only HIGH or LOW, with no wattages given. Sellers
+  advertise 5 W or 10 W.
+
 ## Measurements
 
 Rules for every step:
@@ -116,6 +129,11 @@ the wires fanned out and separated. T568B colors are in the table above.
 
 Use a K1 speaker microphone with its case open, or a K1 plug with bare wires.
 
+Set the UV-5RM Plus first: menu 2 (TXP) LOW, menu 3 (SAVE) OFF, menu 4 (VOX)
+OFF, menu 9 (TOT) 15 seconds. TXP does not take effect in channel mode, so use
+frequency (VFO) mode. Plug and unplug only with the radio off, and push the
+plug fully home: a half-inserted plug can transmit.
+
 | Step | Do | Expect | Measured |
 |---|---|---|---|
 | B1 | Unplugged from the radio: continuity from each of the six plug contacts to its wire; note the colors | | |
@@ -126,7 +144,7 @@ Use a K1 speaker microphone with its case open, or a K1 plug with bare wires.
 | B6 | Same, red on the 3.5 mm ring | unknown | |
 | B7 | Same, red on the 3.5 mm tip | 0, 3.3 or 5 V | |
 | B8 | Same, red on the 2.5 mm ring | unknown | |
-| B9 | Squelch open. AC volts, 2.5 mm tip to sleeve, at low, normal and full volume; then DC volts | audio; DC near 0 | |
+| B9 | Hold SK2 to open the squelch. Start at low volume. AC volts, 2.5 mm tip to sleeve, at low, normal and full volume; then DC volts | audio, up to about 4 V; DC near 0 | |
 
 ### C. Transmits: dummy load, lowest power, licensee keying
 
