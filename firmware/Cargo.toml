@@ -41,6 +41,7 @@ asterism-plugin-display-status = { path = "../crates/asterism-plugin-display-sta
 asterism-plugin-lookup-asl-dns = { path = "../crates/asterism-plugin-lookup-asl-dns" }
 asterism-plugin-ota = { path = "../crates/asterism-plugin-ota" }
 asterism-plugin-reg-asl-http = { path = "../crates/asterism-plugin-reg-asl-http" }
+asterism-plugin-statpost = { path = "../crates/asterism-plugin-statpost" }
 asterism-plugin-webui = { path = "../crates/asterism-plugin-webui" }
 asterism-txqueue = { path = "../crates/asterism-txqueue" }
 asterism-portmap = { path = "../crates/asterism-portmap" }

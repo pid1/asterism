@@ -1,0 +1,13 @@
+[package]
+name = "asterism-plugin-statpost"
+version.workspace = true
+description = "Asterism plugin: AllStarLink statpost (node status reports to the stats service, as app_rpt sends them), sans-IO; off unless the owner turns it on"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.80"
+categories = ["network-programming", "no-std", "embedded"]
+keywords = ["allstarlink", "ham-radio", "statpost", "no-std"]
+
+[dependencies]
+asterism-core = { path = "../asterism-core" }

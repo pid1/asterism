@@ -14,6 +14,7 @@ Details of the peer and every RFC ambiguity are in
 | Scenarios against a running DUT | `ASTERISM_DUT=127.0.0.1:4571 ASTERISM_DUT_USER=... ASTERISM_DUT_SECRET=... ASTERISM_DUT_NODE=1997 conformance scenarios` | Any IAX2 node you started (TOK-02, CLI-01, AUTH-00, HAR-CALL-01) |
 | Link scenarios with a managed DUT | `ASTERISM_HOST_BIN=$PWD/target/debug/asterism-host ASTERISM_ASL3=127.0.0.1:4569 conformance scenarios/test_links.py scenarios/test_announce.py` | A built `asterism-host`; the ASL3 VM for the scenarios marked VM below |
 | Registration scenarios | `ASTERISM_HOST_BIN=$PWD/target/debug/asterism-host conformance scenarios/test_registration.py` | A built `asterism-host` (the registration mock starts itself; no VM) |
+| Statpost scenarios | `conformance-suite statpost` (or `ASTERISM_HOST_BIN=... ASTERISM_ASL3=127.0.0.1:4569 conformance scenarios/test_statpost.py`) | A built `asterism-host` (the receiver and the registration mock start themselves); the ASL3 VM for STP-02 only |
 | Client-account scenarios with a managed DUT | `conformance-suite clients` (or `ASTERISM_HOST_BIN=... conformance scenarios/test_clients.py`) | A built `asterism-host`; no VM (CLI-03, AUTH-01) |
 | Radio scenarios with a simulated radio port | `conformance-suite radio` (or `ASTERISM_HOST_BIN=... conformance scenarios/test_radio.py`) | A built `asterism-host`; no VM, no radio (TOT-01, ID-01, DTM-01) |
 | Every DUT scenario, as CI runs it | `conformance-suite` | The ASL3 VM running (`reference/asl3/up`) |
@@ -30,7 +31,9 @@ private nodes 1998 and 1999.
 `conformance-suite` (`conformance/run-dut-suite`) builds `asterism-host` and
 runs them all: `test_links.py` against the VM and scripted peers,
 `test_registration.py` against the registration mock (REG-01, REG-02, on
-`ASL3_DUT_PORT` + 3), then `test_scenarios.py` against an `asterism-host`
+`ASL3_DUT_PORT` + 3), then `test_statpost.py` against a local statpost
+receiver and the registration mock (STP-01 and STP-03 on `ASL3_DUT_PORT` + 5
+to + 7, STP-02 linked with the VM on `ASL3_DUT_PORT`), then `test_scenarios.py` against an `asterism-host`
 with an MD5 client (TOK-02, CLI-01, HAR-CALL-01) and against one with
 `auth = "none"` (TOK-02, AUTH-00), then `test_clients.py` with its own
 `asterism-host`s holding several client accounts (CLI-03, AUTH-01, on
@@ -38,11 +41,11 @@ with an MD5 client (TOK-02, CLI-01, HAR-CALL-01) and against one with
 with the web UI on (WEB-01 to WEB-04), and last `test_radio.py` against
 `asterism-host`s with a simulated radio port (TOT-01, ID-01, DTM-01, on
 `ASL3_DUT_PORT` + 10 and up; see [below](#radio-scenarios)). Give mode
-names (`links`, `registration`, `md5`, `none`, `clients`, `webui`,
-`radio`) to run only those; all but `links` run without the VM. Unlike a plain
+names (`links`, `registration`, `statpost`, `md5`, `none`, `clients`, `webui`,
+`radio`) to run only those; all but `links` and `statpost` run without the VM. Unlike a plain
 `conformance` run, a scenario that skips fails it, except AUTH-00 in the MD5
 run and CLI-01 and HAR-CALL-01 in the `auth = "none"` run. Reports, traces and
-pcaps go to `conformance/reports/suite/<links|registration|md5|none|clients|webui|radio>/` (or
+pcaps go to `conformance/reports/suite/<links|registration|statpost|md5|none|clients|webui|radio>/` (or
 `$SUITE_REPORTS`). It reads the VM's ports from `ASL3_IAX_PORT` and
 `ASL3_DUT_PORT`, so it works with a second VM on other ports.
 
@@ -108,6 +111,9 @@ here. "VM" marks scenarios that need the ASL3 reference peer. Status is
 | REL-02 | Timestamp wrap on mini frames | Wrap at 65 536 ms in both directions with no audio gap over 40 ms (about 70 s) | | Implemented |
 | REG-01 | HTTP registration succeeds and refreshes | Request body matches the registration contract; the next registration comes `refresh` seconds later (16 s, then a `refresh` of 2 raised to the 15 s minimum), against the local registration mock, never the public service | | Implemented |
 | REG-02 | Registration server down, timing out, answering 5xx or malformed | Retries back off: 5 s then 10 s with the board's timing; with shortened timing the delay doubles to its cap for each failure mode and the host keeps to it; a client call stays up and answers PINGs throughout; after recovery the backoff resets | | Implemented |
+| STP-01 | Statpost from an idle node, on the simulated clock, to the local receiver while registered with the mock | Reports at start and every 60 s, each the same request ASL3 sent in the same state (`asl3-statpost-1998`, reports 1 to 3: method, path, parameter and header names in order, every value but `node`, `time`, `seqno` and `apprptvers`); none early; a link still connecting is reported 200 ms later as `C<node>` (ASL3's report 8) | | Implemented |
+| STP-02 | Statpost while linked with ASL3's node 1998 | Each link is reported within 2.5 s of coming up as `T1998`, then (after an unlink and a monitor-only link) `R1998`, with the commands run counted as ASL3 counted them (ASL3's reports 4 and 6); an unlink brings no early report: the next, with no links, comes at the 30 s interval | yes | Implemented |
+| STP-03 | Statpost off, and on but unregistered | Nothing is sent in 10 simulated minutes with no `[statpost]`, nor with `[statpost]` and no registration (the log says why); the receiver itself records a request (positive control) | | Implemented |
 | DTM-01 | DTMF over a link and from RF audio | All 16 digits decoded from IAX2 DTMF (a client, both framings, and a node link; never forwarded) and from the simulated radio's receive audio (three levels, twists and timings); none falsely detected in the speech corpus, which is a substitute until a redistributable recorded one is added: synthetic speech (raw and through ADPCM) and codec output rebuilt from the ASL3 capture vectors and checked against ASL3's hashes. RF digits run no command unless `rf_commands` is on | | Implemented (simulated radio; speech corpus substitute) |
 | TOT-01 | Time-out timer | With bridge audio held for 250 s, PTT drops at 180 s ± 0.5 s (0.0 s off on the simulated clock), stays down while the audio goes on, rearms when it stops and sends the timeout tone; the next audio keys again; PTT off from the start; a 60 s setting drops at 60 s | | Implemented (simulated radio) |
 | ID-01 | CW ID cadence | Over 25 minutes of overs: an ID within 600 s of every moment of transmit activity and one after the last over (polite, over-traffic and idle IDs all seen), none on an idle channel after that; the ID decodes as the callsign at 20 WPM, 800 Hz, below the voice level; no transmission at all without a callsign | | Implemented (simulated radio) |
@@ -207,11 +213,34 @@ Every scenario writes a row to `reports/conformance-report.json` with a JSON
 trace and pcap of the harness side; managed-DUT scenarios add the DUT's own
 pcap (`details.dut_pcaps`).
 
+## Statpost receiver
+
+STP-01 to STP-03 never contact the AllStarLink stats service.
+`asterism_conformance/statpost_receiver.py` is a local HTTP receiver on
+127.0.0.1 that records each request exactly as it arrived (request line,
+headers in order, body) and answers 200. The same receiver recorded ASL3's
+own reports (`reference/asl3/capture statpost`, with the VM reaching it as
+10.0.2.2), so the scenarios compare Asterism's reports with ASL3's request
+for request. Statpost is not in any RFC: the harness's knowledge of it
+comes from that capture and app_rpt's source, the same exception to the
+clean-room rule as the registration mock.
+
+The host is pointed at it with `[statpost]` (see
+[configuration](configuration.md#statpost-to-a-local-receiver-host-only-tests)),
+which accepts only `http://` to a loopback address. As on the board, the
+host reports only while registered, so the scenarios run the registration
+mock too (example node numbers, the same obviously fake password).
+
+Values that legitimately differ from ASL3's: `node`, `time`, `seqno`,
+`apprptvers` (Asterism's version) and the `User-Agent` header; uptime,
+`keytime` and the totals are compared with ASL3's when the state is the
+same (STP-01) and otherwise checked for what they must be.
+
 ## Captures
 
 | Folder | What |
 |---|---|
-| `conformance/captures/asl3/` | ASL3 talking to itself and to clients: the ground truth for app_rpt behaviour. `asl3-adpcm-1998-1999.*` is ASL3 limited to ADPCM, with known-answer vectors from its own codec (`.vectors.txt`; see reference/asl3/FINDINGS.md, "ADPCM"); `asl3-gsm-1998-1999.*` the same for GSM, plus a check that the payloads on the wire equal its codec's output ("GSM") |
+| `conformance/captures/asl3/` | ASL3 talking to itself and to clients: the ground truth for app_rpt behaviour. `asl3-statpost-1998.*` is node 1998's statpost reports to a local receiver ([README](../conformance/captures/asl3/README.md)); `asl3-adpcm-1998-1999.*` is ASL3 limited to ADPCM, with known-answer vectors from its own codec (`.vectors.txt`; see reference/asl3/FINDINGS.md, "ADPCM"); `asl3-gsm-1998-1999.*` the same for GSM, plus a check that the payloads on the wire equal its codec's output ("GSM") |
 | `conformance/captures/asterism-dut/` | Asterism (node 1997) linked with ASL3 1998/1999: outbound transceive link, idle cadence, audio, telemetry, disconnect from either side, inbound link, monitor link |
 
 `asterism-dut/asl3-ignores-calltoken-src0.pcap` (VM side, before the fix):

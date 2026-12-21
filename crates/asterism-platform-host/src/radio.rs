@@ -69,6 +69,9 @@ pub struct RadioSettings {
     /// Keep DTMF off the links (true).
     #[serde(default = "crate::default_true")]
     pub mute_dtmf: bool,
+    /// Never key up while the receiver hears someone (true).
+    #[serde(default = "crate::default_true")]
+    pub half_duplex: bool,
 }
 
 fn default_timeout() -> u32 {
@@ -97,6 +100,7 @@ impl RadioSettings {
             },
             rf_commands: self.rf_commands,
             mute_dtmf: self.mute_dtmf,
+            half_duplex: self.half_duplex,
             ..RadioConfig::default()
         };
         c.check().map_err(|e| format!("[radio] {e}"))?;
@@ -358,7 +362,7 @@ mod tests {
         let s: RadioSettings = toml::from_str("callsign = \"N0CALL\"").unwrap();
         let c = s.radio_config().unwrap();
         assert_eq!(c.tx, TxConfig::default());
-        assert!(!c.rf_commands && c.mute_dtmf);
+        assert!(!c.rf_commands && c.mute_dtmf && c.half_duplex);
         let s: RadioSettings = toml::from_str("").unwrap();
         assert_eq!(s.radio_config().unwrap().callsign, None);
         let s: RadioSettings = toml::from_str("callsign = \"N0 CALL\"").unwrap();

@@ -162,6 +162,12 @@ pub const FIELDS: &[Field] = &[
         "UDP port, 4569 when empty. Must match the port on the node's server record in the portal."),
     field!("callsign", "callsign", Kind::Text, false, Node, "Callsign",
         "Shown on the status screen of boards that have one."),
+    field!("statpost", "statpost", Kind::Flag { default: false }, false, Node, "Report status to AllStarLink stats",
+        "Send this node's links, uptime and totals to the AllStarLink stats service (the public node pages) every interval while the node is registered, as ASL3's statpost does. Off: nothing is sent."),
+    field!("statpost_url", "statpost_url", Kind::Text, false, Node, "Stats URL",
+        "Where reports go when stats reporting is on. Empty: http://stats.allstarlink.org/uhandler, ASL3's."),
+    field!("statpost_interval", "statpost_int", Kind::Text, false, Node, "Stats interval",
+        "Seconds between reports, 30 to 600. Empty: 60, ASL3's."),
     field!("link_allowlist", "link_allow", Kind::Text, false, Links, "Link allowlist",
         "Comma-separated node numbers. When set, only these nodes may link, in either direction. Empty: any node."),
     field!("startup_link", "startup_link", Kind::Text, false, Links, "Startup link",
@@ -385,6 +391,13 @@ fn normalise(name: &str, v: &str) -> String {
     }
 }
 
+/// The `statpost_interval` setting's value in seconds, if it is a whole
+/// number from 30 to 600 (ASL3's limits); the firmware reads it the same
+/// way ([`asterism_plugin_statpost::parse_interval`]).
+pub fn statpost_interval(v: &str) -> Option<u32> {
+    asterism_plugin_statpost::parse_interval(v)
+}
+
 /// Checks a whole set of settings, as the firmware will at boot. Problems
 /// name fields, never values.
 pub fn validate(s: &Settings) -> Vec<Problem> {
@@ -464,6 +477,22 @@ pub fn validate(s: &Settings) -> Vec<Problem> {
                 field: "nodes",
                 message: m,
             });
+        }
+    }
+    if let Some(u) = s.text("statpost_url") {
+        if asterism_plugin_statpost::check_url(u).is_err() {
+            out.push(problem(
+                "statpost_url",
+                "The stats URL must be http:// or https:// with a host, and no user@, ? or #.",
+            ));
+        }
+    }
+    if let Some(v) = s.text("statpost_interval") {
+        if statpost_interval(v).is_none() {
+            out.push(problem(
+                "statpost_interval",
+                "The stats interval must be 30 to 600 seconds.",
+            ));
         }
     }
     if let Some(d) = s.text("dns_domain") {
@@ -870,6 +899,36 @@ mod tests {
     }
 
     #[test]
+    fn statpost_is_off_unless_turned_on() {
+        let s = example();
+        assert!(!s.flag("statpost"), "statpost must default to off");
+        assert_eq!(
+            field("statpost").map(|f| f.kind),
+            Some(Kind::Flag { default: false })
+        );
+        // An unchanged form leaves it off and writes nothing for it.
+        let u = from_form(&s, &form(&base_form())).unwrap();
+        assert!(!u.next.flag("statpost"));
+        assert!(u.writes.iter().all(|w| !w.key().starts_with("statpost")));
+        let mut f = base_form();
+        f.push(("statpost", "on"));
+        f.push(("statpost_url", " https://stats.example.org/uhandler "));
+        f.push(("statpost_interval", "120"));
+        let u = from_form(&s, &form(&f)).unwrap();
+        assert!(u.writes.contains(&Write::U8("statpost", 1)));
+        assert!(u.writes.contains(&Write::Str(
+            "statpost_url",
+            "https://stats.example.org/uhandler".into()
+        )));
+        assert!(u.writes.contains(&Write::Str("statpost_int", "120".into())));
+        assert_eq!(statpost_interval("30"), Some(30));
+        assert_eq!(statpost_interval(" 600 "), Some(600));
+        for bad in ["", "29", "601", "+60", "60s", "0600000"] {
+            assert_eq!(statpost_interval(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
     fn flags_are_written_only_when_they_change() {
         let mut f = base_form();
         f.retain(|(k, _)| *k != "allow_same_nat");
@@ -898,6 +957,15 @@ mod tests {
             ("status_led_gpio", "3", "status_led_gpio"),
             ("status_led_gpio", "x", "status_led_gpio"),
             ("wifi_pass", "short", "wifi_pass"),
+            ("statpost_url", "ftp://stats.example.org/", "statpost_url"),
+            (
+                "statpost_url",
+                "http://stats.example.org/u?x=1",
+                "statpost_url",
+            ),
+            ("statpost_interval", "29", "statpost_interval"),
+            ("statpost_interval", "601", "statpost_interval"),
+            ("statpost_interval", "sixty", "statpost_interval"),
         ];
         for (k, v, field) in cases {
             let mut f: Vec<(&str, &str)> =

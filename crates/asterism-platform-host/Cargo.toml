@@ -30,6 +30,7 @@ asterism-plugin-auth-asl-public = { path = "../asterism-plugin-auth-asl-public" 
 asterism-plugin-auth-iaxclient = { path = "../asterism-plugin-auth-iaxclient" }
 asterism-plugin-lookup-asl-dns = { path = "../asterism-plugin-lookup-asl-dns" }
 asterism-plugin-reg-asl-http = { path = "../asterism-plugin-reg-asl-http" }
+asterism-plugin-statpost = { path = "../asterism-plugin-statpost" }
 asterism-plugin-announce = { path = "../asterism-plugin-announce", optional = true }
 asterism-plugin-codec-adpcm = { path = "../asterism-plugin-codec-adpcm", optional = true }
 asterism-plugin-codec-gsm = { path = "../asterism-plugin-codec-gsm", optional = true }

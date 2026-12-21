@@ -57,6 +57,9 @@ printed by the firmware, by `provision` or by `build-firmware`.
 | `dns_domain` | `dns_domain` | no | Zone for node records, default `nodes.allstarlink.org` |
 | `allow_same_nat` | `same_nat` (u8) | no | Default `true`. Accept an inbound node link from a LAN address when the calling node's address is this node's own public address. See [Same NAT](#same-nat) |
 | `port_mapping` | `port_map` (u8) | no | Default `false`. Ask the router to forward `iax_port` (UDP) to the board with PCP, NAT-PMP or UPnP. Changes the router's settings. See [Networking](networking.md#automatic-port-forwarding) |
+| `statpost` | `statpost` (u8) | no | Default `false`. `true` reports the node's status (links, uptime, totals) to the AllStarLink stats service while it is registered, as ASL3's statpost does. Off: nothing is sent. See [Status reports (statpost)](#status-reports-statpost) |
+| `statpost_url` | `statpost_url` | no | Where reports go, `http://` or `https://`. Unset or empty: `http://stats.allstarlink.org/uhandler`, ASL3's |
+| `statpost_interval` | `statpost_int` | no | Seconds between reports, 30 to 600. Unset: 60, ASL3's |
 | `announce` | `announce` (u8) | no | Default `true`. Audio announcements for `*70` and link changes. See [Announcements](#announcements) |
 | `announce_mode` | `announce_mode` | no | Who hears them: `local` (default) or `all`. See [Announcements](#announcements) |
 | `webui` | `webui` (u8) | no | Default `true`. The [web UI](#the-web-ui) on port 80 of the board's LAN address. `false` turns it off (the web UI can do that too); only `provision` turns it back on |
@@ -148,9 +151,75 @@ trouble by itself:
   not throw away a good image. A passphrase the new image cannot use still
   counts, and rolls it back.
 
+**Tested on hardware** (a Nanit, 2026-12-18 and 19): power-on without the
+network; Wi-Fi lost mid-call on a phone hotspot and back (reconnected,
+registered at once, the startup link relinked); and the last resort: with a
+network name that does not exist, a summary about every 10 minutes, attempts
+backed off to every 5 minutes, one restart at 60 minutes, and after it "the
+next one waits 6 h". Not yet on hardware: a new address from the router, and
+DNS unreachable.
+
 Calls and links that were up drop within about a minute of the network
 going away. The [startup link](#the-startup-link) is placed again a few
 seconds after the network is back; other outbound links are not redialled.
+
+## Status reports (statpost)
+
+ASL3 nodes can report their status to the AllStarLink stats service, which
+feeds the public node pages (`stats.allstarlink.org`). Asterism can do the
+same, off by default: with `statpost = "true"` a board reports while it is
+registered (it needs `node_password`), and never otherwise. With it off
+(the default), the board sends nothing anywhere for it.
+
+A report is a plain HTTP GET, built exactly as ASL3's app_rpt builds it
+(checked against ASL3 posting to a local receiver,
+[conformance/captures/asl3/README.md](../conformance/captures/asl3/README.md)):
+
+```text
+http://stats.allstarlink.org/uhandler?node=<node>&time=<unix time>&seqno=<n>&nodes=<links>&apprptvers=<version>&apprptuptime=<s>&totalkerchunks=0&totalkeyups=<n>&totaltxtime=<s>&timeouts=<n>&totalexecdcommands=<n>&keyed=<0|1>&keytime=<s>
+```
+
+`nodes` lists the node's links, newest first, as `T<node>` (transceive),
+`R<node>` (monitor only) or `C<node>` (still connecting); IAX clients are
+not listed. `apprptvers` is Asterism's own version, not app_rpt's.
+`totalkeyups` and `totaltxtime` count the times audio went out through the
+node and for how long, `totalexecdcommands` the link commands run; the
+board has no radio yet, so `timeouts` and `keyed` stay 0. Everything in it
+is public on the stats pages; it holds no password or key.
+
+When it posts:
+
+- once at start (as soon as the board has a time, below, and is
+  registered), then every `statpost_interval` seconds (default 60, at least
+  30, at most 600, ASL3's limits);
+- within about a second after a link is added or comes up (ASL3: 0.2 s;
+  the board looks at its links once a second). A link going away does not
+  bring the next report forward, as in ASL3;
+- never while the node is not registered: a report due then is dropped, as
+  ASL3 does from app_rpt 3.11.0.
+
+The `time` in a report comes from the `Date` header of the registration
+server's replies: the board has no other clock, so the first report waits
+for the first registration reply.
+
+The log says when the first report went through, and the first failure of
+a run of them (the HTTP status or the network error, never more), then
+when reports go through again.
+
+Limits:
+
+- **Not verified against the real service.** Asterism is tested only
+  against ASL3's own reports, captured with a local receiver; the project
+  never posts to `stats.allstarlink.org` in tests. Whether the service
+  accepts reports from Asterism (for example with its own `apprptvers` and
+  User-Agent) is unknown until an owner turns it on.
+- **Carrier-grade NAT.** Public forum reports say the stats service
+  authorises a report by matching the address it comes from with the
+  node's registered IAX2 address. That is reported, not verified here. If
+  it holds, reports fail where the board's outgoing HTTP and its
+  registration are seen at different addresses, which can happen behind
+  carrier-grade NAT (CGNAT, `100.64.0.0/10`) or other NAT pools.
+- **IPv4 only**, as the rest of the board.
 
 ## Node links and DNS commands
 
@@ -815,6 +884,26 @@ reply parsing and retry timing are the board's
 (`asterism-plugin-reg-asl-http`). Firmware has no such section: it
 registers only with `https://register.allstarlink.org/`, certificates
 checked against ESP-IDF's CA bundle.
+
+### Statpost to a local receiver (host only, tests)
+
+The host never reports to the AllStarLink stats service. For the
+conformance scenarios STP-01 to STP-03 it can report to a local receiver
+(`conformance/asterism_conformance/statpost_receiver.py`):
+
+```toml
+[statpost]
+url = "http://127.0.0.1:4680/uhandler"   # http:// to a loopback IP and port only
+# interval_secs = 60                     # 30 to 600, as on the board
+```
+
+With `https://`, a host name or a non-loopback address the host refuses to
+start. As on the board, it reports only while registered, which on the host
+means `[registration_mock]` reports success; without that section nothing
+is ever sent, and the host says so at start. The reports and their schedule
+are the board's (`asterism-plugin-statpost`), the time comes from the
+host's clock, and keyed reports come from the simulated radio's receiver
+(`[radio]`). The log has one line per report sent and its HTTP status.
 
 ### Simulated radio (host only, tests)
 
