@@ -95,8 +95,17 @@ documented `#test` key; every single-bit change to a packet is refused; the
 limits above; that speech never reaches a linked node; and that the radio driver
 sends no command that transmits.
 
-On an E290 (2026-12-21): the radio starts, reports no error and measures a noise
-floor of -107 dBm, with the node registered and the screen on.
+On an E290 with its screen on (2026-12-21), with a MeshCore companion node
+(firmware 1.14.0) in the same house sending on a `#name` channel:
 
-**Not tested yet:** receiving a real message, a real ElevenLabs reply, and the
-CPU load and memory with speech playing.
+- its advert was received and ignored, and both of its two channel messages
+  were received, decoded and read out;
+- ElevenLabs answered in 0.7 and 0.9 s with 5.5 and 7.2 s of speech; a client
+  heard the first of it 2.2 s after the sender was asked to send, with no gaps,
+  and a person heard it in Pocket Shack;
+- no 20 ms tick was late (worst 1.5 ms), and internal RAM peaked at 217 KiB used
+  (114 KiB free). The speech thread had 8 KB of its 12 KB stack to spare.
+
+**Not tested yet:** `Public` and private channels over the air, a message relayed
+by a repeater, a weak signal, the beeps when ElevenLabs fails, and hours of
+running on a busy mesh.
