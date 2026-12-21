@@ -122,8 +122,8 @@ the wires fanned out and separated. T568B colors are in the table above.
 | A7 | DC volts on brown/white while joined through 1 kΩ | the volts equal the mA through the resistor | |
 | A8 | FUNCTION MENU 16 at HAND, squelch open (steady noise). AC volts, blue to brown, at low, normal and full volume | audio, if the forum reports are right | |
 | A9 | DC volts, blue to brown, same setting | about 3.3 V reported | |
-| A10 | Menu 16 at MAIN, a plug with bare leads in the speaker jack: DC volts from **each** contact to brown, one at a time | about half the supply on both means neither is ground | |
-| A11 | AC volts between the two speaker contacts, normal volume | audio | |
+| A10, only if A8 finds no audio | Menu 16 at MAIN, a plug with bare leads in the speaker jack: DC volts from **each** contact to brown, one at a time | about half the supply on both means neither is ground | |
+| A11, only if A8 finds no audio | AC volts between the two speaker contacts, normal volume | audio | |
 
 ### B. Baofeng, nothing transmits
 
@@ -142,9 +142,7 @@ plug fully home: a half-inserted plug can transmit.
 | B4 | Same: 3.5 mm sleeve to the antenna connector's shell | **not** 0 Ω | |
 | B5 | Dummy load on, battery on, lowest power, radio on, PTT not pressed. DC volts, black on the 2.5 mm sleeve, red on the 3.5 mm sleeve | about 3 to 5 V | |
 | B6 | Same, red on the 3.5 mm ring | unknown | |
-| B7 | Same, red on the 3.5 mm tip | 0, 3.3 or 5 V | |
-| B8 | Same, red on the 2.5 mm ring | unknown | |
-| B9 | Hold SK2 to open the squelch. Start at low volume. AC volts, 2.5 mm tip to sleeve, at low, normal and full volume; then DC volts | audio, up to about 4 V; DC near 0 | |
+| B7 | Hold SK2 to open the squelch. Start at low volume. AC volts, 2.5 mm tip to sleeve, at low, normal and full volume; then DC volts | audio, up to about 4 V; DC near 0 | |
 
 ### C. Transmits: dummy load, lowest power, licensee keying
 
@@ -161,6 +159,45 @@ more than about 5 seconds, on a frequency you may use, after listening.
 | C6 | DC volts, green to blue/white while keyed | MIC bias | |
 
 Afterwards, restore the menu settings you changed.
+
+## Provisional design
+
+One interface for both radios, with one cable each. The hole-by-hole build and
+its schematic are in
+[`hardware/radio-interface/page/build.js`](../hardware/radio-interface/page/build.js);
+`node hardware/radio-interface/check_build.js` checks the breadboard layout
+against the schematic and that only the optocoupler and transformers cross the
+isolation. Resistor values may change after the measurements.
+
+| Function | Choice | Why |
+|---|---|---|
+| Board | ESP32-S3-DevKitC-1 N16R8 | the memory the generic build needs; every signal is on one header |
+| Codec | SGTL5000 (Teensy 4 Audio Shield) | line in and out, 8 kHz, 3.3 V, stocked at $9.80; needs a new driver |
+| Audio isolation | a 600:600 Ω transformer each way | attenuated on both sides, with a trimmer for each level |
+| PTT isolation | HCPL-817 optocoupler | joins the radio's PTT contact to its ground |
+| PTT watchdog | heartbeat charge pump and a separate enable pin | see below |
+
+| GPIO | Signal |
+|---|---|
+| 4, 5, 6 | I2S master clock (8.192 MHz), bit clock, frame clock |
+| 7, 15 | I2S data to and from the codec |
+| 16, 17 | I2C SDA, SCL |
+| 10 | PTT enable, high to transmit |
+| 11 | PTT heartbeat |
+
+**Watchdog.** GPIO11 must keep toggling (every 20 ms audio tick) while GPIO10
+is high. A capacitor blocks a pin that is stuck high, stuck low or floating. In
+a simulation of the nominal circuit and of capacitor, transistor-gain and
+supply extremes, PTT released 0.05 to 0.25 s after the heartbeat stopped. The
+firmware must toggle GPIO11 from the audio loop itself, never from a hardware
+timer or PWM, which would keep running after a crash. Two limits:
+
+- A pin that goes high and stays there still passes one pulse of up to about
+  0.25 s, if the enable pin is also high.
+- It does not limit a transmission while the firmware is healthy. The
+  firmware's timeout timer and the radio's own do that. This differs from the
+  200 s one-shot described in
+  [#35](https://github.com/pid1/asterism/issues/35).
 
 ## Off-the-shelf interfaces
 
