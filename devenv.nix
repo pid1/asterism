@@ -96,6 +96,7 @@ in
       cd "${root}/firmware"
       cargo clippy --workspace --exclude asterism-magtag -- -D warnings
       cargo clippy -p asterism-e290 --features display -- -D warnings
+      cargo clippy -p asterism-e290 --features display,mesh -- -D warnings
       # Test only: the codec timing hook (issue #19).
       cargo clippy -p asterism-e290 --features codec-bench -- -D warnings
       # A build with no auth plugin (AUTH-00 on hardware, #8).

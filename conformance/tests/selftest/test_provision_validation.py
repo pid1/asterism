@@ -199,3 +199,42 @@ def test_statpost_is_a_bool_and_off_by_default(provision):
     assert provision.KEYS["statpost"] == ("statpost", "u8", False)
     assert provision.validate({**BASE, "statpost": "true"}) == []
     assert provision.validate({**BASE, "statpost": "maybe"}) == ["statpost must be true or false"]
+
+
+MESH = {"mesh": "true", "mesh_channel": "#test", "tts_key": "sk_00000000example0000"}
+CLUB = {"mesh_channel": "club", "mesh_key": "izOH6cXN6mrJ5e26oRXNcg=="}
+
+
+# The same rules as asterism-device-config's mesh.rs.
+@pytest.mark.parametrize(("change", "setting"), [
+    ({}, None),
+    ({"mesh_channel": "public"}, None),
+    (CLUB, None),
+    ({**CLUB, "mesh_key": "8b3387e9c5cdea6ac9e5edbaa115cd72"}, None),
+    ({"mesh_radio": "869.618, 62.5, 8, 8"}, None),
+    ({"mesh": "false", "mesh_channel": "", "tts_key": ""}, None),
+    ({"mesh_channel": ""}, "mesh_channel"),
+    ({"mesh_channel": "#"}, "mesh_channel"),
+    ({"mesh_channel": "x" * 32}, "mesh_channel"),
+    ({"mesh_channel": "club"}, "mesh_key"),
+    ({**CLUB, "mesh_key": "0" * 32}, "mesh_key"),
+    ({**CLUB, "mesh_key": "8b33"}, "mesh_key"),
+    ({"mesh_key": CLUB["mesh_key"]}, "mesh_key"),
+    ({"mesh_radio": "910.525"}, "mesh_radio"),
+    ({"mesh_radio": "433,62.5,7,5"}, "mesh_radio"),
+    ({"mesh_radio": "910.525,100,7,5"}, "mesh_radio"),
+    ({"tts_key": ""}, "tts_key"),
+    ({"tts_voice": "../x"}, "tts_voice"),
+])
+def test_mesh(provision, change, setting):
+    errs = provision.validate({**BASE, **MESH, **change})
+    if setting is None:
+        assert errs == []
+    else:
+        assert len(errs) == 1 and errs[0].startswith(setting), errs
+        assert change.get("mesh_key", "x" * 40) not in errs[0]
+
+
+def test_mesh_is_off_by_default_and_its_keys_are_secrets(provision):
+    assert provision.KEYS["mesh_key"][2] and provision.KEYS["tts_key"][2]
+    assert "mesh" in provision.BOOL_KEYS

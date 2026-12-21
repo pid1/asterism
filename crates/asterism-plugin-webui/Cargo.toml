@@ -9,6 +9,10 @@ rust-version = "1.80"
 categories = ["embedded", "no-std", "web-programming::http-server"]
 keywords = ["allstarlink", "ham-radio", "no-std", "web-ui"]
 
+[features]
+# The mesh listener's settings, for boards that can have one.
+mesh = ["asterism-device-config/mesh"]
+
 [dependencies]
 asterism-core = { path = "../asterism-core" }
 asterism-device-config = { path = "../asterism-device-config" }

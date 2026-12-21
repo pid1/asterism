@@ -274,6 +274,8 @@ def print_status(s: dict[str, Any]) -> None:
         print(f"note: not taking new links: {s['maintenance'] or 'maintenance'}")
     if s["config_problems"]:
         print(f"note: {s['config_problems']} setting(s) not in use; see the web UI")
+    if s.get("mesh"):
+        print(f"mesh: {s['mesh']}")
     if s["restart_needed"]:
         print("note: saved settings apply after `nodectl restart`")
     if s["default_password"]:
@@ -337,7 +339,7 @@ def do_set(node: Node, pairs: list[str]) -> dict[str, Any]:
         name = name.strip()
         if not eq or not name:
             raise Fail(f"write settings as name=value, not {name!r}", 2)
-        if re.search(r"pass|secret", name):
+        if re.search(r"pass|secret|_key$", name):
             raise Fail(f"{name} is a secret: the person sets it in the web UI or with "
                        "`provision`, never on a command line", 2)
         if name in settings and text == "":

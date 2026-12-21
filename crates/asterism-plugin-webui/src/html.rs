@@ -5,7 +5,7 @@ use alloc::string::String;
 use core::fmt::Write as _;
 
 use crate::accounts::{Accounts, SecretStatus, Slot};
-use crate::settings::{Field, Kind, Problem, SecretState, Section, Settings, FIELDS};
+use crate::settings::{Field, Kind, Problem, SecretState, Section, Settings};
 use crate::status::{Link, LinkKind, Registration, StatusView};
 use crate::update::{UpdatePhase, UpdateStatus};
 
@@ -313,6 +313,11 @@ The node started without part of its configuration (an account or a node list it
         esc(out, m);
         out.push_str("</dd>");
     }
+    if let Some(m) = &v.mesh {
+        out.push_str("<dt>Mesh messages</dt><dd>");
+        esc(out, m);
+        out.push_str("</dd>");
+    }
     out.push_str("</dl></section>");
 
     out.push_str(
@@ -504,10 +509,13 @@ A wrong Wi-Fi setting takes the node off the network, and then only <code>provis
 <form method=\"post\" action=\"/settings\">");
         hidden_csrf(out, csrf);
         for section in Section::ALL {
+            if section == Section::Mesh && !s.has_mesh() {
+                continue;
+            }
             out.push_str("<fieldset><legend>");
             out.push_str(section.title());
             out.push_str("</legend>");
-            for f in FIELDS.iter().filter(|f| f.section == section) {
+            for f in s.fields().filter(|f| f.section == section) {
                 field_html(out, f, s, updates_unlocked);
             }
             out.push_str("</fieldset>");

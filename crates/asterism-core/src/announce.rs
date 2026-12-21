@@ -16,12 +16,15 @@
 //! | A node link goes down | [`Announcement::Disconnected`] | [`Target::Local`] |
 //! | A link we placed fails to come up | [`Announcement::Failed`] | [`Target::Local`] |
 //! | A link command cannot start (node not found, lookup timed out) | [`Announcement::Failed`] | the leg that sent it |
+//! | The platform has speech to play (a mesh message) | [`Announcement::Audio`] | [`Target::Here`] |
 //!
 //! Who hears it depends on [`Audience`]: with [`Audience::Local`] (the
 //! default) a command's result goes to the leg that sent the command and a
 //! link change to the clients and local legs on this node, never to a
 //! linked node; with [`Audience::All`] every transceive leg we send audio to
 //! hears every announcement, as a traditional ASL3 node plays telemetry.
+//! [`Target::Here`] ignores the setting: it never reaches a linked node, which
+//! may be on the air.
 //!
 //! When: an announcement starts only after every leg has been unkeyed for
 //! [`AnnounceConfig::quiet_ms`] and stops at once (the rest is dropped) if
@@ -38,6 +41,7 @@
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use crate::jitter::FRAME_SAMPLES;
@@ -138,6 +142,12 @@ pub enum Announcement {
         /// The node we tried to link to.
         node: String,
     },
+    /// Speech the platform supplies, 8 kHz μ-law. Played as it is: the
+    /// [`Voice`] is not asked.
+    Audio {
+        /// The samples.
+        ulaw: Arc<[u8]>,
+    },
 }
 
 /// Turns an [`Announcement`] into 8 kHz μ-law audio, 20 ms at a time.
@@ -167,6 +177,10 @@ pub enum Target {
     Requester(LegId),
     /// A link change: the clients and local legs on this node.
     Local,
+    /// The clients and local legs on this node, whatever [`Audience`] says:
+    /// for words that came from somewhere else and must not go out on a
+    /// linked node's transmitter.
+    Here,
 }
 
 /// Announcement counters.
@@ -208,6 +222,8 @@ pub struct Announcer {
     /// Legs hearing the announcement now; empty when idle.
     targets: Vec<LegId>,
     playing: bool,
+    /// The [`Announcement::Audio`] being played, and the next sample.
+    audio: Option<(Arc<[u8]>, usize)>,
     frames: u32,
     /// Last time a leg was keyed or an announcement ended.
     last_busy_ms: Option<u64>,
@@ -240,6 +256,7 @@ impl Announcer {
             queue: VecDeque::new(),
             targets: Vec::new(),
             playing: false,
+            audio: None,
             frames: 0,
             last_busy_ms: None,
             bucket_ms: None,
@@ -312,9 +329,26 @@ impl Announcer {
 
     fn stop(&mut self, now_ms: u64) {
         self.playing = false;
+        self.audio = None;
         self.frames = 0;
         self.targets.clear();
         self.last_busy_ms = Some(now_ms);
+    }
+
+    /// The next frame of what is playing: supplied audio, or the voice.
+    fn next_frame(&mut self, out: &mut [u8; FRAME_SAMPLES]) -> bool {
+        let Some((audio, at)) = &mut self.audio else {
+            return self.voice.next_frame(out);
+        };
+        let left = audio.get(*at..).unwrap_or(&[]);
+        if left.is_empty() {
+            return false;
+        }
+        let n = left.len().min(FRAME_SAMPLES);
+        out[..n].copy_from_slice(&left[..n]);
+        out[n..].fill(crate::ulaw::encode(0));
+        *at += n;
+        true
     }
 
     /// Runs one 20 ms bridge frame. `busy` is true when any leg is keyed;
@@ -345,7 +379,7 @@ impl Announcer {
             self.stats.stale += 1;
         }
         if self.playing {
-            if self.frames >= self.config.max_frames || !self.voice.next_frame(out) {
+            if self.frames >= self.config.max_frames || !self.next_frame(out) {
                 self.stats.finished += 1;
                 self.stop(now_ms);
                 return false;
@@ -377,8 +411,11 @@ impl Announcer {
         self.playing = true;
         self.frames = 0;
         self.stats.started += 1;
-        self.voice.start(&q.what);
-        if !self.voice.next_frame(out) {
+        match q.what {
+            Announcement::Audio { ulaw } => self.audio = Some((ulaw, 0)),
+            what => self.voice.start(&what),
+        }
+        if !self.next_frame(out) {
             self.stats.finished += 1;
             self.stop(now_ms);
             return false;
@@ -425,6 +462,33 @@ mod tests {
                 started: 0,
             }),
         )
+    }
+
+    #[test]
+    fn supplied_audio_is_played_as_it_is_and_padded() {
+        let mut a = announcer(3);
+        let ulaw: Arc<[u8]> = (0..400u32).map(|i| i as u8 | 1).collect();
+        a.enqueue(0, Announcement::Audio { ulaw: ulaw.clone() }, Target::Here);
+        a.enqueue(0, connected(), Target::Local);
+        let mut got = Vec::new();
+        let mut out = [0u8; FRAME_SAMPLES];
+        while a.step(
+            0,
+            false,
+            |t, _| {
+                assert_eq!(t, Target::Here);
+                vec![LegId(1)]
+            },
+            &mut out,
+        ) {
+            got.extend_from_slice(&out);
+        }
+        assert_eq!(got.len(), 480);
+        assert_eq!(got[..400], ulaw[..]);
+        assert!(got[400..].iter().all(|b| *b == crate::ulaw::encode(0)));
+        // The next one is the voice's again.
+        assert!(a.step(2_000, false, |_, _| vec![LegId(1)], &mut out));
+        assert_eq!(out, [0x42; FRAME_SAMPLES]);
     }
 
     fn connected() -> Announcement {

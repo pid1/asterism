@@ -82,8 +82,8 @@ jobs:
       fail-fast: false
       matrix:
         # One entry per firmware/asterism-<board> crate, plus the E290 with
-        # its (off by default) e-ink display.
-        board: [e290, generic, nanit, magtag, "e290 --features display", "generic --features no-auth"]
+        # its (off by default) e-ink display and mesh listener.
+        board: [e290, generic, nanit, magtag, "e290 --features display,mesh", "generic --features no-auth"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

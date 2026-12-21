@@ -117,6 +117,7 @@ impl Backend for FirmwareBackend {
             lan_address: self.feed.ip().map(|ip| ip.to_string()),
             port_mapping: self.feed.port_mapping(),
             usb_console: self.feed.usb_console(),
+            mesh: self.feed.mesh(),
             iax_port: self.iax_port,
             maintenance: asterism_platform_esp32::maintenance::current()
                 .map(|a| a.describe().to_string()),
@@ -523,7 +524,12 @@ pub fn start(
     board: &'static str,
     ota: Option<Ota>,
 ) -> anyhow::Result<Option<WebUiServer>> {
-    let stored = load(nvs)?;
+    #[cfg_attr(not(feature = "mesh"), allow(unused_mut))]
+    let mut stored = load(nvs)?;
+    #[cfg(feature = "mesh")]
+    if running.has_mesh() {
+        stored.settings = stored.settings.with_mesh();
+    }
     if !stored.enabled {
         info!("webui: off (webui = false); turn it on with provision");
         return Ok(None);

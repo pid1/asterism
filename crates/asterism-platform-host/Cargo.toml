@@ -34,7 +34,7 @@ asterism-plugin-statpost = { path = "../asterism-plugin-statpost" }
 asterism-plugin-announce = { path = "../asterism-plugin-announce", optional = true }
 asterism-plugin-codec-adpcm = { path = "../asterism-plugin-codec-adpcm", optional = true }
 asterism-plugin-codec-gsm = { path = "../asterism-plugin-codec-gsm", optional = true }
-asterism-plugin-webui = { path = "../asterism-plugin-webui" }
+asterism-plugin-webui = { path = "../asterism-plugin-webui", features = ["mesh"] }
 asterism-plugin-ota = { path = "../asterism-plugin-ota" }
 asterism-device-config = { path = "../asterism-device-config" }
 asterism-radio = { path = "../asterism-radio" }

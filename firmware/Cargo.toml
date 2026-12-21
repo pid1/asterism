@@ -45,6 +45,10 @@ asterism-plugin-statpost = { path = "../crates/asterism-plugin-statpost" }
 asterism-plugin-webui = { path = "../crates/asterism-plugin-webui" }
 asterism-txqueue = { path = "../crates/asterism-txqueue" }
 asterism-portmap = { path = "../crates/asterism-portmap" }
+asterism-mesh-text = { path = "../crates/asterism-mesh-text" }
+asterism-plugin-mesh-meshcore = { path = "../crates/asterism-plugin-mesh-meshcore" }
+asterism-plugin-tts-elevenlabs = { path = "../crates/asterism-plugin-tts-elevenlabs" }
+asterism-sx1262-rx = { path = "../crates/asterism-sx1262-rx" }
 
 [profile.release]
 opt-level = "s" # the image as a whole: the MagTag's 4 MB flash has 1.94 MiB app slots

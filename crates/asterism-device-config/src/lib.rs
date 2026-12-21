@@ -20,7 +20,8 @@
 //! | `cl<N>_cmd` | u8 | 1 if it may run DTMF commands; default 0 |
 //! | `test_user`, `test_secret`, `test_may_cmd` | string, string, u8 | The single test client of earlier provisioning; still read, as one more account |
 //!
-//! The startup link's keys are in [`StartupLink`].
+//! The startup link's keys are in [`StartupLink`], the mesh listener's in
+//! `mesh` (with the `mesh` feature).
 //!
 //! ## Unusable settings fail closed, one item at a time
 //!
@@ -58,6 +59,8 @@ use asterism_plugin_auth_asl_node::{AslNodeAuth, AslNodeConfig, OwnPublicIp};
 use asterism_plugin_auth_asl_public::AslPublicAuth;
 use asterism_plugin_auth_iaxclient::{ClientEntry, CommandPolicy, ConfigError, IaxClientAuth};
 
+#[cfg(feature = "mesh")]
+pub mod mesh;
 mod startup;
 pub use startup::{StartupLink, StartupLinkProblem};
 
@@ -87,6 +90,18 @@ pub mod key {
     pub const STARTUP_LINK: &str = "startup_link";
     /// `startup_link_mode`.
     pub const STARTUP_MODE: &str = "startup_mode";
+    /// `mesh`: the mesh listener is on (u8).
+    pub const MESH: &str = "mesh";
+    /// `mesh_channel`.
+    pub const MESH_CHANNEL: &str = "mesh_chan";
+    /// `mesh_key`.
+    pub const MESH_KEY: &str = "mesh_key";
+    /// `mesh_radio`.
+    pub const MESH_RADIO: &str = "mesh_radio";
+    /// `tts_key`.
+    pub const TTS_KEY: &str = "tts_key";
+    /// `tts_voice`.
+    pub const TTS_VOICE: &str = "tts_voice";
     /// Earlier single test client: username.
     pub const LEGACY_TEST_USER: &str = "test_user";
     /// Earlier single test client: secret.

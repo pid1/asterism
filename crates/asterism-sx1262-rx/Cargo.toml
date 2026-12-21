@@ -1,0 +1,12 @@
+[package]
+name = "asterism-sx1262-rx"
+version.workspace = true
+description = "Asterism: Semtech SX1262 LoRa receiver driver that cannot transmit, over a small bus trait"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.80"
+categories = ["hardware-support", "no-std", "embedded"]
+keywords = ["sx1262", "lora", "no-std"]
+
+[dependencies]
