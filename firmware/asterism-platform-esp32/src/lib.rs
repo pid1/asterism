@@ -14,6 +14,8 @@
 //! - **statpost** (core 0, low priority): status reports to the
 //!   AllStarLink stats service, only when the `statpost` setting is on
 //!   ([`statpost`]);
+//! - **mesh-rx** and **mesh-say**: the mesh listener ([`mesh`]), only with
+//!   the `mesh` feature and setting;
 //! - **asl-dns** (core 0, low priority): AllStarLink DNS node lookups (TXT
 //!   over UDP) for inbound node links and DTMF link commands
 //!   ([`lookup`]);
@@ -31,6 +33,8 @@ pub mod events;
 pub mod https;
 pub mod lookup;
 pub mod maintenance;
+#[cfg(feature = "mesh")]
+pub mod mesh;
 pub mod node;
 #[cfg(feature = "port-mapping")]
 pub mod portmap;
@@ -113,6 +117,9 @@ pub struct Extras {
     /// announcements for local legs (connect, disconnect) both arrive this
     /// way. The receiver should drain it promptly; full means dropped.
     pub speaker: Option<std::sync::mpsc::SyncSender<asterism_core::jitter::Pcm>>,
+    /// A LoRa radio for the mesh listener.
+    #[cfg(feature = "mesh")]
+    pub lora: Option<mesh::Port>,
 }
 
 /// The port mapping thread's shared status (nothing without the feature).
@@ -122,9 +129,18 @@ type PortMapShared = portmap::Shared;
 #[derive(Clone)]
 struct PortMapShared;
 
+/// The mesh listener's shared status (nothing without the feature).
+#[cfg(feature = "mesh")]
+type MeshShared = mesh::Shared;
+#[cfg(not(feature = "mesh"))]
+#[derive(Clone)]
+struct MeshShared;
+
 /// The running node, serviced by the caller's task.
 pub struct Running {
     usb: Arc<Mutex<Option<String>>>,
+    mesh: Option<MeshShared>,
+    has_mesh: bool,
     port_mapping: Option<PortMapShared>,
     log: Receiver<LogMsg>,
     stats: Arc<Mutex<NodeStats>>,
@@ -141,6 +157,7 @@ pub struct Running {
 #[derive(Clone)]
 pub struct StatusFeed {
     usb: Arc<Mutex<Option<String>>>,
+    mesh: Option<MeshShared>,
     port_mapping: Option<PortMapShared>,
     stats: Arc<Mutex<NodeStats>>,
     registration: Option<registration::Shared>,
@@ -185,6 +202,21 @@ impl StatusFeed {
         }
     }
 
+    /// The mesh listener, in words; `None` when it is off (or not built in).
+    pub fn mesh(&self) -> Option<String> {
+        #[cfg(feature = "mesh")]
+        {
+            self.mesh
+                .as_ref()
+                .and_then(|s| s.lock().ok().map(|s| s.to_string()))
+        }
+        #[cfg(not(feature = "mesh"))]
+        {
+            let _ = &self.mesh;
+            None
+        }
+    }
+
     /// The USB console port's state in words (ESP32-S3 boards), for
     /// `status.json`: whether a host polls it and whether console output
     /// is being taken.
@@ -221,6 +253,28 @@ fn start_port_mapping(
         let _ = net;
         warn!("port mapping: `port_mapping` is on but this build has no port mapping (feature `port-mapping`)");
         None
+    }
+}
+
+/// Starts the mesh listener when the `mesh` setting is on and the board has
+/// a radio for it.
+#[cfg(feature = "mesh")]
+fn start_mesh(
+    cfg: &DeviceConfig,
+    port: Option<mesh::Port>,
+    inputs: mesh::Inputs,
+) -> Option<MeshShared> {
+    if let Some(p) = cfg.mesh_problem {
+        warn!("mesh: off: {p}; fix it in the web UI or with `provision`");
+        return Some(mesh::off(p.to_string()));
+    }
+    let (mesh, port) = (cfg.mesh.clone()?, port?);
+    match mesh::spawn_threads(mesh, port, inputs) {
+        Ok(s) => Some(s),
+        Err(e) => {
+            warn!("mesh: not started: {e:#}");
+            Some(mesh::off(format!("{e:#}")))
+        }
     }
 }
 
@@ -399,6 +453,8 @@ impl Running {
         let (announcer, announce_line) = announce::setup(cfg);
         info!("{announce_line}");
         let (control, commands) = control::LinkControl::new();
+        // Without the mesh listener nothing is ever sent here.
+        let (speech_tx, speech) = sync_channel(1);
         let net = Arc::new(registration::NetSignal::new(
             station.connected_ip().is_some(),
         ));
@@ -422,12 +478,14 @@ impl Running {
             },
             command_policy,
             config_problems: cfg.access.problems.len() as u32
-                + u32::from(cfg.startup_problem.is_some()),
+                + u32::from(cfg.startup_problem.is_some())
+                + u32::from(cfg!(feature = "mesh") && cfg.mesh_problem.is_some()),
             startup_link: cfg.startup_link.clone(),
             own_public: own_public.clone(),
             announcer,
             speaker: extras.speaker,
             commands,
+            speech,
             net: net.clone(),
         })?;
 
@@ -451,6 +509,26 @@ impl Running {
             }
         };
         let port_mapping = start_port_mapping(cfg, &net);
+        #[cfg(feature = "mesh")]
+        let (has_mesh, mesh) = (
+            extras.lora.is_some(),
+            start_mesh(
+                cfg,
+                extras.lora,
+                mesh::Inputs {
+                    stats: stats.clone(),
+                    clock: clock.clone(),
+                    net: net.clone(),
+                    speech: speech_tx,
+                    announce: cfg.announce,
+                },
+            ),
+        );
+        #[cfg(not(feature = "mesh"))]
+        let (has_mesh, mesh) = {
+            drop::<std::sync::mpsc::SyncSender<Arc<[u8]>>>(speech_tx);
+            (false, None)
+        };
         start_statpost(
             cfg,
             &node_number,
@@ -464,6 +542,8 @@ impl Running {
         let ip = Arc::new(Mutex::new(station.connected_ip()));
         Ok(Running {
             usb: Arc::new(Mutex::new(None)),
+            mesh,
+            has_mesh,
             port_mapping,
             log: log_rx,
             stats,
@@ -481,10 +561,16 @@ impl Running {
         self.control.clone()
     }
 
+    /// Whether this board has a mesh listener (on or off).
+    pub fn has_mesh(&self) -> bool {
+        self.has_mesh
+    }
+
     /// Handles for a status display.
     pub fn status_feed(&self) -> StatusFeed {
         StatusFeed {
             usb: self.usb.clone(),
+            mesh: self.mesh.clone(),
             port_mapping: self.port_mapping.clone(),
             stats: self.stats.clone(),
             registration: self.registration.clone(),

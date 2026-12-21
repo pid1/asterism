@@ -28,9 +28,15 @@ pub struct Reply {
 }
 
 fn connection(timeout: Duration) -> anyhow::Result<EspHttpConnection> {
+    connection_with(timeout, None)
+}
+
+fn connection_with(timeout: Duration, buffer: Option<usize>) -> anyhow::Result<EspHttpConnection> {
     Ok(EspHttpConnection::new(&Configuration {
         crt_bundle_attach: Some(esp_idf_svc::sys::esp_crt_bundle_attach),
         timeout: Some(timeout),
+        buffer_size: buffer,
+        buffer_size_tx: buffer,
         ..Default::default()
     })?)
 }
@@ -98,6 +104,28 @@ pub fn post_json(
         ],
     )
     .map_err(|e| anyhow!("request failed: {e}"))?;
+    conn.write_all(body)?;
+    read_reply(&mut conn, max_body, end)
+}
+
+/// POST `body` to `url` with these headers. They may hold a key, so neither
+/// they nor the body are ever in an error. The larger buffer is for services
+/// that answer with long header lines.
+#[cfg(feature = "mesh")]
+pub fn post(
+    url: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+    deadline: Duration,
+    max_body: usize,
+) -> anyhow::Result<Reply> {
+    let end = Instant::now() + deadline;
+    let mut conn = connection_with(deadline, Some(2048))?;
+    let len = body.len().to_string();
+    let mut all = vec![("user-agent", "asterism"), ("content-length", len.as_str())];
+    all.extend_from_slice(headers);
+    conn.initiate_request(Method::Post, url, &all)
+        .map_err(|e| anyhow!("request failed: {e}"))?;
     conn.write_all(body)?;
     read_reply(&mut conn, max_body, end)
 }

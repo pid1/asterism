@@ -16,6 +16,7 @@ use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use asterism_core::announce::{Announcement, Target};
 use asterism_core::jitter::Pcm;
 use asterism_core::lookup::{LookupResult, NodeLookup};
 use asterism_core::node::{CAUSE_NO_AUTHORITY, Q850_NOT_SUBSCRIBED};
@@ -140,6 +141,8 @@ pub struct NodeSetup {
     pub speaker: Option<SyncSender<Pcm>>,
     /// Link commands from the web UI ([`crate::control`]).
     pub commands: Receiver<Command>,
+    /// Speech to play to this node's own clients (the mesh listener).
+    pub speech: Receiver<Arc<[u8]>>,
     /// Tells when the network is back.
     pub net: Arc<crate::registration::NetSignal>,
 }
@@ -334,6 +337,8 @@ struct Runner {
     command_policy: CommandPolicy,
     own_public: Arc<OwnPublicIp>,
     commands: Receiver<Command>,
+    /// Speech to play ([`NodeSetup::speech`]).
+    speech: Receiver<Arc<[u8]>>,
     /// The web UI's command in progress: its digits and where its answer
     /// goes. A lookup can take a few seconds.
     answering: Option<(String, SyncSender<Answer>)>,
@@ -356,6 +361,15 @@ impl Runner {
         self.node
             .run_command(now_ms, CONTROL_LEG, c.command, &mut out);
         self.sender.flush();
+    }
+
+    /// Queues waiting speech as an announcement for this node's own clients
+    /// and speaker, never a linked node.
+    fn poll_speech(&mut self, now_ms: u64) {
+        if let Ok(ulaw) = self.speech.try_recv() {
+            self.node
+                .announce(now_ms, Announcement::Audio { ulaw }, Target::Here);
+        }
     }
 
     fn say(&mut self, line: String) {
@@ -707,6 +721,7 @@ fn run(setup: NodeSetup, socket: Arc<UdpSocket>, sender: Sender) -> io::Result<(
         command_policy: setup.command_policy,
         own_public: setup.own_public,
         commands: setup.commands,
+        speech: setup.speech,
         answering: None,
         activity: asterism_plugin_statpost::Activity::new(),
     };
@@ -766,6 +781,7 @@ fn run(setup: NodeSetup, socket: Arc<UdpSocket>, sender: Sender) -> io::Result<(
                 u32::try_from(r.node.active_calls()).unwrap_or(u32::MAX)
             });
             r.poll_commands(now_ms);
+            r.poll_speech(now_ms);
             r.drain_events();
             if r.lookup.take_done() > 0 || !r.pending_node_auth.is_empty() {
                 r.retry_node_auth(now_ms);

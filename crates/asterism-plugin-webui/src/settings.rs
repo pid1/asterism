@@ -88,17 +88,21 @@ pub enum Section {
     Links,
     /// Audio announcements.
     Announcements,
+    /// The mesh listener and its voice; only on a board that has one
+    /// ([`Settings::has_mesh`]).
+    Mesh,
     /// Board and web UI.
     Device,
 }
 
 impl Section {
     /// Every section, in page order.
-    pub const ALL: [Section; 5] = [
+    pub const ALL: [Section; 6] = [
         Section::WiFi,
         Section::Node,
         Section::Links,
         Section::Announcements,
+        Section::Mesh,
         Section::Device,
     ];
 
@@ -109,6 +113,7 @@ impl Section {
             Section::Node => "Node",
             Section::Links => "Links",
             Section::Announcements => "Announcements",
+            Section::Mesh => "Mesh messages",
             Section::Device => "Device",
         }
     }
@@ -190,6 +195,18 @@ pub const FIELDS: &[Field] = &[
         "Spoken (or tones and CW) status for *70 and link changes."),
     field!("announce_mode", "announce_mode", Kind::Choice(&["local", "all"]), false, Announcements, "Who hears them",
         "Local: only clients on this node. All: every link too. Empty: local."),
+    field!("mesh", "mesh", Kind::Flag { default: false }, false, Mesh, "Read mesh messages aloud",
+        "Listen to one MeshCore channel on the LoRa radio (it never transmits) and read its messages to the clients on this node. Linked nodes never hear them. The text of each message is sent to ElevenLabs, on your account."),
+    field!("mesh_channel", "mesh_chan", Kind::Text, false, Mesh, "MeshCore channel",
+        "Public, a #name channel, or the name of a private channel. Anyone can write on Public and #name channels, under any name."),
+    field!("mesh_key", "mesh_key", Kind::Secret, false, Mesh, "Channel key",
+        "Private channels only: the key as the MeshCore app shows it, in hex or base64."),
+    field!("mesh_radio", "mesh_radio", Kind::Text, false, Mesh, "Radio settings",
+        "MHz, kHz, spreading factor, coding rate. Empty: 910.525,62.5,7,5, MeshCore's preset for the USA and Canada."),
+    field!("tts_key", "tts_key", Kind::Secret, false, Mesh, "ElevenLabs API key",
+        "From your ElevenLabs account; it needs only the Text to Speech permission."),
+    field!("tts_voice", "tts_voice", Kind::Text, false, Mesh, "ElevenLabs voice ID",
+        "Empty: Bill, one of their standard voices."),
     field!("echo_test", "echo_test", Kind::Flag { default: false }, false, Device, "Echo test leg",
         "Testing only: a single caller hears itself 1 s after it stops talking."),
     field!("status_led_gpio", "status_led_gpio", Kind::Gpio, false, Device, "Status LED GPIO",
@@ -235,6 +252,7 @@ pub enum Value {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Settings {
     values: BTreeMap<&'static str, Value>,
+    mesh: bool,
 }
 
 /// One NVS write.
@@ -291,6 +309,26 @@ impl Settings {
     /// No settings stored.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Says that this board has a mesh listener: its settings are shown,
+    /// exported and accepted.
+    pub fn with_mesh(mut self) -> Self {
+        self.mesh = true;
+        self
+    }
+
+    /// Whether this board has a mesh listener.
+    pub fn has_mesh(&self) -> bool {
+        self.mesh
+    }
+
+    /// The settings this board has.
+    pub fn fields(&self) -> impl Iterator<Item = &'static Field> {
+        let mesh = self.mesh;
+        FIELDS
+            .iter()
+            .filter(move |f| mesh || f.section != Section::Mesh)
     }
 
     /// Records a stored value (used by the platform when loading).
@@ -398,6 +436,16 @@ pub fn statpost_interval(v: &str) -> Option<u32> {
     asterism_plugin_statpost::parse_interval(v)
 }
 
+/// A device-config problem as a sentence.
+fn sentence(p: &dyn core::fmt::Display) -> String {
+    let s = p.to_string();
+    let mut c = s.chars();
+    let mut out: String = c.next().into_iter().flat_map(char::to_uppercase).collect();
+    out.push_str(c.as_str());
+    out.push('.');
+    out
+}
+
 /// Checks a whole set of settings, as the firmware will at boot. Problems
 /// name fields, never values.
 pub fn validate(s: &Settings) -> Vec<Problem> {
@@ -495,6 +543,18 @@ pub fn validate(s: &Settings) -> Vec<Problem> {
             ));
         }
     }
+    if s.has_mesh() && s.flag("mesh") {
+        let set = |n| s.secret(n) == SecretState::Set;
+        if let Err(p) = asterism_device_config::mesh::check_visible(
+            s.text("mesh_channel"),
+            set("mesh_key"),
+            s.text("mesh_radio"),
+            set("tts_key"),
+            s.text("tts_voice"),
+        ) {
+            out.push(problem(p.setting(), &sentence(&p)));
+        }
+    }
     if let Some(d) = s.text("dns_domain") {
         if !asterism_plugin_lookup_asl_dns::valid_domain(d) {
             out.push(problem("dns_domain", "The DNS zone is not a DNS name."));
@@ -555,7 +615,7 @@ pub fn from_form(current: &Settings, form: &Form) -> Result<Update, Rejected> {
     let mut next = current.clone();
     let mut problems = Vec::new();
     let mut secret_writes = Vec::new();
-    for f in FIELDS {
+    for f in current.fields() {
         let raw = form.get(f.name).unwrap_or("");
         match f.kind {
             Kind::Text => {
@@ -647,6 +707,9 @@ fn secret_problem(name: &'static str, v: &str) -> Option<Problem> {
     if v.len() > MAX_TEXT {
         return Some(problem(name, "Too long."));
     }
+    if let Err(p) = asterism_device_config::mesh::check_secret(name, v) {
+        return Some(problem(name, &sentence(&p)));
+    }
     if name == "wifi_pass" && !(8..=64).contains(&v.len()) {
         return Some(problem(name, "The passphrase must be 8 to 64 characters."));
     }
@@ -661,7 +724,7 @@ pub fn export(s: &Settings) -> String {
     json::write_string(&mut out, EXPORT_FORMAT);
     out.push_str(",\n  \"version\": 1,\n  \"settings\": {");
     let mut first = true;
-    for f in FIELDS {
+    for f in s.fields() {
         let value = match (f.kind, s.get(f.name)) {
             (Kind::Secret, _) => continue,
             (Kind::AutoUpdate, Some(Value::Flag(b))) => Some(if *b {
@@ -716,15 +779,21 @@ pub fn import(current: &Settings, text: &str) -> Result<Update, Vec<Problem>> {
     let Some(json::Value::Obj(members)) = get("settings") else {
         return Err(bad("The file has no settings."));
     };
-    let mut next = Settings::new();
-    for f in FIELDS.iter().filter(|f| f.kind == Kind::Secret) {
+    let mut next = Settings {
+        mesh: current.mesh,
+        ..Settings::new()
+    };
+    for f in FIELDS
+        .iter()
+        .filter(|f| f.kind == Kind::Secret || !current.fields().any(|c| c.name == f.name))
+    {
         if let Some(v) = current.get(f.name) {
             next.set(f.name, v.clone());
         }
     }
     let mut problems = Vec::new();
     for (name, v) in members {
-        let Some(f) = field(name) else {
+        let Some(f) = field(name).filter(|f| current.fields().any(|c| c.name == f.name)) else {
             problems.push(problem(
                 "",
                 "The file has a setting this firmware does not know.",
@@ -866,6 +935,37 @@ mod tests {
             matches!(&u.writes[0], Write::Str("node_password", v) if v == "example-node-password")
         );
         assert!(!format!("{:?}", u.writes).contains("example-node-password"));
+    }
+
+    #[test]
+    fn mesh_settings_only_where_there_is_a_radio() {
+        let mut f = base_form();
+        f.extend([("mesh", "on"), ("mesh_channel", "#test")]);
+        // Not on this board: ignored, not shown, not importable.
+        let u = from_form(&example(), &form(&f)).unwrap();
+        assert!(u.writes.is_empty(), "{:?}", u.writes);
+        assert!(!export(&example()).contains("mesh"));
+        let json = export(&example().with_mesh());
+        assert!(json.contains("\"mesh\": false") && import(&example(), &json).is_err());
+
+        let board = example().with_mesh();
+        let e = from_form(&board, &form(&f)).unwrap_err();
+        assert_eq!(e.problems.len(), 1);
+        assert_eq!(e.problems[0].field, "tts_key");
+        assert_eq!(e.problems[0].message, "No ElevenLabs API key.");
+        f.push(("tts_key", "sk_00000000example0000"));
+        let u = from_form(&board, &form(&f)).unwrap();
+        assert!(u.writes.contains(&Write::U8("mesh", 1)));
+        assert!(u.writes.contains(&Write::Str("mesh_chan", "#test".into())));
+        assert!(u.next.has_mesh());
+        let json = export(&u.next);
+        assert!(json.contains("\"mesh\": true") && !json.contains("sk_"));
+        assert!(import(&u.next, &json).unwrap().writes.is_empty());
+
+        f.push(("mesh_key", "not a key"));
+        let e = from_form(&board, &form(&f)).unwrap_err();
+        assert!(e.problems.iter().any(|p| p.field == "mesh_key"));
+        assert!(e.problems.iter().all(|p| !p.message.contains("not a key")));
     }
 
     #[test]

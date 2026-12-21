@@ -24,7 +24,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-KEYS = ["wifi_ssid", "wifi_pass", "node_password", "test_client_secret", "web_admin_password"]
+KEYS = ["wifi_ssid", "wifi_pass", "node_password", "test_client_secret", "web_admin_password", "mesh_key", "tts_key"]
 MIN_LEN = 6
 
 

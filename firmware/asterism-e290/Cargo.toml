@@ -34,6 +34,9 @@ codec-adpcm = ["asterism-platform-esp32/codec-adpcm"]
 codec-gsm = ["asterism-platform-esp32/codec-gsm"]
 # Router port mapping, used only when the `port_mapping` setting is on.
 port-mapping = ["asterism-platform-esp32/port-mapping"]
+# The mesh listener on the board's SX1262 LoRa radio (receive only; issue
+# #40), used only when the `mesh` setting is on. Not in default builds.
+mesh = ["asterism-platform-esp32/mesh", "dep:asterism-sx1262-rx"]
 # Test only: time the GSM 06.10 codec at boot and log the CPU cost per
 # 20 ms frame (issue #19; docs/plugins.md, "codec-gsm").
 codec-bench = ["asterism-platform-esp32/codec-bench"]
@@ -46,6 +49,7 @@ asterism-plugin-ota-esp32.workspace = true
 asterism-plugin-webui-esp32.workspace = true
 asterism-plugin-display-e290 = { workspace = true, optional = true }
 asterism-plugin-display-status = { workspace = true, optional = true }
+asterism-sx1262-rx = { workspace = true, optional = true }
 log.workspace = true
 anyhow.workspace = true
 

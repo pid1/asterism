@@ -9,6 +9,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
+name = "aes"
+version = "0.9.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fc0fc36d7440d015b45468ba08a21e80e056ebbd014c611c6298bb7503e04bd1"
+dependencies = [
+ "cipher",
+ "cpubits",
+ "cpufeatures",
+]
+
+[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -77,6 +88,9 @@ dependencies = [
  "asterism-plugin-auth-asl-node",
  "asterism-plugin-auth-asl-public",
  "asterism-plugin-auth-iaxclient",
+ "asterism-plugin-mesh-meshcore",
+ "asterism-plugin-tts-elevenlabs",
+ "asterism-sx1262-rx",
 ]
 
 [[package]]
@@ -90,6 +104,7 @@ dependencies = [
  "asterism-plugin-display-status",
  "asterism-plugin-ota-esp32",
  "asterism-plugin-webui-esp32",
+ "asterism-sx1262-rx",
  "embuild",
  "esp-idf-svc",
  "log",
@@ -131,6 +146,10 @@ name = "asterism-maintenance"
 version = "0.1.0"
 
 [[package]]
+name = "asterism-mesh-text"
+version = "0.1.0"
+
+[[package]]
 name = "asterism-nanit"
 version = "0.1.0"
 dependencies = [
@@ -154,6 +173,7 @@ dependencies = [
  "asterism-core",
  "asterism-device-config",
  "asterism-maintenance",
+ "asterism-mesh-text",
  "asterism-plugin-announce",
  "asterism-plugin-auth-asl-node",
  "asterism-plugin-auth-asl-public",
@@ -161,9 +181,12 @@ dependencies = [
  "asterism-plugin-codec-adpcm",
  "asterism-plugin-codec-gsm",
  "asterism-plugin-lookup-asl-dns",
+ "asterism-plugin-mesh-meshcore",
  "asterism-plugin-reg-asl-http",
  "asterism-plugin-statpost",
+ "asterism-plugin-tts-elevenlabs",
  "asterism-portmap",
+ "asterism-sx1262-rx",
  "asterism-txqueue",
  "esp-idf-hal",
  "esp-idf-svc",
@@ -257,6 +280,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "asterism-plugin-mesh-meshcore"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "hmac",
+ "sha2",
+]
+
+[[package]]
 name = "asterism-plugin-ota"
 version = "0.1.0"
 dependencies = [
@@ -282,6 +314,13 @@ version = "0.1.0"
 
 [[package]]
 name = "asterism-plugin-statpost"
+version = "0.1.0"
+dependencies = [
+ "asterism-core",
+]
+
+[[package]]
+name = "asterism-plugin-tts-elevenlabs"
 version = "0.1.0"
 dependencies = [
  "asterism-core",
@@ -320,6 +359,10 @@ dependencies = [
 
 [[package]]
 name = "asterism-portmap"
+version = "0.1.0"
+
+[[package]]
+name = "asterism-sx1262-rx"
 version = "0.1.0"
 
 [[package]]
@@ -498,6 +541,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cipher"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e8cf2a2c93cd704877c0858356ed03480ff301ee950b43f1cbe4573b088bfa6c"
+dependencies = [
+ "crypto-common",
+ "inout",
+]
+
+[[package]]
 name = "clang-sys"
 version = "1.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -555,6 +608,12 @@ name = "core-foundation-sys"
 version = "0.8.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
+
+[[package]]
+name = "cpubits"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "15b85f9c39137c3a891689859392b1bd49812121d0d61c9caf00d46ed5ce06ae"
 
 [[package]]
 name = "cpufeatures"
@@ -1279,6 +1338,15 @@ checksum = "cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855"
 dependencies = [
  "equivalent",
  "hashbrown",
+]
+
+[[package]]
+name = "inout"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a580c13f0ffc335ef42dd3f6b1a41b726051c5e1656d9a3aa6fddb3c5dfbbf9"
+dependencies = [
+ "hybrid-array",
 ]
 
 [[package]]

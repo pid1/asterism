@@ -13,6 +13,7 @@ use core::fmt;
 
 use asterism_core::announce::Audience;
 use asterism_core::lookup::{parse_node_table, StaticLookup, TableError};
+use asterism_device_config::mesh::{MeshConfig, MeshProblem};
 use asterism_device_config::{AccessConfig, AccessProblem, StartupLink, StartupLinkProblem, Store};
 use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs, NvsDefault};
 use esp_idf_svc::sys::{EspError, ESP_ERR_NVS_NOT_FOUND};
@@ -81,6 +82,11 @@ pub struct DeviceConfig {
     /// `statpost_url` or `statpost_interval` is set but unusable: statpost
     /// stays off (with a warning). Never holds a value.
     pub statpost_problem: Option<&'static str>,
+    /// The mesh listener's settings (`mesh`, off by default), if usable. Only
+    /// a build with the `mesh` feature has one.
+    pub mesh: Option<MeshConfig>,
+    /// `mesh` is on but its settings are unusable: the listener stays off.
+    pub mesh_problem: Option<MeshProblem>,
     /// `announce`: audio announcements on (default true).
     pub announce: bool,
     /// `announce_mode`: who hears them, `local` (default) or `all`.
@@ -113,6 +119,7 @@ impl fmt::Debug for DeviceConfig {
             .field("statpost", &self.statpost)
             .field("statpost_url", &self.statpost_url)
             .field("statpost_interval", &self.statpost_interval)
+            .field("mesh", &self.mesh.is_some())
             .field("announce", &self.announce)
             .field("announce_mode", &self.announce_audience.as_str())
             .finish()
@@ -229,6 +236,10 @@ impl DeviceConfig {
         } else {
             None
         };
+        let (mesh, mesh_problem) = match MeshConfig::read(&NvsStore(&nvs))? {
+            Ok(m) => (m, None),
+            Err(p) => (None, Some(p)),
+        };
         let mode = s("announce_mode")?.filter(|v| !v.is_empty());
         let audience = mode.as_deref().map(Audience::parse);
         Ok(DeviceConfig {
@@ -255,6 +266,8 @@ impl DeviceConfig {
                 .and_then(asterism_plugin_statpost::parse_interval)
                 .unwrap_or(asterism_plugin_statpost::DEFAULT_INTERVAL_SECS),
             statpost_problem,
+            mesh,
+            mesh_problem,
             announce: nvs.get_u8("announce")?.unwrap_or(1) != 0,
             announce_audience: audience.flatten().unwrap_or_default(),
             announce_mode_bad: audience.is_some_and(|a| a.is_none()),

@@ -23,7 +23,7 @@ mod sysinfo;
 use std::time::Duration;
 
 use asterism_platform_esp32::config::DeviceConfig;
-use asterism_platform_esp32::{sys, wifi, Running};
+use asterism_platform_esp32::{sys, wifi, Extras, Running};
 use asterism_plugin_ble_onboard::asterism_ble_onboard::BoardCaps;
 use asterism_plugin_ble_onboard::{Onboard, Setup};
 use asterism_plugin_ota_esp32::{BootCheck, Ota, OtaSetup};
@@ -48,10 +48,13 @@ fn main() -> anyhow::Result<()> {
     asterism_platform_esp32::codec::bench();
 
     let peripherals = Peripherals::take()?;
-    #[cfg(feature = "display")]
-    let parts = board::split(peripherals.pins, peripherals.spi2);
-    #[cfg(not(feature = "display"))]
-    let parts = board::split(peripherals.pins);
+    let parts = board::split(
+        peripherals.pins,
+        #[cfg(feature = "display")]
+        peripherals.spi2,
+        #[cfg(feature = "mesh")]
+        peripherals.spi3,
+    );
     let mut led = PinDriver::output(parts.led)?;
     let button = PinDriver::input(parts.button, Pull::Up)?;
     #[cfg(feature = "display")]
@@ -106,7 +109,12 @@ fn main() -> anyhow::Result<()> {
     };
     sys::log_heap("after Wi-Fi");
 
-    let running = Running::start(&cfg, station)?;
+    let extras = Extras {
+        #[cfg(feature = "mesh")]
+        lora: Some(parts.lora),
+        ..Extras::default()
+    };
+    let running = Running::start_with(&cfg, station, extras)?;
     onboard.attach(running.status_feed());
     sys::log_heap("after node start");
     let ota = Ota::start(OtaSetup {

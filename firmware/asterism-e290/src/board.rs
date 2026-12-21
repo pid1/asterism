@@ -10,6 +10,8 @@
 use esp_idf_svc::hal::gpio::{Gpio21, Gpio45, Pins};
 #[cfg(feature = "display")]
 use esp_idf_svc::hal::spi::SPI2;
+#[cfg(feature = "mesh")]
+use esp_idf_svc::hal::spi::SPI3;
 
 pub const NAME: &str = "Heltec Vision Master E290";
 
@@ -33,10 +35,20 @@ pub struct Parts {
     /// RST 5, BUSY 6; panel power (Vext) on 18.
     #[cfg(feature = "display")]
     pub display: asterism_plugin_display_e290::Pins,
+    /// The SX1262 LoRa radio: SPI on GPIO 9 (clock), 10 (to the radio), 11
+    /// (from it), 8 (CS); RST 12, BUSY 13. DIO1 (14) is not used. As in
+    /// Meshtastic's and MeshCore's variants for the board, its oscillator is
+    /// powered from DIO3 at 1.8 V and DIO2 drives the antenna switch.
+    #[cfg(feature = "mesh")]
+    pub lora: asterism_platform_esp32::mesh::Port,
 }
 
 /// Takes the pins this firmware uses.
-pub fn split(pins: Pins, #[cfg(feature = "display")] spi2: SPI2<'static>) -> Parts {
+pub fn split(
+    pins: Pins,
+    #[cfg(feature = "display")] spi2: SPI2<'static>,
+    #[cfg(feature = "mesh")] spi3: SPI3<'static>,
+) -> Parts {
     Parts {
         led: pins.gpio45,
         button: pins.gpio21,
@@ -50,6 +62,20 @@ pub fn split(pins: Pins, #[cfg(feature = "display")] spi2: SPI2<'static>) -> Par
             rst: pins.gpio5,
             busy: pins.gpio6,
             vext: pins.gpio18,
+        },
+        #[cfg(feature = "mesh")]
+        lora: asterism_platform_esp32::mesh::Port {
+            spi: spi3,
+            sck: pins.gpio9.into(),
+            mosi: pins.gpio10.into(),
+            miso: pins.gpio11.into(),
+            cs: pins.gpio8.into(),
+            rst: pins.gpio12.into(),
+            busy: pins.gpio13.into(),
+            board: asterism_sx1262_rx::Board {
+                tcxo_1v8: true,
+                dio2_switch: true,
+            },
         },
     }
 }
