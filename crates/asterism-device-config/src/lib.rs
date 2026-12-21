@@ -92,6 +92,8 @@ pub mod key {
     pub const STARTUP_MODE: &str = "startup_mode";
     /// `mesh`: the mesh listener is on (u8).
     pub const MESH: &str = "mesh";
+    /// `mesh_network`.
+    pub const MESH_NETWORK: &str = "mesh_net";
     /// `mesh_channel`.
     pub const MESH_CHANNEL: &str = "mesh_chan";
     /// `mesh_key`.

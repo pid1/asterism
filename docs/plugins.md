@@ -19,6 +19,7 @@ build for `wasm32v1-none` too (no CI check covers that).
 | `asterism-plugin-webui` | (none; an HTTP request in, a response out, through its own `Backend` trait) | The LAN web UI without the HTTP server: LAN-only and Host checks, sessions, CSRF, admin password hashing, settings schema, export and import, HTML pages |
 | `asterism-plugin-ota` | (none; bytes in, a verdict out) | Updates without the I/O: the signed manifest, Ed25519 verification, versions, the update session, the post-boot self-test and the auto-update schedule. See [Updates](updates.md) |
 | `asterism-plugin-mesh-meshcore` | (none; a LoRa packet in, a message out) | MeshCore channel messages, receive only. In the E290's firmware with `--features mesh`. See [Mesh messages](mesh.md) |
+| `asterism-plugin-mesh-meshtastic` | (none; a LoRa packet in, a message out) | The same for Meshtastic, written from its documentation only |
 | `asterism-plugin-tts-elevenlabs` | (none; the platform does the HTTPS POST) | ElevenLabs speech as 8 kHz μ-law: the request, the reply and its errors. Used by the mesh listener |
 | `asterism-plugin-id-cw` | (none; a callsign in, 20 ms PCM frames out) | Station ID in CW (20 WPM, 800 Hz, −20 dBFS), used by `asterism-radio`. Not in firmware yet: no board has a radio ([Radio](radio.md#station-identification-and-timeout)) |
 

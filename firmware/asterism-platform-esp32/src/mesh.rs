@@ -1,5 +1,5 @@
 //! The mesh listener (`mesh` feature, issues #40 and #41): receives one
-//! MeshCore channel on the board's SX1262 LoRa radio and reads its messages
+//! MeshCore or Meshtastic channel on the board's SX1262 LoRa radio and reads its messages
 //! to the clients on this node, with speech from ElevenLabs.
 //!
 //! - **mesh-rx** (core 0): polls the radio, decodes, and decides what is
@@ -22,9 +22,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use asterism_core::{ulaw, LegKind};
-use asterism_device_config::mesh::MeshConfig;
-use asterism_mesh_text::{Config, Incoming, Reader, Stats};
-use asterism_plugin_mesh_meshcore::{receive, Channel, Skip, PUBLIC_NAME};
+use asterism_device_config::mesh::{Channel, MeshConfig};
+use asterism_mesh_text::{Config, Message, Reader, Stats};
+use asterism_plugin_mesh_meshcore as meshcore;
+use asterism_plugin_mesh_meshtastic as meshtastic;
 use asterism_plugin_tts_elevenlabs as tts;
 use asterism_sx1262_rx::{Board, Bus, Event, Receiver as Lora, MAX_PACKET};
 use esp_idf_svc::hal::cpu::Core;
@@ -87,6 +88,8 @@ pub struct Status {
     packets: u32,
     damaged: u32,
     text: Stats,
+    /// Senders' names learned (Meshtastic).
+    names: usize,
     nobody: u32,
     /// The last sentence could not be spoken, and why.
     voice: Option<String>,
@@ -119,6 +122,9 @@ impl fmt::Display for Status {
             if n > 0 {
                 write!(f, ", {n} {what}")?;
             }
+        }
+        if self.names > 0 {
+            write!(f, "; names known {}", self.names)?;
         }
         if let Some(v) = &self.voice {
             write!(f, "; voice: {v}")?;
@@ -159,7 +165,7 @@ pub fn spawn_threads(cfg: MeshConfig, port: Port, inputs: Inputs) -> anyhow::Res
         return Ok(off("announcements are off"));
     }
     let shared = Arc::new(Mutex::new(Status {
-        channel: public_name(&cfg.channel),
+        channel: channel_line(&cfg.channel),
         radio: cfg.radio.to_string(),
         problem: Some("starting".into()),
         ..Status::default()
@@ -193,14 +199,34 @@ pub fn spawn_threads(cfg: MeshConfig, port: Port, inputs: Inputs) -> anyhow::Res
     Ok(shared)
 }
 
-/// The channel's name where anyone may read it.
-fn public_name(c: &Channel) -> String {
-    if c.name() == PUBLIC_NAME {
-        "the public channel".into()
-    } else if c.name().starts_with('#') {
-        c.name().into()
-    } else {
-        "a private channel".into()
+/// The channel and its network, for the log and the status page.
+fn channel_line(c: &Channel) -> String {
+    format!("{} ({})", c.public_name(), c.network().name())
+}
+
+/// What a packet turned out to be.
+enum Got {
+    Message(Message),
+    Malformed,
+    Nothing,
+}
+
+/// Reads a packet with the network's own decoder.
+fn decode(raw: &[u8], channel: &Channel, names: &mut meshtastic::Names) -> Got {
+    let (message, malformed) = match channel {
+        Channel::MeshCore(c) => match meshcore::receive(raw, c) {
+            Ok(m) => (Some(m), false),
+            Err(e) => (None, e == meshcore::Skip::Malformed),
+        },
+        Channel::Meshtastic(c) => match meshtastic::receive(raw, c, names) {
+            Ok(m) => (Some(m), false),
+            Err(e) => (None, e == meshtastic::Skip::Malformed),
+        },
+    };
+    match message {
+        Some(m) => Got::Message(m),
+        None if malformed => Got::Malformed,
+        None => Got::Nothing,
     }
 }
 
@@ -223,12 +249,14 @@ fn listen(
     let mut waiting: Option<String> = None;
     let mut failing = false;
     let mut quietest = NoiseFloor::default();
+    let (bw, sf, cr) = cfg.radio.modulation();
+    let mut names = meshtastic::Names::new(meshtastic::preset(bw, sf, cr));
     loop {
         let mut radio = match Lora::start(&mut bus, board, &cfg.radio) {
             Ok(r) => {
                 info!(
-                    "mesh: listening to {} (MeshCore) on {}; receive only",
-                    public_name(&cfg.channel),
+                    "mesh: listening to {} on {}; receive only",
+                    channel_line(&cfg.channel),
                     cfg.radio
                 );
                 update(status, |s| s.problem = None);
@@ -262,19 +290,10 @@ fn listen(
                 Event::Idle => {}
                 Event::Damaged => update(status, |s| s.damaged += 1),
                 Event::Packet(p) => {
-                    let got = receive(&buf[..p.len], &cfg.channel);
-                    if let Ok(m) = &got {
+                    let got = decode(&buf[..p.len], &cfg.channel, &mut names);
+                    if let Got::Message(m) = &got {
                         let unix = clock.lock().ok().and_then(|c| c.unix_secs(now));
-                        let new = reader.offer(
-                            now,
-                            unix,
-                            &Incoming {
-                                id: m.id,
-                                sender: m.sender.as_deref(),
-                                text: &m.text,
-                                sent_at: m.sent_at,
-                            },
-                        );
+                        let new = reader.offer(now, unix, m);
                         info!(
                             "mesh: a channel message, {} characters, {} hops, {} dBm, SNR {} dB{}",
                             m.text.chars().count(),
@@ -288,7 +307,7 @@ fn listen(
                             }
                         );
                     }
-                    let malformed = got == Err(Skip::Malformed);
+                    let malformed = matches!(got, Got::Malformed);
                     update(status, |s| {
                         s.packets += 1;
                         s.damaged += u32::from(malformed);
@@ -313,6 +332,7 @@ fn listen(
             }
             update(status, |s| {
                 s.text = reader.stats();
+                s.names = names.len();
                 s.noise = quietest.last.or(s.noise);
             });
         }

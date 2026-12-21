@@ -48,6 +48,7 @@ dependencies = [
  "asterism-plugin-auth-asl-public",
  "asterism-plugin-auth-iaxclient",
  "asterism-plugin-mesh-meshcore",
+ "asterism-plugin-mesh-meshtastic",
  "asterism-plugin-tts-elevenlabs",
  "asterism-sx1262-rx",
 ]
@@ -191,8 +192,17 @@ name = "asterism-plugin-mesh-meshcore"
 version = "0.1.0"
 dependencies = [
  "aes",
+ "asterism-mesh-text",
  "hmac",
  "sha2",
+]
+
+[[package]]
+name = "asterism-plugin-mesh-meshtastic"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "asterism-mesh-text",
 ]
 
 [[package]]

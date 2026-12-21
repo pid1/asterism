@@ -10,7 +10,7 @@
 //!
 //! - a message seen before (same id) is dropped;
 //! - one sent more than [`Config::max_age_secs`] ago by its own clock is
-//!   dropped, when the node knows the time;
+//!   dropped, when the message says when and the node knows the time;
 //! - at most one is spoken per [`Config::gap_ms`]; [`QUEUE`] wait, the
 //!   oldest giving way, and one that waited [`Config::max_wait_ms`] is
 //!   dropped;
@@ -27,6 +27,8 @@ extern crate alloc;
 
 use alloc::collections::VecDeque;
 use alloc::string::String;
+
+pub mod key;
 
 /// Messages waiting at once.
 pub const QUEUE: usize = 3;
@@ -64,17 +66,20 @@ impl Default for Config {
     }
 }
 
-/// A received message.
-#[derive(Debug, Clone, Copy)]
-pub struct Incoming<'a> {
-    /// The same for every copy of one message.
+/// A channel message, from either network.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+    /// The same for every copy of one message, whatever path it took.
     pub id: u64,
-    /// The sender's name as the message gives it.
-    pub sender: Option<&'a str>,
-    /// The text.
-    pub text: &'a str,
-    /// The sender's clock, Unix seconds.
-    pub sent_at: u32,
+    /// The sender's name, if known. Anyone on the channel can use any name.
+    pub sender: Option<String>,
+    /// What was said.
+    pub text: String,
+    /// The sender's clock, Unix seconds, on a network whose messages carry
+    /// it (MeshCore's do, Meshtastic's do not).
+    pub sent_at: Option<u32>,
+    /// Relays the message came through.
+    pub hops: u8,
 }
 
 /// Counters, for the status page.
@@ -134,7 +139,7 @@ impl Reader {
 
     /// Offers a received message. `unix` is the time now, if known. Returns
     /// whether it was accepted.
-    pub fn offer(&mut self, now_ms: u64, unix: Option<u64>, m: &Incoming<'_>) -> bool {
+    pub fn offer(&mut self, now_ms: u64, unix: Option<u64>, m: &Message) -> bool {
         if self.seen.contains(&m.id) {
             self.stats.repeats += 1;
             return false;
@@ -143,11 +148,12 @@ impl Reader {
             self.seen.pop_front();
         }
         self.seen.push_back(m.id);
-        if unix.is_some_and(|t| t > u64::from(m.sent_at) + u64::from(self.config.max_age_secs)) {
+        let age = unix.zip(m.sent_at).map(|(t, s)| t.saturating_sub(s.into()));
+        if age.is_some_and(|a| a > u64::from(self.config.max_age_secs)) {
             self.stats.old += 1;
             return false;
         }
-        let Some(words) = sentence(m.sender, m.text, self.config.max_chars) else {
+        let Some(words) = sentence(m.sender.as_deref(), &m.text, self.config.max_chars) else {
             self.stats.empty += 1;
             return false;
         };
@@ -273,12 +279,13 @@ mod tests {
     use super::*;
     use alloc::format;
 
-    fn msg(id: u64, text: &str) -> Incoming<'_> {
-        Incoming {
+    fn msg(id: u64, text: &str) -> Message {
+        Message {
             id,
-            sender: Some("KA1ABC"),
-            text,
-            sent_at: 1_000_000,
+            sender: Some("KA1ABC".into()),
+            text: text.into(),
+            sent_at: Some(1_000_000),
+            hops: 0,
         }
     }
 
@@ -317,6 +324,16 @@ mod tests {
         assert!(!r.offer(0, Some(1_000_601), &msg(2, "b")));
         // A sender whose clock is ahead is still read.
         assert!(r.offer(0, Some(900_000), &msg(3, "c")));
+    }
+
+    #[test]
+    fn a_message_without_a_time_is_never_too_old() {
+        let mut r = Reader::new(Config::default(), 0);
+        let m = Message {
+            sent_at: None,
+            ..msg(1, "a")
+        };
+        assert!(r.offer(0, Some(u64::MAX), &m));
     }
 
     #[test]

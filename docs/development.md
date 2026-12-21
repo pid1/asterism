@@ -308,7 +308,7 @@ link `firmware/asterism-plugin-ble-onboard`.
 | `asl-register` | core 1, 4 | HTTPS registration with `register.allstarlink.org`, only with a node password; its replies' `Date` is the board's wall clock, for statpost |
 | `asl-dns` | core 0, 4 | AllStarLink DNS lookups for node links (TXT over UDP) |
 | `port-map` (only with the `port_mapping` setting on) | core 1, 3 | Asks the router for a forward and renews it ([Networking](networking.md#automatic-port-forwarding)) |
-| `mesh-rx`, `mesh-say` (E290 with `--features mesh` and the `mesh` setting on) | core 0, 4 and core 1, 3 | Receive a MeshCore channel; fetch its speech ([Mesh messages](mesh.md)) |
+| `mesh-rx`, `mesh-say` (E290 with `--features mesh` and the `mesh` setting on) | core 0, 4 and core 1, 3 | Receive a MeshCore or Meshtastic channel; fetch its speech ([Mesh messages](mesh.md)) |
 | `statpost` (only with the `statpost` setting on) | core 1, 3 | Status reports to the AllStarLink stats service ([Configuration](configuration.md#status-reports-statpost)), only while registered; reads the node thread's once-a-second snapshot and totals (12 KB stack in PSRAM) |
 | `display` (only with `--features display`) | core 0, 2 | Renders the status screen and drives the e-ink panel over SPI; statuses arrive over a bounded channel, the newest wins |
 | `onboard` (only during a window) | core 0, 3 | Bluetooth LE onboarding: runs the window clock, starts and stops NimBLE, writes applied settings to NVS (6 KB stack in PSRAM; NVS, Bluetooth start, the apply's writes and the restart run on a short-lived `onboard-io` thread with a 6 KB internal stack; Bluetooth stop runs on `onboard`); exits when the window closes. NimBLE's host thread (`nimble_host`, priority 21, 6 KB stack in PSRAM) and the controller task run only while a window is open, pinned to core 0 |
@@ -474,6 +474,7 @@ which rustup installs on first use):
 | `parse_ies` | Any bytes as an IE payload (`IeIter`, `Ie::decode`) | No panic; every decoded IE re-encodes and decodes back to itself; the iterator consumes the payload or reports an error, and `ie::validate` agrees |
 | `dns_wire` | Any bytes as the DNS reply for node 123456 (`asterism-plugin-lookup-asl-dns::wire`) | No panic |
 | `portmap_wire` | Any bytes as a router's PCP or NAT-PMP datagram, SSDP reply, HTTP reply, UPnP device description or URL (`asterism-portmap`) | No panic |
+| `mesh_wire` | Any bytes as a MeshCore or Meshtastic packet, as a message's text and as a channel key (the mesh listener's crates) | No panic; a sentence to speak stays within its limit |
 
 ```sh
 fuzz                    # parse_frame for 60 s

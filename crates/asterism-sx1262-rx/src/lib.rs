@@ -19,6 +19,8 @@
 
 use core::fmt;
 
+/// The "private network" LoRa sync word, which MeshCore uses.
+pub const PRIVATE_NETWORK: u8 = 0x12;
 /// Longest LoRa packet.
 pub const MAX_PACKET: usize = 255;
 
@@ -71,6 +73,7 @@ pub struct Settings {
     bw_code: u8,
     sf: u8,
     cr: u8,
+    sync: u8,
 }
 
 const BANDWIDTHS: [(u32, u8); 10] = [
@@ -113,7 +116,25 @@ impl Settings {
             bw_code,
             sf,
             cr,
+            sync: PRIVATE_NETWORK,
         })
+    }
+
+    /// Listens for this LoRa sync word instead of [`PRIVATE_NETWORK`], in the
+    /// one-byte form mesh projects quote.
+    pub fn with_sync_word(mut self, sync: u8) -> Settings {
+        self.sync = sync;
+        self
+    }
+
+    /// Bandwidth in Hz, spreading factor and coding rate denominator.
+    pub fn modulation(&self) -> (u32, u8, u8) {
+        (self.bw_hz, self.sf, self.cr)
+    }
+
+    /// The chip's two-byte form: each half, then a 4.
+    fn sync_register(&self) -> [u8; 2] {
+        [self.sync & 0xf0 | 0x04, self.sync << 4 | 0x04]
     }
 
     /// Frequency in Hz.
@@ -228,8 +249,7 @@ const GET_RSSI: u8 = 0x15;
 const REG_SYNC_WORD: u16 = 0x0740;
 const REG_RX_GAIN: u16 = 0x08ac;
 const REG_IQ: u16 = 0x0736;
-/// The "private network" LoRa sync word, which MeshCore uses (0x12 in the
-/// SX127x's one-byte form). Also the chip's value after a reset.
+/// The chip's sync word after a reset: [`PRIVATE_NETWORK`].
 const SYNC_PRIVATE: [u8; 2] = [0x14, 0x24];
 
 const IRQ_RX_DONE: u16 = 1 << 1;
@@ -288,13 +308,13 @@ impl<B: Bus> Receiver<B> {
         ])?;
         // Preamble, explicit header, any length, CRC on, normal IQ. A
         // receiver's preamble setting must be at least the sender's;
-        // MeshCore sends 32 symbols up to SF8 and 16 above.
+        // MeshCore sends 32 symbols up to SF8 and 16 above, Meshtastic 16.
         r.command(&[SET_PACKET_PARAMS, 0x00, 32, 0x00, 0xff, 0x01, 0x00])?;
         // Data sheet 15.4: bit 2 set for normal IQ.
         let mut iq = [0u8; 1];
         r.read_register(REG_IQ, &mut iq)?;
         r.write_register(REG_IQ, &[iq[0] | 0x04])?;
-        r.write_register(REG_SYNC_WORD, &SYNC_PRIVATE)?;
+        r.write_register(REG_SYNC_WORD, &s.sync_register())?;
         r.write_register(REG_RX_GAIN, &[0x96])?;
         r.command(&[SET_BUFFER_BASE, 0x00, 0x00])?;
         let [h, l] = IRQS.to_be_bytes();

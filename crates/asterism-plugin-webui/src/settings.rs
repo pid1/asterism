@@ -197,16 +197,19 @@ pub const FIELDS: &[Field] = &[
         "Local: only clients on this node. All: every link too. Empty: local."),
     #[cfg(feature = "mesh")]
     field!("mesh", "mesh", Kind::Flag { default: false }, false, Mesh, "Read mesh messages aloud",
-        "Listen to one MeshCore channel on the LoRa radio (it never transmits) and read its messages to the clients on this node. Linked nodes never hear them. The text of each message is sent to ElevenLabs, on your account."),
+        "Listen to one MeshCore or Meshtastic channel on the LoRa radio (it never transmits) and read its messages to the clients on this node. Linked nodes never hear them. The text of each message is sent to ElevenLabs, on your account."),
     #[cfg(feature = "mesh")]
-    field!("mesh_channel", "mesh_chan", Kind::Text, false, Mesh, "MeshCore channel",
-        "Public, a #name channel, or the name of a private channel. Anyone can write on Public and #name channels, under any name."),
+    field!("mesh_network", "mesh_net", Kind::Choice(&["meshcore", "meshtastic"]), false, Mesh, "Mesh network",
+        "The radio hears one at a time. Empty: meshcore."),
+    #[cfg(feature = "mesh")]
+    field!("mesh_channel", "mesh_chan", Kind::Text, false, Mesh, "Channel",
+        "Public (the network's default channel), a MeshCore #name channel, or the name of a channel you have the key of. Anyone can write on Public and #name channels, under any name."),
     #[cfg(feature = "mesh")]
     field!("mesh_key", "mesh_key", Kind::Secret, false, Mesh, "Channel key",
-        "Private channels only: the key as the MeshCore app shows it, in hex or base64."),
+        "Named channels only: the key as the mesh's app shows it, in hex or base64."),
     #[cfg(feature = "mesh")]
     field!("mesh_radio", "mesh_radio", Kind::Text, false, Mesh, "Radio settings",
-        "MHz, kHz, spreading factor, coding rate. Empty: 910.525,62.5,7,5, MeshCore's preset for the USA and Canada."),
+        "MHz, kHz, spreading factor, coding rate. Empty: what the network uses in the USA and Canada, 910.525,62.5,7,5 for MeshCore and 906.875,250,11,5 (LongFast) for Meshtastic."),
     #[cfg(feature = "mesh")]
     field!("tts_key", "tts_key", Kind::Secret, false, Mesh, "ElevenLabs API key",
         "From your ElevenLabs account; it needs only the Text to Speech permission."),
@@ -555,6 +558,7 @@ pub fn validate(s: &Settings) -> Vec<Problem> {
     if s.has_mesh() && s.flag("mesh") {
         let set = |n| s.secret(n) == SecretState::Set;
         if let Err(p) = asterism_device_config::mesh::check_visible(
+            s.text("mesh_network"),
             s.text("mesh_channel"),
             set("mesh_key"),
             s.text("mesh_radio"),

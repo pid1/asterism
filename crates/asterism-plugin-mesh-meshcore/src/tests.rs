@@ -36,7 +36,7 @@ fn reads_a_public_channel_message() {
     let m = receive(&hex(PUBLIC), &public()).unwrap();
     assert_eq!(m.sender.as_deref(), Some("KA1ABC"));
     assert_eq!(m.text, "Net starts at 8");
-    assert_eq!((m.sent_at, m.hops), (1_766_300_000, 0));
+    assert_eq!((m.sent_at, m.hops), (Some(1_766_300_000), 0));
 }
 
 #[test]

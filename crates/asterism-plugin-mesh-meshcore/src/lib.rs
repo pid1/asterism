@@ -39,6 +39,8 @@ extern crate alloc;
 use alloc::string::String;
 use core::fmt;
 
+use asterism_mesh_text::{key::parse_key, Message};
+
 use aes::cipher::{BlockCipherDecrypt, KeyInit};
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
@@ -137,7 +139,9 @@ impl Channel {
             return Err(ChannelError::NoKey);
         }
         let mut buf = [0u8; 32];
-        let n = parse_key(key, &mut buf).ok_or(ChannelError::BadKey)?;
+        let n = parse_key(key, &mut buf)
+            .filter(|n| matches!(n, 16 | 32))
+            .ok_or(ChannelError::BadKey)?;
         if buf == [0; 32] {
             return Err(ChannelError::ZeroKey);
         }
@@ -161,60 +165,6 @@ impl Channel {
     pub fn name(&self) -> &str {
         &self.name
     }
-}
-
-/// 32 or 64 hex digits, or standard base64 of 16 or 32 bytes.
-fn parse_key(s: &str, out: &mut [u8; 32]) -> Option<usize> {
-    let b = s.as_bytes();
-    if matches!(b.len(), 32 | 64) && b.iter().all(u8::is_ascii_hexdigit) {
-        let digit = |c: u8| (c as char).to_digit(16).unwrap_or(0) as u8;
-        for (o, p) in out.iter_mut().zip(b.chunks_exact(2)) {
-            *o = digit(p[0]) << 4 | digit(p[1]);
-        }
-        return Some(b.len() / 2);
-    }
-    let body = s.trim_end_matches('=');
-    let n = body.len() * 6 / 8;
-    if !matches!(n, 16 | 32) || s.len() - body.len() > 2 {
-        return None;
-    }
-    let (mut acc, mut bits, mut i) = (0u32, 0, 0);
-    for c in body.bytes() {
-        let v = match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => return None,
-        };
-        acc = acc << 6 | u32::from(v);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            *out.get_mut(i)? = (acc >> bits) as u8;
-            i += 1;
-        }
-    }
-    (i == n && acc & ((1 << bits) - 1) == 0).then_some(n)
-}
-
-/// A decrypted channel message.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Message {
-    /// The name in the message, if it has the usual `name: ` form. Anyone on
-    /// the channel can write any name.
-    pub sender: Option<String>,
-    /// What was said.
-    pub text: String,
-    /// The sender's clock, Unix seconds.
-    pub sent_at: u32,
-    /// Identifies the message whatever path it took: the first bytes of the
-    /// packet hash MeshCore itself uses to find repeats.
-    pub id: u64,
-    /// Relays the packet came through (0: heard from the sender itself, or
-    /// a direct route).
-    pub hops: u8,
 }
 
 /// Why a packet gave no message.
@@ -324,7 +274,7 @@ pub fn receive(raw: &[u8], channel: &Channel) -> Result<Message, Skip> {
     Ok(Message {
         sender,
         text: text.into(),
-        sent_at,
+        sent_at: Some(sent_at),
         id: u64::from_be_bytes(id),
         hops: p.hops,
     })
