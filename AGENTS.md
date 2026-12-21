@@ -74,6 +74,7 @@ All commands run inside `devenv shell` (or as `devenv shell -- <command>`).
 | `check-firmware` | `cargo clippy -D warnings` for `firmware/`, with and without the E290's `display` feature, with its `codec-bench` feature, and the MagTag for the ESP32-S2 |
 | `tests` | `cargo test --workspace` (host). `devenv test` runs `check` and `tests` |
 | `conformance` | pytest in `conformance/` |
+| `visqol-setup` | Install the speech scorer for AUD-01 into `target/visqol-venv` (`conformance-suite audio` does it when needed) |
 | `conformance-suite` | Every DUT scenario against a fresh `asterism-host`, the running ASL3 VM (`reference/asl3/up`), the local registration mock, a local statpost receiver and a simulated radio port; unexpected skips fail. CI's `links` job (`.github/workflows/links.yml`, also run weekly against the latest ASL3) |
 | `fuzz [target\|all] [seconds] [libFuzzer options]` | A cargo-fuzz target (`parse_frame` by default, `parse_ies`, `dns_wire`, or `all`) for 60 s by default, on the nightly pinned in `fuzz/rust-toolchain.toml`, from the committed seeds plus the local corpus; a crash fails and leaves the input in `fuzz/artifacts/`. CI's `fuzz` jobs |
 | `deny [checks]` | `cargo deny` (advisories, licenses, sources by default) on all three workspaces with the one `deny.toml`. CI's `deny` job |

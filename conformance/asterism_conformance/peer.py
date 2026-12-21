@@ -237,6 +237,8 @@ class Call:
         # media
         self.rx_format: int | None = None
         self.rx_audio: list[tuple[int, bytes]] = []
+        #: Loop time each entry of rx_audio arrived.
+        self.rx_audio_at: list[float] = []
         self._rx_voice_ref: int | None = None
         self.rx_ts_wraps = 0
         self.rx_dtmf: list[tuple[str, str]] = []  # (kind, digit)
@@ -904,6 +906,7 @@ class Call:
 
     def _rx_voice(self, ts32: int, payload: bytes) -> None:
         self.rx_audio.append((ts32, payload))
+        self.rx_audio_at.append(self.loop.time())
         if self.on_voice is not None:
             self.on_voice(self, payload)
 

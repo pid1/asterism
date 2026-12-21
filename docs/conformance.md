@@ -17,6 +17,7 @@ Details of the peer and every RFC ambiguity are in
 | Statpost scenarios | `conformance-suite statpost` (or `ASTERISM_HOST_BIN=... ASTERISM_ASL3=127.0.0.1:4569 conformance scenarios/test_statpost.py`) | A built `asterism-host` (the receiver and the registration mock start themselves); the ASL3 VM for STP-02 only |
 | Client-account scenarios with a managed DUT | `conformance-suite clients` (or `ASTERISM_HOST_BIN=... conformance scenarios/test_clients.py`) | A built `asterism-host`; no VM (CLI-03, AUTH-01) |
 | Radio scenarios with a simulated radio port | `conformance-suite radio` (or `ASTERISM_HOST_BIN=... conformance scenarios/test_radio.py`) | A built `asterism-host`; no VM, no radio (TOT-01, ID-01, DTM-01) |
+| Audio quality | `conformance-suite audio`, or against a board: `visqol-setup` once, then `ASTERISM_DUT=... ASTERISM_VISQOL_PYTHON=$PWD/target/visqol-venv/bin/python conformance scenarios/test_audio_quality.py` with the variables of the second row | A built `asterism-host`, or a board with a client account; no VM. About 2.5 minutes ([AUD-01](#aud-01-audio-quality)) |
 | Every DUT scenario, as CI runs it | `conformance-suite` | The ASL3 VM running (`reference/asl3/up`) |
 
 Managed-DUT scenarios start their own `asterism-host` as node 1997 on UDP
@@ -38,14 +39,15 @@ with an MD5 client (TOK-02, CLI-01, HAR-CALL-01) and against one with
 `auth = "none"` (TOK-02, AUTH-00), then `test_clients.py` with its own
 `asterism-host`s holding several client accounts (CLI-03, AUTH-01, on
 `ASL3_DUT_PORT` + 4), then `test_webui.py` against an `asterism-host`
-with the web UI on (WEB-01 to WEB-04), and last `test_radio.py` against
+with the web UI on (WEB-01 to WEB-04), then `test_radio.py` against
 `asterism-host`s with a simulated radio port (TOT-01, ID-01, DTM-01, on
-`ASL3_DUT_PORT` + 10 and up; see [below](#radio-scenarios)). Give mode
+`ASL3_DUT_PORT` + 10 and up; see [below](#radio-scenarios)), and last
+`test_audio_quality.py` (AUD-01, on `ASL3_DUT_PORT` + 30). Give mode
 names (`links`, `registration`, `statpost`, `md5`, `none`, `clients`, `webui`,
-`radio`) to run only those; all but `links` and `statpost` run without the VM. Unlike a plain
+`radio`, `audio`) to run only those; all but `links` and `statpost` run without the VM. Unlike a plain
 `conformance` run, a scenario that skips fails it, except AUTH-00 in the MD5
 run and CLI-01 and HAR-CALL-01 in the `auth = "none"` run. Reports, traces and
-pcaps go to `conformance/reports/suite/<links|registration|statpost|md5|none|clients|webui|radio>/` (or
+pcaps go to `conformance/reports/suite/<links|registration|statpost|md5|none|clients|webui|radio|audio>/` (or
 `$SUITE_REPORTS`). It reads the VM's ports from `ASL3_IAX_PORT` and
 `ASL3_DUT_PORT`, so it works with a second VM on other ports.
 
@@ -114,10 +116,10 @@ here. "VM" marks scenarios that need the ASL3 reference peer. Status is
 | STP-01 | Statpost from an idle node, on the simulated clock, to the local receiver while registered with the mock | Reports at start and every 60 s, each the same request ASL3 sent in the same state (`asl3-statpost-1998`, reports 1 to 3: method, path, parameter and header names in order, every value but `node`, `time`, `seqno` and `apprptvers`); none early; a link still connecting is reported 200 ms later as `C<node>` (ASL3's report 8) | | Implemented |
 | STP-02 | Statpost while linked with ASL3's node 1998 | Each link is reported within 2.5 s of coming up as `T1998`, then (after an unlink and a monitor-only link) `R1998`, with the commands run counted as ASL3 counted them (ASL3's reports 4 and 6); an unlink brings no early report: the next, with no links, comes at the 30 s interval | yes | Implemented |
 | STP-03 | Statpost off, and on but unregistered | Nothing is sent in 10 simulated minutes with no `[statpost]`, nor with `[statpost]` and no registration (the log says why); the receiver itself records a request (positive control) | | Implemented |
-| DTM-01 | DTMF over a link and from RF audio | All 16 digits decoded from IAX2 DTMF (a client, both framings, and a node link; never forwarded) and from the simulated radio's receive audio (three levels, twists and timings); none falsely detected in the speech corpus, which is a substitute until a redistributable recorded one is added: synthetic speech (raw and through ADPCM) and codec output rebuilt from the ASL3 capture vectors and checked against ASL3's hashes. RF digits run no command unless `rf_commands` is on | | Implemented (simulated radio; speech corpus substitute) |
+| DTM-01 | DTMF over a link and from RF audio | All 16 digits decoded from IAX2 DTMF (a client, both framings, and a node link; never forwarded) and from the simulated radio's receive audio (three levels, twists and timings); none falsely detected in the speech corpus, which is still a substitute: synthetic speech (raw and through ADPCM) and codec output rebuilt from the ASL3 capture vectors and checked against ASL3's hashes. RF digits run no command unless `rf_commands` is on | | Implemented (simulated radio; speech corpus substitute) |
 | TOT-01 | Time-out timer | With bridge audio held for 250 s, PTT drops at 180 s ± 0.5 s (0.0 s off on the simulated clock), stays down while the audio goes on, rearms when it stops and sends the timeout tone; the next audio keys again; PTT off from the start; a 60 s setting drops at 60 s | | Implemented (simulated radio) |
 | ID-01 | CW ID cadence | Over 25 minutes of overs: an ID within 600 s of every moment of transmit activity and one after the last over (polite, over-traffic and idle IDs all seen), none on an idle channel after that; the ID decodes as the callsign at 20 WPM, 800 Hz, below the voice level; no transmission at all without a callsign | | Implemented (simulated radio) |
-| AUD-01 | Loopback audio quality | Speech and a 1 kHz tone looped through the DUT: μ-law loopback MOS ≥ 3.8 on the host build, SNR and THD on the tone, one-way latency ≤ 250 ms on Ethernet hardware (first targets, to be tuned) | yes | Planned |
+| AUD-01 | Audio quality through the node | Speech and a tone from one client to another: clean, with 40 ms of jitter, with 3 % loss, and to an ADPCM and a GSM listener. MOS-LQO at least 4.4, 4.2, 4.0, 3.1 and 4.0; speech altered at most 1 %, 3 % and 6 % (μ-law cases), at most 4 frames dropped or inserted when clean; median delay at most 250 ms; tone SNR at least 35 dB and THD at most −40 dB. [Details](#aud-01-audio-quality) | | Implemented |
 | WEB-01 | Web UI on a managed `asterism-host` (`[webui]`): status page open, admin pages behind login | Status 200 with the default-password warning; settings redirect to login; gzipped assets; a public DNS name in `Host` refused | | Implemented |
 | WEB-02 | Web UI login, CSRF and secrets | Login refused without its CSRF token and with a wrong password; a settings POST refused without the session's CSRF token or from another Origin; a saved secret shows only as Set and never appears in a response or the export | | Implemented |
 | WEB-03 | Web UI default-password gate | The firmware page refuses updates while the password is the default; after a change the gate opens and the old password no longer logs in | | Implemented |
@@ -160,8 +162,8 @@ take a few seconds and the timings are exact (TOT-01 measures 180.0 s).
 The link part of DTM-01 runs in real time against scripted peers. The DUTs
 use the placeholder callsign N0CALL.
 
-DTM-01's speech part uses a substitute corpus until a redistributable
-recording of speech is added to the repository: synthetic voiced speech
+DTM-01's speech part uses a substitute corpus, not yet the recorded speech
+AUD-01 added: synthetic voiced speech
 (every harmonic of a gliding pitch through gliding formants, with noisy
 consonants), the same through ADPCM, and codec output rebuilt from the
 ASL3 capture vectors (1 000 random GSM frames decoded, random ADPCM codes
@@ -172,6 +174,55 @@ against the FNV-1a hashes ASL3 recorded
 None of this has run on a board: no board has a radio yet ([#33](https://github.com/pid1/asterism/issues/33)),
 and the hardware runner ([#29](https://github.com/pid1/asterism/issues/29))
 will repeat the scenarios on one.
+
+## AUD-01: audio quality
+
+`scenarios/test_audio_quality.py` connects two clients to the DUT. One plays
+the speech in `conformance/corpus/` (four sentences, four speakers, from CMU
+ARCTIC, whose terms allow redistribution) or a 1004 Hz tone; what the other
+receives has been through the talker's jitter buffer, the mixer and the
+listener's codec. It is scored two ways, because neither is enough alone:
+
+- **Dropouts**, by finding where in the sent audio each 10 ms of the received
+  audio came from: speech that matches nothing (concealed, faded or changed)
+  and whole frames dropped or inserted. The jitter buffer moves in 20 ms
+  steps, so one or two of these while it settles are normal.
+- **Distortion and noise**, with [ViSQOL](https://github.com/google/visqol)
+  in speech mode (MOS-LQO, 1 to 5), and SNR and THD on the tone. ViSQOL hardly
+  notices dropouts: with 10 % of the frames silenced it still gave 4.25.
+
+The delay is from sending a sample to receiving the packet that carries it,
+so it includes the network both ways but not the 20 ms a talker needs to fill
+a frame, nor the listener's own buffer.
+
+ViSQOL (Apache-2.0) comes from the Python port `visqol-python`, checked by its
+authors against Google's C++ version. `visqol-setup` installs it with
+hash-pinned packages in a separate environment under `target/`, so the harness
+itself still needs only the standard library. Its scores are for comparing
+runs with each other: untouched 8 kHz speech gets 4.7, not 5, and it rates
+ADPCM (3.49 for the codec alone) below GSM, although ADPCM carries more than
+twice the data. PESQ was not used because of its licence terms.
+
+To change the pinned packages, edit `conformance/visqol/requirements.in` and,
+in that directory, run `uv pip compile requirements.in --python-version 3.13
+--universal --generate-hashes -o requirements.txt`.
+
+Measured 2026-12-21:
+
+| Case | `asterism-host`, 2 runs | E290 over Wi-Fi, 3 runs |
+|---|---|---|
+| Clean: MOS-LQO | 4.73 | 4.73 to 4.74 |
+| Clean: speech altered; frames dropped or inserted | 10 ms of 9.9 s; 1 | 10 ms of 9.9 s; 1 |
+| Clean: median delay | 53 to 62 ms | 55 to 64 ms |
+| 40 ms of jitter: MOS-LQO; median delay | 4.74; 71 to 73 ms | 4.58 to 4.74; 79 to 110 ms |
+| 3 % loss: MOS-LQO; speech altered | 4.50; 270 ms | 4.50 to 4.57; 270 to 290 ms |
+| ADPCM listener: MOS-LQO | 3.45 to 3.49 | 3.45 to 3.49 |
+| GSM listener: MOS-LQO | 4.46 | 4.44 to 4.46 |
+| Tone: SNR, THD (the same as the tone sent) | 39.4 dB, −63.7 dB | 39.4 dB, −63.7 dB |
+
+The delay limit was meant for Ethernet hardware; there is no Ethernet board
+yet ([#26](https://github.com/pid1/asterism/issues/26)), so it was measured
+over Wi-Fi. What a board's own speaker sounds like is not measured here.
 
 ## Registration mock
 

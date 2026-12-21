@@ -49,6 +49,7 @@ in
     ldproxy
     cargo-fuzz
     cargo-deny
+    uv # `visqol-setup` only
     # pytest for conformance/ (see its pyproject.toml), pyserial for the
     # serial monitor.
     (python315.withPackages (ps: [ ps.pytest ps.pytest-asyncio ps.pyserial ]))
@@ -116,7 +117,20 @@ in
       cd "${root}/conformance" && python -m pytest "$@"
     '';
 
-    # conformance-suite [links|registration|statpost|md5|none|clients|webui|radio ...] [-- pytest args]:
+    # visqol-setup: the speech scorer for AUD-01 (docs/conformance.md), in a
+    # virtual environment of its own under target/ with its own Python, from
+    # the hash-pinned conformance/visqol/requirements.txt. conformance-suite
+    # finds it there; a plain `conformance` run takes ASTERISM_VISQOL_PYTHON.
+    visqol-setup.exec = ''
+      set -e
+      venv="${root}/target/visqol-venv"
+      env -u PYTHONPATH uv venv --quiet --clear --managed-python --python 3.13 "$venv"
+      env -u PYTHONPATH uv pip install --quiet --python "$venv/bin/python" --require-hashes \
+        --only-binary :all: -r "${root}/conformance/visqol/requirements.txt"
+      echo "$venv/bin/python"
+    '';
+
+    # conformance-suite [links|registration|statpost|md5|none|clients|webui|radio|audio ...] [-- pytest args]:
     # every DUT scenario against a fresh asterism-host, the running ASL3
     # reference VM (reference/asl3/up) and the local registration mock;
     # unexpected skips fail. What CI's links job runs.
@@ -325,6 +339,7 @@ in
     echo "  check-firmware   clippy -D warnings for firmware/ (needs esp-setup)"
     echo "  tests            cargo test --workspace   (devenv test runs check + tests)"
     echo "  conformance      pytest in conformance/"
+    echo "  visqol-setup     install the speech scorer for AUD-01 (once)"
     echo "  conformance-suite  every DUT scenario vs asterism-host + the ASL3 VM"
     echo "  fuzz             run a fuzz target: parse_frame (default), parse_ies, dns_wire, portmap_wire or all"
     echo "  deny             cargo deny (advisories, licences, sources) on all three workspaces"
