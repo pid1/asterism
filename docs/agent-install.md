@@ -41,11 +41,11 @@ are stored in the board's flash unencrypted. Anyone with physical access to
 the board can read the Wi-Fi passphrase and node password back. Encrypted
 storage is planned for release builds, not available today.
 
-**What exists today.** The steps below build from source. A release workflow
-builds a generic ESP32-S3 image that can be flashed without the Rust
-toolchain ([Release image instead of a build](#release-image-instead-of-a-build)),
-but no release has been published yet; that image has run on an E290, not
-yet on a plain ESP32-S3 dev kit. The E290, generic and Nanit builds also
+**What exists today.** The steps below build from source. Releases
+([latest](https://github.com/pid1/asterism/releases/latest)) carry a
+generic ESP32-S3 image that can be flashed without the Rust toolchain
+([Release image instead of a build](#release-image-instead-of-a-build));
+it has run on an E290, not yet on a plain ESP32-S3 dev kit. The E290, generic and Nanit builds also
 take settings over Bluetooth LE ([profile](ble-onboarding.md)); the MagTag
 has no Bluetooth. That is verified on the E290 built with its screen
 (`--features display`) and the reference client, not yet with the setup
@@ -341,8 +341,8 @@ person wants it gone.
 
 ## Release image instead of a build
 
-Only for a `generic` board, and only once a release has been published at
-https://github.com/pid1/asterism/releases (check; today there is none). This
+Only for a `generic` board, with the files of the latest release at
+https://github.com/pid1/asterism/releases/latest. This
 replaces steps 2, 5, 8 and 9 and needs only Python 3.10 or newer, no Nix. From
 the clone at the release's tag (`git checkout v<version>`):
 

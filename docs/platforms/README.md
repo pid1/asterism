@@ -7,7 +7,7 @@ Anything short of all three is a candidate.
 | Platform | Status | Page |
 |---|---|---|
 | Heltec Vision Master E290 (ESP32-S3R8) | Reference board. Runs as a registered node on real hardware: client calls, bridge, HTTPS registration, outbound node links | [heltec-e290.md](heltec-e290.md) |
-| ESP32-S3, generic (16 MB flash, 8 MB octal PSRAM) | The release build. Builds in CI; verified on E290 hardware (2026-11-30); not yet run on a plain ESP32-S3 dev kit | [esp32-s3-generic.md](esp32-s3-generic.md) |
+| ESP32-S3, generic (16 MB flash, 8 MB octal PSRAM) | The release build. Builds in CI; verified on E290 hardware (0.1.0 release image, 2026-12-21); not yet run on a plain ESP32-S3 dev kit | [esp32-s3-generic.md](esp32-s3-generic.md) |
 | Nanit Light & Sound (ESP32-S3-WROOM-1U) | A night light with a speaker, clock display and lamp. Builds in CI; speaker and lamp verified on one unit (2026-12-11) | [nanit-light-and-sound.md](nanit-light-and-sound.md) |
 | Adafruit MagTag (ESP32-S2-WROVER) | E-ink, four NeoPixels, four buttons and a speaker; the one ESP32-S2 board (one core, 4 MB flash, no Bluetooth). Builds in CI; e-ink, pixels, buttons, registration, a monitor link and net audio on the speaker verified on one unit (2026-12-12) | [adafruit-magtag.md](adafruit-magtag.md) |
 | Host (Linux, macOS) | For CI and the conformance harness, not a deployment target | [Development](../development.md) |

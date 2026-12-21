@@ -30,8 +30,9 @@ version has no radio attached. It works as a small conference bridge that
 clients connect to and that links to other nodes. A later version will
 connect a handheld radio through an audio codec and an isolated PTT.
 
-**Status: early development.** No release has been published yet. Asterism
-is an independent project, not part of or endorsed by AllStarLink, Inc.
+**Status: early development.** The first release,
+[0.1.0](https://github.com/pid1/asterism/releases/tag/v0.1.0), is
+experimental. Asterism is an independent project, not part of or endorsed by AllStarLink, Inc.
 
 ## What it does
 
@@ -58,7 +59,7 @@ The details are in the [documentation](#documentation).
 | Board | What Asterism uses on it | Status |
 |---|---|---|
 | [Heltec Vision Master E290](docs/platforms/heltec-e290.md) (ESP32-S3) | 2.9" e-ink status screen, button for Bluetooth setup | Reference board: most features verified on hardware |
-| [Generic ESP32-S3](docs/platforms/esp32-s3-generic.md) (16 MB flash, 8 MB PSRAM) | Any board with that much memory | The release image; verified on E290 hardware, not yet on a plain dev kit |
+| [Generic ESP32-S3](docs/platforms/esp32-s3-generic.md) (16 MB flash, 8 MB PSRAM) | Any board with that much memory | The [release image](https://github.com/pid1/asterism/releases/latest); verified on E290 hardware, not yet on a plain dev kit |
 | [Nanit Light & Sound](docs/platforms/nanit-light-and-sound.md) (ESP32-S3) | A baby night light: speaker, lamp, clock display | Speaker, lamp, display and links verified on one unit |
 | [Adafruit MagTag](docs/platforms/adafruit-magtag.md) (ESP32-S2) | E-ink screen, four NeoPixels, four buttons, speaker | Speaker, screen, pixels, buttons and links verified on one unit; no Bluetooth |
 

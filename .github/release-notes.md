@@ -1,102 +1,43 @@
-**Experimental.** Asterism is in early development. This release is the
-generic ESP32-S3 firmware built from commit @COMMIT@. The release
-workflow's images were flashed and tested on a Heltec Vision Master E290
-(the same 16 MB flash and 8 MB PSRAM) from an earlier commit: they
-registered and passed the call-token, client and call conformance tests.
-These exact images build in CI and have not been flashed, and the build has
-not been run on a plain ESP32-S3 dev kit. See
-[docs/platforms](https://github.com/pid1/asterism/tree/v@VERSION@/docs/platforms).
+**Experimental.** Asterism is in early development. This release is the generic ESP32-S3 firmware built from commit @COMMIT@. The release workflow's images were flashed and tested on a Heltec Vision Master E290 (the same 16 MB flash and 8 MB PSRAM) from an earlier commit: they registered and passed the call-token, client and call conformance tests. These exact images build in CI and have not been flashed, and the build has not been run on a plain ESP32-S3 dev kit. See [docs/platforms](https://github.com/pid1/asterism/tree/v@VERSION@/docs/platforms).
 
 ## Read before you flash
 
-- **Change the web UI's admin password first.** Once the board is on your
-  network it serves a web UI on port 80, with the admin password `asterism`
-  on every board. Until you change it, anyone on your network can change the
-  node's settings, and firmware updates from the web UI are refused. Open
-  `http://<address>/`, log in and choose a new one under **Password**, or set
-  `web_admin_password` before you provision. `webui = "false"` turns the
-  web UI off.
-- **A board with no settings listens for Bluetooth setup** from power-on
-  until it is set up. With no button configured, the first device in
-  Bluetooth range to pair can write its settings, and someone nearby could
-  read the Wi-Fi passphrase and node password you send. Set the board up
-  over USB if you don't trust everyone in range. Once set up, it listens
-  for 5 minutes after settings are sent over Bluetooth, and otherwise only
-  if you turn that on (`button_gpio`, `ble_boot_window`).
-- **Stored credentials are not encrypted.** Your Wi-Fi passphrase and
-  node password are written to the board's flash in plain form. Anyone with
-  physical access to the board can read them back. Erase the board
-  (`esptool --chip esp32s3 erase-flash`) before giving it away. These images
-  burn no eFuses; flash encryption and encrypted settings are an opt-in,
-  irreversible step you build yourself (`harden`, docs/security.md).
-- **Updates are signed; the images you flash over USB are not checked by
-  the board.** `asterism-esp32s3-generic-ota.bin` is the update package a
-  running board installs over the air (or that you upload): its manifest is
-  signed with the project's release key, and the board refuses packages not
-  signed with the key it was built with. That is an app-level check, not
-  Secure Boot, and no eFuses are burned. There is no flash encryption.
-  Check the SHA-256 sums below
-  and the build provenance (`gh attestation verify <file> --repo
-  pid1/asterism`) before flashing.
-- **No credentials are in the images.** Settings are written to the board
-  after flashing, so the image is the same for everyone. CI checks the images
-  for credentials, and checks that the check works by planting dummy ones.
+- **Change the web UI's admin password first.** Once the board is on your network it serves a web UI on port 80, with the admin password `asterism` on every board. Until you change it, anyone on your network can change the node's settings, and firmware updates from the web UI are refused. Open `http://<address>/`, log in and choose a new one under **Password**, or set `web_admin_password` before you provision. `webui = "false"` turns the web UI off.
+- **A board with no settings listens for Bluetooth setup** from power-on until it is set up. With no button configured, the first device in Bluetooth range to pair can write its settings, and someone nearby could read the Wi-Fi passphrase and node password you send. Set the board up over USB if you don't trust everyone in range. Once set up, it listens for 5 minutes after settings are sent over Bluetooth, and otherwise only if you turn that on (`button_gpio`, `ble_boot_window`).
+- **Stored credentials are not encrypted.** Your Wi-Fi passphrase and node password are written to the board's flash in plain form. Anyone with physical access to the board can read them back. Erase the board (`esptool --chip esp32s3 erase-flash`) before giving it away. These images burn no eFuses; flash encryption and encrypted settings are an opt-in, irreversible step you build yourself (`harden`, docs/security.md).
+- **Updates are signed; the images you flash over USB are not checked by the board.** `asterism-esp32s3-generic-ota.bin` is the update package a running board installs over the air (or that you upload): its manifest is signed with the project's release key, and the board refuses packages not signed with the key it was built with. That is an app-level check, not Secure Boot, and no eFuses are burned. There is no flash encryption. Check the SHA-256 sums below and the build provenance (`gh attestation verify <file> --repo pid1/asterism`) before flashing.
+- **No credentials are in the images.** Settings are written to the board after flashing, so the image is the same for everyone. CI checks the images for credentials, and checks that the check works by planting dummy ones.
 
 ## Supported
 
-- ESP32-S3 boards with **16 MB of flash and 8 MB of octal PSRAM**, for
-  example an ESP32-S3-WROOM-1-N16R8 module or an N16R8 DevKitC-class board.
-- Console and flashing over the ESP32-S3's own USB port (USB Serial/JTAG;
-  the port labelled USB on a DevKitC).
+- ESP32-S3 boards with **16 MB of flash and 8 MB of octal PSRAM**, for example an ESP32-S3-WROOM-1-N16R8 module or an N16R8 DevKitC-class board.
+- Console and flashing over the ESP32-S3's own USB port (USB Serial/JTAG; the port labelled USB on a DevKitC).
 - macOS and Linux for flashing and provisioning (Python 3.10 or newer).
 
 ## Not supported
 
-- Boards with quad (rather than octal) PSRAM, or with no PSRAM. ESP-IDF's
-  startup code stops at boot ("Failed to init external RAM!") and the board
-  restarts, over and over. (From the ESP-IDF source; not tried on a board.)
-- Boards with less than 16 MB of flash. ESP-IDF stops at boot ("Detected
-  size ... smaller than the size in the binary image header") and the board
-  restarts, over and over. (Likewise not tried.)
-- Seeing the console through a USB-to-UART bridge (the port labelled UART on
-  a DevKitC): the firmware's log only appears on the USB port. (Flashing
-  through the UART port should work, as the chip's ROM bootloader listens
-  there too; not tried.)
-- The DevKitC's addressable RGB LED. A plain LED on a free GPIO can be used
-  as a status LED (`status_led_gpio`).
+- Boards with quad (rather than octal) PSRAM, or with no PSRAM. ESP-IDF's startup code stops at boot ("Failed to init external RAM!") and the board restarts, over and over. (From the ESP-IDF source; not tried on a board.)
+- Boards with less than 16 MB of flash. ESP-IDF stops at boot ("Detected size ... smaller than the size in the binary image header") and the board restarts, over and over. (Likewise not tried.)
+- Seeing the console through a USB-to-UART bridge (the port labelled UART on a DevKitC): the firmware's log only appears on the USB port. (Flashing through the UART port should work, as the chip's ROM bootloader listens there too; not tried.)
+- The DevKitC's addressable RGB LED. A plain LED on a free GPIO can be used as a status LED (`status_led_gpio`).
 - The E290 build is not part of the release; build it from source.
 - A radio. This build is a node without one: clients and links only.
 - Bluetooth setup from an iPhone or iPad: Safari has no Web Bluetooth.
-- Secure Boot and flash encryption in these images. Both are opt-in and
-  irreversible, and need a build you make yourself
-  ([Security](https://github.com/pid1/asterism/blob/v@VERSION@/docs/security.md#hardening)).
+- Secure Boot and flash encryption in these images. Both are opt-in and irreversible, and need a build you make yourself ([Security](https://github.com/pid1/asterism/blob/v@VERSION@/docs/security.md#hardening)).
 
 ## Not tested yet
 
-- Bluetooth setup on this build. It is verified on the E290 build with a
-  screen, which pairs with a passkey; this build has no screen and pairs
-  without one. The setup page in Chrome has not been tried either.
-- The web UI, updates and node links on this build. They are the same code
-  as the E290 build, where they are verified.
+- Bluetooth setup on this build. It is verified on the E290 build with a screen, which pairs with a passkey; this build has no screen and pairs without one. The setup page in Chrome has not been tried either.
+- The web UI, updates and node links on this build. They are the same code as the E290 build, where they are verified.
 - Fetching an update from GitHub, by hand or automatically.
 
 ## What it does
 
-Joins Wi-Fi, registers your node with AllStarLink over HTTPS, accepts IAX2
-clients (AllStarLink web-transceiver logins checked with AllStarLink's token
-service, and an optional LAN test client) into a bridge, finds other nodes in
-AllStarLink DNS and links to them on DTMF commands. Auth plugins:
-`asl-public`, `asl-node`, `iaxclient`.
+Joins Wi-Fi, registers your node with AllStarLink over HTTPS, accepts IAX2 clients (AllStarLink web-transceiver logins checked with AllStarLink's token service, and an optional LAN test client) into a bridge, finds other nodes in AllStarLink DNS and links to them on DTMF commands. Auth plugins: `asl-public`, `asl-node`, `iaxclient`.
 
-It is set up over USB or Bluetooth, and has a web UI on your local network
-for status, links, settings and firmware updates. It announces status and
-link changes with tones and CW, or with speech built from your own ASL3
-node's sound files.
+It is set up over USB or Bluetooth, and has a web UI on your local network for status, links, settings and firmware updates. It announces status and link changes with tones and CW, or with speech built from your own ASL3 node's sound files.
 
-Off unless you turn them on: automatic updates (with them off, the board
-never contacts GitHub on its own), port forwarding set up on your router
-(`port_mapping`), and status reports to the AllStarLink stats service
-(`statpost`).
+Off unless you turn them on: automatic updates (with them off, the board never contacts GitHub on its own), port forwarding set up on your router (`port_mapping`), and status reports to the AllStarLink stats service (`statpost`).
 
 ## Files
 
@@ -113,9 +54,7 @@ never contacts GitHub on its own), port forwarding set up on your router
 
 ## Install
 
-No Rust toolchain is needed. In the source of this release (the "Source
-code" archive below, or `git clone --branch v@VERSION@
-https://github.com/pid1/asterism`):
+No Rust toolchain is needed. In the source of this release (the "Source code" archive below, or `git clone --branch v@VERSION@ https://github.com/pid1/asterism`):
 
 ```sh
 python3 -m venv .venv
@@ -127,5 +66,4 @@ cp firmware/secrets.toml.example firmware/secrets.toml && chmod 600 firmware/sec
 .venv/bin/python firmware/tools/monitor.py
 ```
 
-The full steps are in
-[docs/installation.md](https://github.com/pid1/asterism/blob/v@VERSION@/docs/installation.md).
+The full steps are in [docs/installation.md](https://github.com/pid1/asterism/blob/v@VERSION@/docs/installation.md).

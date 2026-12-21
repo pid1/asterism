@@ -1,7 +1,7 @@
 # ESP32-S3, generic
 
-**Status: builds in CI; verified on E290 hardware (2026-11-30); not yet run
-on a plain ESP32-S3 dev kit.** On a Heltec Vision Master E290 (an ESP32-S3R8
+**Status: builds in CI; verified on E290 hardware (0.1.0 release image,
+2026-12-21); not yet run on a plain ESP32-S3 dev kit.** On a Heltec Vision Master E290 (an ESP32-S3R8
 with 16 MB flash, so the hardware this build targets, without using its
 display or radio) it booted, registered, passed TOK-02, CLI-01 and
 HAR-CALL-01, bridged two clients and ran a 5-minute soak with no late ticks
@@ -45,7 +45,7 @@ needed for this board).
 |---|---|
 | Firmware builds (`build-firmware generic`, clippy) | In CI on every pull request |
 | Image holds no credentials | Checked by `build-firmware`, and the check's self-test plants dummy credentials and must catch them |
-| Merged release image, checksums, build provenance | Release workflow (`.github/workflows/release.yml`); no release published yet |
+| Merged release image, checksums, build provenance | Release workflow (`.github/workflows/release.yml`); first release [0.1.0](https://github.com/pid1/asterism/releases/tag/v0.1.0), 2026-12-21 |
 | Boot, Wi-Fi, NVS settings, registration | Verified on E290 hardware, from `flash generic` and from the merged image installed without the toolchain |
 | Client calls, two-client bridge, `*70` | Verified on E290 hardware |
 | Node links | Same code as the E290 build, where they are verified; **not run with this image** |
@@ -163,5 +163,11 @@ written at 0x0 of the same E290 with `espflash write-bin`, then `provision`
 wrote the board's normal settings. The node came up as board "generic
 ESP32-S3 (16 MB flash, 8 MB octal PSRAM)", version 0.1.0, registered, and
 from a Mac on the LAN TOK-02, CLI-01 and HAR-CALL-01 passed (AUTH-00
-skipped, as above). Not yet done: the same from a tagged release's draft,
-which only the maintainer can create.
+skipped, as above).
+
+From the 0.1.0 release, 2026-12-21: the tag run's files, signed with the
+release key (commit 14b48a6), before they were published. All seven files
+matched `SHA256SUMS` and had valid build provenance for the tag. The merged
+image was written to the same E290 and provisioned the same way; it
+registered and passed TOK-02, CLI-01 and HAR-CALL-01 (AUTH-00 skipped, as
+above).

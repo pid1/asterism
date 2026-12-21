@@ -42,9 +42,11 @@ setting below.
 - the Firmware page in a real browser: its requests were driven by a
   script, which is how the check before an upload and the upload were
   tested;
-- the release signing key and the CI release job, which have never run;
+- installing an update signed with the release key: the 0.1.0 package passes
+  the board's checks on a computer (`asterism-ota-tool verify`), and the 0.1.0
+  image, installed over USB, runs on an E290;
 - fetching a release from GitHub ("Fetch and install" and automatic
-  updates): no release has been published yet.
+  updates).
 
 ## The two app slots
 
