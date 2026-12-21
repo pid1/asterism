@@ -44,6 +44,9 @@ IAX2 port, trying PCP, then NAT-PMP, then UPnP IGD.
 - Every forward expires (2 hours) and the board renews it every hour, so a
   board that is unplugged leaves nothing permanent behind. Routers that only
   allow permanent UPnP forwards are reported, not used.
+- On a clean restart (settings saved, an update, *Restart* in the web UI)
+  the board deletes its forward first, waiting at most 2 seconds. After a
+  crash or a power cut, the forward expires by itself.
 - If another device already holds the port, or the router offers only a
   different outside port, the status says the external port is taken:
   forward it by hand.
