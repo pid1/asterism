@@ -1,0 +1,12 @@
+[package]
+name = "asterism-mesh-text"
+version.workspace = true
+description = "Asterism: which received mesh messages are read aloud, and as what words (repeats, age, rate, length, clean-up), without I/O"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.80"
+categories = ["no-std", "embedded"]
+keywords = ["meshcore", "ham-radio", "no-std"]
+
+[dependencies]
