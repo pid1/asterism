@@ -1,9 +1,9 @@
 # Installation
 
 Asterism is in early development. This page covers two ways onto a board:
-flashing a release image with Python alone, or building from source. No
-release has been published yet; the release workflow builds the generic
-ESP32-S3 image, which has been verified on an E290 but not yet on a plain
+flashing a release image with Python alone, or building from source. The
+[latest release](https://github.com/pid1/asterism/releases/latest)
+carries the generic ESP32-S3 image, which has been verified on an E290 but not yet on a plain
 dev kit (see [ESP32-S3, generic](platforms/esp32-s3-generic.md)). Once the firmware is
 on the board, the settings can also go in over Bluetooth instead of USB
 ([Settings over Bluetooth](#settings-over-bluetooth)); flashing itself still
