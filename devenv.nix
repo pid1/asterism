@@ -120,13 +120,13 @@ in
     # visqol-setup: the speech scorer for AUD-01 (docs/conformance.md), in a
     # virtual environment of its own under target/ with its own Python, from
     # the hash-pinned conformance/visqol/requirements.txt. conformance-suite
-    # finds it there; a plain `conformance` run takes ASTERISM_VISQOL_PYTHON.
+    # finds it there (--no-deps: libsvm is left out on purpose, see there); a plain `conformance` run takes ASTERISM_VISQOL_PYTHON.
     visqol-setup.exec = ''
       set -e
       venv="${root}/target/visqol-venv"
       env -u PYTHONPATH uv venv --quiet --clear --managed-python --python 3.13 "$venv"
       env -u PYTHONPATH uv pip install --quiet --python "$venv/bin/python" --require-hashes \
-        --only-binary :all: -r "${root}/conformance/visqol/requirements.txt"
+        --no-deps --only-binary :all: -r "${root}/conformance/visqol/requirements.txt"
       echo "$venv/bin/python"
     '';
 

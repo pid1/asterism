@@ -205,7 +205,9 @@ twice the data. PESQ was not used because of its licence terms.
 
 To change the pinned packages, edit `conformance/visqol/requirements.in` and,
 in that directory, run `uv pip compile requirements.in --python-version 3.13
---universal --generate-hashes -o requirements.txt`.
+--universal --generate-hashes --no-emit-package libsvm-official -o
+requirements.txt`. libsvm is left out: it has no ready-built package for
+Linux, and ViSQOL uses it only in audio mode, not for speech.
 
 Measured 2026-12-21:
 
