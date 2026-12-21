@@ -195,16 +195,22 @@ pub const FIELDS: &[Field] = &[
         "Spoken (or tones and CW) status for *70 and link changes."),
     field!("announce_mode", "announce_mode", Kind::Choice(&["local", "all"]), false, Announcements, "Who hears them",
         "Local: only clients on this node. All: every link too. Empty: local."),
+    #[cfg(feature = "mesh")]
     field!("mesh", "mesh", Kind::Flag { default: false }, false, Mesh, "Read mesh messages aloud",
         "Listen to one MeshCore channel on the LoRa radio (it never transmits) and read its messages to the clients on this node. Linked nodes never hear them. The text of each message is sent to ElevenLabs, on your account."),
+    #[cfg(feature = "mesh")]
     field!("mesh_channel", "mesh_chan", Kind::Text, false, Mesh, "MeshCore channel",
         "Public, a #name channel, or the name of a private channel. Anyone can write on Public and #name channels, under any name."),
+    #[cfg(feature = "mesh")]
     field!("mesh_key", "mesh_key", Kind::Secret, false, Mesh, "Channel key",
         "Private channels only: the key as the MeshCore app shows it, in hex or base64."),
+    #[cfg(feature = "mesh")]
     field!("mesh_radio", "mesh_radio", Kind::Text, false, Mesh, "Radio settings",
         "MHz, kHz, spreading factor, coding rate. Empty: 910.525,62.5,7,5, MeshCore's preset for the USA and Canada."),
+    #[cfg(feature = "mesh")]
     field!("tts_key", "tts_key", Kind::Secret, false, Mesh, "ElevenLabs API key",
         "From your ElevenLabs account; it needs only the Text to Speech permission."),
+    #[cfg(feature = "mesh")]
     field!("tts_voice", "tts_voice", Kind::Text, false, Mesh, "ElevenLabs voice ID",
         "Empty: Bill, one of their standard voices."),
     field!("echo_test", "echo_test", Kind::Flag { default: false }, false, Device, "Echo test leg",
@@ -313,6 +319,7 @@ impl Settings {
 
     /// Says that this board has a mesh listener: its settings are shown,
     /// exported and accepted.
+    #[cfg(feature = "mesh")]
     pub fn with_mesh(mut self) -> Self {
         self.mesh = true;
         self
@@ -437,6 +444,7 @@ pub fn statpost_interval(v: &str) -> Option<u32> {
 }
 
 /// A device-config problem as a sentence.
+#[cfg(feature = "mesh")]
 fn sentence(p: &dyn core::fmt::Display) -> String {
     let s = p.to_string();
     let mut c = s.chars();
@@ -543,6 +551,7 @@ pub fn validate(s: &Settings) -> Vec<Problem> {
             ));
         }
     }
+    #[cfg(feature = "mesh")]
     if s.has_mesh() && s.flag("mesh") {
         let set = |n| s.secret(n) == SecretState::Set;
         if let Err(p) = asterism_device_config::mesh::check_visible(
@@ -707,6 +716,7 @@ fn secret_problem(name: &'static str, v: &str) -> Option<Problem> {
     if v.len() > MAX_TEXT {
         return Some(problem(name, "Too long."));
     }
+    #[cfg(feature = "mesh")]
     if let Err(p) = asterism_device_config::mesh::check_secret(name, v) {
         return Some(problem(name, &sentence(&p)));
     }
@@ -937,6 +947,7 @@ mod tests {
         assert!(!format!("{:?}", u.writes).contains("example-node-password"));
     }
 
+    #[cfg(feature = "mesh")]
     #[test]
     fn mesh_settings_only_where_there_is_a_radio() {
         let mut f = base_form();

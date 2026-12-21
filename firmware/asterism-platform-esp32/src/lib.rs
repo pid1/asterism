@@ -256,6 +256,17 @@ fn start_port_mapping(
     }
 }
 
+/// Unusable mesh settings, for the count of configuration problems.
+fn mesh_problems(cfg: &DeviceConfig) -> u32 {
+    #[cfg(feature = "mesh")]
+    return u32::from(cfg.mesh_problem.is_some());
+    #[cfg(not(feature = "mesh"))]
+    {
+        let _ = cfg;
+        0
+    }
+}
+
 /// Starts the mesh listener when the `mesh` setting is on and the board has
 /// a radio for it.
 #[cfg(feature = "mesh")]
@@ -479,7 +490,7 @@ impl Running {
             command_policy,
             config_problems: cfg.access.problems.len() as u32
                 + u32::from(cfg.startup_problem.is_some())
-                + u32::from(cfg!(feature = "mesh") && cfg.mesh_problem.is_some()),
+                + mesh_problems(cfg),
             startup_link: cfg.startup_link.clone(),
             own_public: own_public.clone(),
             announcer,

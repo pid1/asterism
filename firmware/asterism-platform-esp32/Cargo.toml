@@ -31,7 +31,7 @@ port-mapping = ["dep:asterism-portmap"]
 # The mesh listener (issue #40): MeshCore messages from the board's LoRa radio,
 # read out with speech from ElevenLabs; used only when the `mesh` setting is
 # on. Receive only.
-mesh = ["announce", "dep:asterism-mesh-text", "dep:asterism-plugin-mesh-meshcore", "dep:asterism-plugin-tts-elevenlabs", "dep:asterism-sx1262-rx"]
+mesh = ["announce", "asterism-device-config/mesh", "dep:asterism-mesh-text", "dep:asterism-plugin-mesh-meshcore", "dep:asterism-plugin-tts-elevenlabs", "dep:asterism-sx1262-rx"]
 # Test only: time the GSM 06.10 codec at boot and log its CPU cost per
 # 20 ms frame (docs/plugins.md, "codec-gsm").
 codec-bench = ["dep:asterism-plugin-codec-gsm"]

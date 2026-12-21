@@ -21,7 +21,7 @@
 //! | `test_user`, `test_secret`, `test_may_cmd` | string, string, u8 | The single test client of earlier provisioning; still read, as one more account |
 //!
 //! The startup link's keys are in [`StartupLink`], the mesh listener's in
-//! [`mesh`].
+//! `mesh` (with the `mesh` feature).
 //!
 //! ## Unusable settings fail closed, one item at a time
 //!
@@ -59,6 +59,7 @@ use asterism_plugin_auth_asl_node::{AslNodeAuth, AslNodeConfig, OwnPublicIp};
 use asterism_plugin_auth_asl_public::AslPublicAuth;
 use asterism_plugin_auth_iaxclient::{ClientEntry, CommandPolicy, ConfigError, IaxClientAuth};
 
+#[cfg(feature = "mesh")]
 pub mod mesh;
 mod startup;
 pub use startup::{StartupLink, StartupLinkProblem};

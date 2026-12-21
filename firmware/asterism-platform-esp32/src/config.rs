@@ -13,6 +13,7 @@ use core::fmt;
 
 use asterism_core::announce::Audience;
 use asterism_core::lookup::{parse_node_table, StaticLookup, TableError};
+#[cfg(feature = "mesh")]
 use asterism_device_config::mesh::{MeshConfig, MeshProblem};
 use asterism_device_config::{AccessConfig, AccessProblem, StartupLink, StartupLinkProblem, Store};
 use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs, NvsDefault};
@@ -82,10 +83,11 @@ pub struct DeviceConfig {
     /// `statpost_url` or `statpost_interval` is set but unusable: statpost
     /// stays off (with a warning). Never holds a value.
     pub statpost_problem: Option<&'static str>,
-    /// The mesh listener's settings (`mesh`, off by default), if usable. Only
-    /// a build with the `mesh` feature has one.
+    /// The mesh listener's settings (`mesh`, off by default), if usable.
+    #[cfg(feature = "mesh")]
     pub mesh: Option<MeshConfig>,
     /// `mesh` is on but its settings are unusable: the listener stays off.
+    #[cfg(feature = "mesh")]
     pub mesh_problem: Option<MeshProblem>,
     /// `announce`: audio announcements on (default true).
     pub announce: bool,
@@ -119,7 +121,6 @@ impl fmt::Debug for DeviceConfig {
             .field("statpost", &self.statpost)
             .field("statpost_url", &self.statpost_url)
             .field("statpost_interval", &self.statpost_interval)
-            .field("mesh", &self.mesh.is_some())
             .field("announce", &self.announce)
             .field("announce_mode", &self.announce_audience.as_str())
             .finish()
@@ -236,6 +237,7 @@ impl DeviceConfig {
         } else {
             None
         };
+        #[cfg(feature = "mesh")]
         let (mesh, mesh_problem) = match MeshConfig::read(&NvsStore(&nvs))? {
             Ok(m) => (m, None),
             Err(p) => (None, Some(p)),
@@ -266,7 +268,9 @@ impl DeviceConfig {
                 .and_then(asterism_plugin_statpost::parse_interval)
                 .unwrap_or(asterism_plugin_statpost::DEFAULT_INTERVAL_SECS),
             statpost_problem,
+            #[cfg(feature = "mesh")]
             mesh,
+            #[cfg(feature = "mesh")]
             mesh_problem,
             announce: nvs.get_u8("announce")?.unwrap_or(1) != 0,
             announce_audience: audience.flatten().unwrap_or_default(),

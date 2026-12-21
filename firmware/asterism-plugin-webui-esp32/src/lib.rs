@@ -524,7 +524,9 @@ pub fn start(
     board: &'static str,
     ota: Option<Ota>,
 ) -> anyhow::Result<Option<WebUiServer>> {
+    #[cfg_attr(not(feature = "mesh"), allow(unused_mut))]
     let mut stored = load(nvs)?;
+    #[cfg(feature = "mesh")]
     if running.has_mesh() {
         stored.settings = stored.settings.with_mesh();
     }
