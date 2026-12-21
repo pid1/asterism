@@ -247,14 +247,14 @@
     "screen": {
       "type": "image",
       "src": "assets/screen.png",
-      "alt": "E-ink status screen: call sign N0CALL, node 123456, Registered, and three connected nodes",
+      "alt": "E-ink status screen: call sign N0CALL, node 123456, Registered, three connected nodes and a QR code for the web page",
       "caption": "The status screen, with a sample call and node.",
       "source": "docs/images/display, rendered by the firmware"
     },
     "links": {
       "type": "image",
       "src": "assets/idle.png",
-      "alt": "E-ink status screen: call sign N0CALL, node 123456, Registered, with one node linked",
+      "alt": "E-ink status screen: call sign N0CALL, node 123456, Registered, one node linked and a QR code for the web page",
       "source": "docs/images/display, rendered by the firmware"
     },
     "web": {
