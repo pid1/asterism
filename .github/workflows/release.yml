@@ -297,7 +297,10 @@ jobs:
 
   release:
     name: draft release
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    # A tag run always skips sign-dry-run, and GitHub then skips every job
+    # downstream of it, not only its direct dependents, unless the job's
+    # condition calls a status function. So check the results explicitly.
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref_type == 'tag' && needs.build.result == 'success' && needs.publish.result == 'success' }}
     needs: [build, publish]
     runs-on: ubuntu-latest
     permissions:
