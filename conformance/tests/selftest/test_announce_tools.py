@@ -209,11 +209,13 @@ def test_build_command_and_listening_file(tmp_path, builder):
 
 
 def test_no_voice_audio_is_committed():
-    """Asterism ships no voice audio: no clips or phrase banks in the tree."""
+    """Asterism ships no voice audio: no clips or phrase banks in the tree.
+    The one exception is AUD-01's speech corpus, checked file by file in
+    test_audio.py: recordings whose licence allows redistribution."""
     out = subprocess.run(["git", "ls-files"], cwd=REPO, capture_output=True, text=True, timeout=30)
     if out.returncode != 0:
         pytest.skip("not a git checkout")
     audio = [f for f in out.stdout.splitlines()
              if f.lower().endswith((".ulaw", ".ul", ".gsm", ".pcm", ".wav", ".mp3", ".bin"))
-             and not f.startswith(("fuzz/", "conformance/captures/"))]
+             and not f.startswith(("fuzz/", "conformance/captures/", "conformance/corpus/"))]
     assert audio == [], audio

@@ -102,7 +102,10 @@ def test_scenarios_against_scripted_server(tmp_path, auth_mode):
     # BR-03 is long and opt-in (ASTERISM_BR03=1): it skips here.
     expect["BR-03"] = "skip"
     try:
-        out = subprocess.run([sys.executable, "-m", "pytest", "scenarios", "-q", "-p", "no:cacheprovider"],
+        # Not AUD-01: it needs a DUT that bridges two callers, which the
+        # scripted server does not. test_audio.py tests its measurements.
+        out = subprocess.run([sys.executable, "-m", "pytest", "scenarios", "-q", "-p", "no:cacheprovider",
+                              "--ignore=scenarios/test_audio_quality.py"],
                              cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
     finally:
         _stop(srv)

@@ -184,7 +184,7 @@ The full catalog (every ID, its pass criteria and status) is in
 | TOK-01 | Implemented (`test_links.py`): the DUT links to a scripted node that answers CALLTOKEN from source call 0 or 1, with no duplicate, a late duplicate CALLTOKEN before ACCEPT, or one on the established link; asserted from the DUT's own pcap. Also against ASL3 1998 (VM) |
 | REG-01, REG-02 | Implemented (`test_registration.py`): managed `asterism-host` as node 123456 with `[registration_mock]` pointed at `regmock.py`; REG-02 holds a client call up and PINGs it throughout |
 | CLI-03, AUTH-01 | Implemented (`test_clients.py`): managed `asterism-host` with three made-up client accounts; CLI-01's checks for each (shared in `asterism_conformance/checks.py`), revocation by restart, and the failed-login block |
-| DTM-01, BR-03, TOT-01, ID-01, AUD-01 | Planned |
+| AUD-01 | Implemented (`test_audio_quality.py`): speech and a tone from one client to another through the DUT; dropouts by comparing sent and received audio (`asterism_conformance/audio.py`), MOS-LQO with ViSQOL (`visqol/`, its own environment), delay, SNR and THD |
 
 The self-tests also run every scenario against the scripted server as a stand-in DUT, in both
 `md5` and `none` auth modes. That checks the scenarios themselves, not any real implementation.
