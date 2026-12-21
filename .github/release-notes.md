@@ -9,6 +9,20 @@ not been run on a plain ESP32-S3 dev kit. See
 
 ## Read before you flash
 
+- **Change the web UI's admin password first.** Once the board is on your
+  network it serves a web UI on port 80, with the admin password `asterism`
+  on every board. Until you change it, anyone on your network can change the
+  node's settings, and firmware updates from the web UI are refused. Open
+  `http://<address>/`, log in and choose a new one under **Password**, or set
+  `web_admin_password` before you provision. `webui = "false"` turns the
+  web UI off.
+- **A board with no settings listens for Bluetooth setup** from power-on
+  until it is set up. With no button configured, the first device in
+  Bluetooth range to pair can write its settings, and someone nearby could
+  read the Wi-Fi passphrase and node password you send. Set the board up
+  over USB if you don't trust everyone in range. Once set up, it listens
+  for 5 minutes after settings are sent over Bluetooth, and otherwise only
+  if you turn that on (`button_gpio`, `ble_boot_window`).
 - **Stored credentials are not encrypted.** Your Wi-Fi passphrase and
   node password are written to the board's flash in plain form. Anyone with
   physical access to the board can read them back. Erase the board
@@ -51,10 +65,20 @@ not been run on a plain ESP32-S3 dev kit. See
 - The DevKitC's addressable RGB LED. A plain LED on a free GPIO can be used
   as a status LED (`status_led_gpio`).
 - The E290 build is not part of the release; build it from source.
-- Planned and not in this release: BLE onboarding, the web UI (the page
-  that uploads updates and turns on automatic updates), Secure Boot.
-  Automatic updates are off by default; with them off the board never
-  contacts GitHub on its own.
+- A radio. This build is a node without one: clients and links only.
+- Bluetooth setup from an iPhone or iPad: Safari has no Web Bluetooth.
+- Secure Boot and flash encryption in these images. Both are opt-in and
+  irreversible, and need a build you make yourself
+  ([Security](https://github.com/pid1/asterism/blob/v@VERSION@/docs/security.md#hardening)).
+
+## Not tested yet
+
+- Bluetooth setup on this build. It is verified on the E290 build with a
+  screen, which pairs with a passkey; this build has no screen and pairs
+  without one. The setup page in Chrome has not been tried either.
+- The web UI, updates and node links on this build. They are the same code
+  as the E290 build, where they are verified.
+- Fetching an update from GitHub, by hand or automatically.
 
 ## What it does
 
@@ -63,6 +87,16 @@ clients (AllStarLink web-transceiver logins checked with AllStarLink's token
 service, and an optional LAN test client) into a bridge, finds other nodes in
 AllStarLink DNS and links to them on DTMF commands. Auth plugins:
 `asl-public`, `asl-node`, `iaxclient`.
+
+It is set up over USB or Bluetooth, and has a web UI on your local network
+for status, links, settings and firmware updates. It announces status and
+link changes with tones and CW, or with speech built from your own ASL3
+node's sound files.
+
+Off unless you turn them on: automatic updates (with them off, the board
+never contacts GitHub on its own), port forwarding set up on your router
+(`port_mapping`), and status reports to the AllStarLink stats service
+(`statpost`).
 
 ## Files
 
