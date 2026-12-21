@@ -343,7 +343,7 @@ in
     echo "  conformance      pytest in conformance/"
     echo "  visqol-setup     install the speech scorer for AUD-01 (once)"
     echo "  conformance-suite  every DUT scenario vs asterism-host + the ASL3 VM"
-    echo "  fuzz             run a fuzz target: parse_frame (default), parse_ies, dns_wire, portmap_wire or all"
+    echo "  fuzz             run a fuzz target: parse_frame (default), parse_ies, dns_wire, portmap_wire, mesh_wire or all"
     echo "  deny             cargo deny (advisories, licences, sources) on all three workspaces"
     echo "  esp-setup        install the Xtensa Rust toolchain (once)"
     echo "  build-firmware   build a board's firmware: e290 (default), generic, nanit or magtag"

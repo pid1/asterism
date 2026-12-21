@@ -77,6 +77,27 @@ fn names_are_learned_from_the_channel() {
 }
 
 #[test]
+fn a_private_channel_takes_names_and_nothing_else_from_the_public_one() {
+    let c = Channel::from_settings(
+        "club",
+        "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+        None,
+    )
+    .unwrap();
+    let mut names = Names::new(Some("LongFast"));
+    assert_eq!(
+        receive(&hex(HELLO), &c, &mut names),
+        Err(Skip::OtherChannel)
+    );
+    assert_eq!(receive(&hex(INFO), &c, &mut names), Err(Skip::Name));
+    let m = receive(&hex(PRIVATE), &c, &mut names).unwrap();
+    assert_eq!(m.sender.as_deref(), Some("Zo\u{eb} Node"));
+    // Not without a preset, whose channel would be unknown.
+    let mut none = Names::new(None);
+    assert_eq!(receive(&hex(INFO), &c, &mut none), Err(Skip::OtherChannel));
+}
+
+#[test]
 fn private_channels_and_key_variants() {
     let k = "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20";
     let c = Channel::from_settings("club", k, None).unwrap();

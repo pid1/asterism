@@ -88,6 +88,8 @@ pub struct Status {
     packets: u32,
     damaged: u32,
     text: Stats,
+    /// Senders' names learned (Meshtastic).
+    names: usize,
     nobody: u32,
     /// The last sentence could not be spoken, and why.
     voice: Option<String>,
@@ -120,6 +122,9 @@ impl fmt::Display for Status {
             if n > 0 {
                 write!(f, ", {n} {what}")?;
             }
+        }
+        if self.names > 0 {
+            write!(f, "; names known {}", self.names)?;
         }
         if let Some(v) = &self.voice {
             write!(f, "; voice: {v}")?;
@@ -244,7 +249,8 @@ fn listen(
     let mut waiting: Option<String> = None;
     let mut failing = false;
     let mut quietest = NoiseFloor::default();
-    let mut names = meshtastic::Names::default();
+    let (bw, sf, cr) = cfg.radio.modulation();
+    let mut names = meshtastic::Names::new(meshtastic::preset(bw, sf, cr));
     loop {
         let mut radio = match Lora::start(&mut bus, board, &cfg.radio) {
             Ok(r) => {
@@ -326,6 +332,7 @@ fn listen(
             }
             update(status, |s| {
                 s.text = reader.stats();
+                s.names = names.len();
                 s.noise = quietest.last.or(s.noise);
             });
         }

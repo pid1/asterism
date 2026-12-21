@@ -36,7 +36,9 @@
 //! ## Names
 //!
 //! A text carries only its sender's node number. Nodes broadcast their names
-//! now and then; [`Names`] remembers those heard on the channel.
+//! now and then, on their primary channel, which for most is the default
+//! public one. [`Names`] remembers those heard on the configured channel and
+//! on that public one, from which nothing else is read.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -216,29 +218,42 @@ impl Channel {
 
 /// Names heard, newest last; the oldest gives way.
 #[derive(Debug, Default)]
-pub struct Names(VecDeque<(u32, String)>);
+pub struct Names {
+    known: VecDeque<(u32, String)>,
+    /// The default public channel, where most nodes say their names.
+    public: Option<Channel>,
+}
 
 impl Names {
+    /// None yet, to be learned also from the public channel of `preset`.
+    pub fn new(preset: Option<&str>) -> Names {
+        Names {
+            public: preset.map(|p| Channel::new(p, &DEFAULT_KEY)),
+            ..Names::default()
+        }
+    }
+
     fn get(&self, node: u32) -> Option<&str> {
-        self.0.iter().find(|(n, _)| *n == node).map(|(_, s)| &**s)
+        let hit = self.known.iter().find(|(n, _)| *n == node);
+        hit.map(|(_, s)| &**s)
     }
 
     fn learn(&mut self, node: u32, name: &str) {
-        self.0.retain(|(n, _)| *n != node);
-        if self.0.len() == MAX_NAMES {
-            self.0.pop_front();
+        self.known.retain(|(n, _)| *n != node);
+        if self.known.len() == MAX_NAMES {
+            self.known.pop_front();
         }
-        self.0.push_back((node, name.into()));
+        self.known.push_back((node, name.into()));
     }
 
     /// How many are known.
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.known.len()
     }
 
     /// None known.
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.known.is_empty()
     }
 }
 
@@ -259,6 +274,19 @@ pub enum Skip {
 
 /// Reads one received LoRa packet for `channel`, learning names on the way.
 pub fn receive(raw: &[u8], channel: &Channel, names: &mut Names) -> Result<Message, Skip> {
+    let got = read(raw, channel, names);
+    if got == Err(Skip::OtherChannel) {
+        // Perhaps a name on the public channel. Its texts are not read.
+        if let Some(public) = names.public.clone() {
+            if read(raw, &public, names) == Err(Skip::Name) {
+                return Err(Skip::Name);
+            }
+        }
+    }
+    got
+}
+
+fn read(raw: &[u8], channel: &Channel, names: &mut Names) -> Result<Message, Skip> {
     let (Some(head), Some(cipher)) = (raw.first_chunk::<HEADER>(), raw.get(HEADER..)) else {
         return Err(Skip::Malformed);
     };

@@ -95,7 +95,7 @@
     {
       "id": "mesh",
       "title": "Hear your mesh read aloud",
-      "line": "On the Heltec E290, pick one MeshCore channel and hear its messages in a natural voice. It only listens on LoRa, and linked nodes never hear it.",
+      "line": "On the Heltec E290, pick one MeshCore or Meshtastic channel and hear its messages in a natural voice. It only listens on LoRa, and linked nodes never hear it.",
       "icon": "message-square-text",
       "section": "node",
       "size": "headline",

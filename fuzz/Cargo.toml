@@ -13,6 +13,9 @@ libfuzzer-sys = "0.4"
 asterism-core = { path = "../crates/asterism-core" }
 asterism-plugin-lookup-asl-dns = { path = "../crates/asterism-plugin-lookup-asl-dns" }
 asterism-portmap = { path = "../crates/asterism-portmap" }
+asterism-mesh-text = { path = "../crates/asterism-mesh-text" }
+asterism-plugin-mesh-meshcore = { path = "../crates/asterism-plugin-mesh-meshcore" }
+asterism-plugin-mesh-meshtastic = { path = "../crates/asterism-plugin-mesh-meshtastic" }
 
 # cargo-fuzz's own workspace; the root workspace excludes this directory.
 [workspace]
@@ -42,6 +45,13 @@ bench = false
 [[bin]]
 name = "portmap_wire"
 path = "fuzz_targets/portmap_wire.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mesh_wire"
+path = "fuzz_targets/mesh_wire.rs"
 test = false
 doc = false
 bench = false

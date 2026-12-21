@@ -50,8 +50,8 @@ AllStarLink, Inc.
   for status, links and settings. An AI agent or a script can use it too.
 - **Says whether the internet can reach it**, and can ask your router to open
   its port if you turn that on.
-- **Reads mesh messages aloud** (E290, built with an option): one MeshCore
-  channel, received over LoRa, spoken to the clients on the node. It never
+- **Reads mesh messages aloud** (E290, built with an option): one MeshCore or
+  Meshtastic channel, received over LoRa, spoken to the clients on the node. It never
   transmits ([Mesh messages](docs/mesh.md)).
 - **Updates itself safely:** updates are signed, and a board goes back to
   its old firmware by itself if a new one fails.
@@ -138,7 +138,7 @@ Two things to know before you put a node online:
 | [Configuration](docs/configuration.md) | Every setting, the web UI and node links |
 | [Boards](docs/platforms/) | Each supported board, and the tested-hardware chart |
 | [Announcements](docs/announcements.md) | Tones and CW, or speech from your own ASL3 node's sounds |
-| [Mesh messages](docs/mesh.md) | Hearing a MeshCore channel read aloud on the E290 |
+| [Mesh messages](docs/mesh.md) | Hearing a MeshCore or Meshtastic channel read aloud on the E290 |
 | [Bluetooth LE onboarding](docs/ble-onboarding.md) | Setting up a board from a phone or laptop |
 | [Networking](docs/networking.md) | Port forwarding, NAT and what works without it |
 | [Updates](docs/updates.md) | Signed updates, rollback and your own signing key |
