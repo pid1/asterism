@@ -132,8 +132,9 @@ in
     '';
 
     # conformance-suite [links|registration|statpost|md5|none|clients|webui|radio|audio ...] [-- pytest args]:
-    # every DUT scenario against a fresh asterism-host, the running ASL3
-    # reference VM (reference/asl3/up) and the local registration mock;
+    # every DUT scenario (but BR-03, ten minutes) against a fresh
+    # asterism-host, the running ASL3 reference VM (reference/asl3/up), the
+    # local registration mock and statpost receiver, and a simulated radio;
     # unexpected skips fail. What CI's links job runs.
     conformance-suite.exec = ''
       "${root}/conformance/run-dut-suite" "$@"
@@ -288,10 +289,6 @@ in
       python "${root}/firmware/tools/provision.py" "$@"
     '';
 
-    # monitor [--port P] [--seconds N] [--log FILE] [--reset]. Shows the
-    # board's output without restarting it; --reset restarts it through
-    # espflash first. Ctrl+C quits. Not espflash monitor: on macOS it
-    # restarts the ESP32-S3 into download mode.
     # harden [plan|keys|build|simulate|apply|upgrade|check-build] [--mode M]
     # [--secure-boot]: opt-in flash encryption and encrypted settings, and
     # optionally Secure Boot v2. Reports only (a dry
@@ -308,6 +305,10 @@ in
       python "${root}/firmware/tools/nodectl.py" "$@"
     '';
 
+    # monitor [--port P] [--seconds N] [--log FILE] [--reset]. Shows the
+    # board's output without restarting it; --reset restarts it through
+    # espflash first. Ctrl+C quits. Not espflash monitor: on macOS it
+    # restarts the ESP32-S3 into download mode.
     monitor.exec = ''
       python "${root}/firmware/tools/monitor.py" "$@"
     '';

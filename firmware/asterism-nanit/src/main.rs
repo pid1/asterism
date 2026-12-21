@@ -16,8 +16,8 @@
 //!   the speaker (short press); the side buttons set brightness and volume
 //!   ([`status`]).
 //!
-//! Provisioning keys read by this board only: `volume` (u8, 0 to 100,
-//! default 70) and `brightness` (u8, the lamp's: 0 off to 7 full, default
+//! Provisioning keys: `volume` (u8, 0 to 100, default 70; also on the MagTag)
+//! and, on this board only, `brightness` (u8, the lamp's: 0 off to 7 full, default
 //! 7); the buttons change and save both.
 
 mod audio;

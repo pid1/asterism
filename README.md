@@ -32,7 +32,8 @@ connect a handheld radio through an audio codec and an isolated PTT.
 
 **Status: early development.** The first release,
 [0.1.0](https://github.com/pid1/asterism/releases/tag/v0.1.0), is
-experimental. Asterism is an independent project, not part of or endorsed by AllStarLink, Inc.
+experimental. Asterism is an independent project, not part of or endorsed by
+AllStarLink, Inc.
 
 ## What it does
 
@@ -47,6 +48,11 @@ experimental. Asterism is an independent project, not part of or endorsed by All
   or with speech built from the sound files of your own ASL3 node.
 - **Is set up over USB or Bluetooth**, with a web page on your local network
   for status, links and settings. An AI agent or a script can use it too.
+- **Says whether the internet can reach it**, and can ask your router to open
+  its port if you turn that on.
+- **Reads mesh messages aloud** (E290, built with an option): one MeshCore
+  channel, received over LoRa, spoken to the clients on the node. It never
+  transmits ([Mesh messages](docs/mesh.md)).
 - **Updates itself safely:** updates are signed, and a board goes back to
   its old firmware by itself if a new one fails.
 - **Uses whatever the board has:** e-ink status screens, a speaker that

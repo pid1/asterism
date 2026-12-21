@@ -1,6 +1,6 @@
 name: Links
 
-# Every DUT scenario (link scenarios included) against a freshly built
+# Every DUT scenario but the ten-minute load test (link scenarios included) against a freshly built
 # asterism-host and a real ASL3 node: the reference VM from reference/asl3,
 # Debian amd64 under KVM, with the ASL3 packages the ASL3 apt repo serves
 # today (nothing is pinned). The VM never registers, posts status or reaches
@@ -117,7 +117,7 @@ jobs:
             exit "$rc"
           fi
 
-      - name: DUT scenarios (links, registration mock, md5 client, auth none)
+      - name: DUT scenarios (every mode of conformance-suite)
         run: devenv shell -- conformance-suite
 
       - name: VM state and Asterisk log

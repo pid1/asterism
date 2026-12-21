@@ -33,7 +33,7 @@ The first `devenv shell` installs the pinned stable Rust through rustup.
 | Xtensa Rust (`esp` toolchain) and its clang | `~/.rustup/toolchains/esp`, symlink `~/.espup/esp-clang` | `esp-setup` (espup) |
 | espup's environment file (`LIBCLANG_PATH`) | `.devenv/export-esp.sh`, loaded by the shell | `esp-setup` |
 | ESP-IDF, its GCC, CMake, Ninja and Python env | `firmware/.embuild/` (gitignored, about 4.5 GB) | embuild, on the first firmware build |
-| Everything else (espflash, esptool, ldproxy, cargo-fuzz, cargo-deny, Python, QEMU, mkisofs, tcpdump, tshark, ffmpeg) | Nix store | devenv |
+| Everything else (espflash, esptool, ldproxy, cargo-fuzz, cargo-deny, Python, uv, QEMU, mkisofs, tcpdump, tshark, ffmpeg) | Nix store | devenv |
 
 The shell unsets `IDF_PATH`, so an ESP-IDF installed elsewhere (for example an
 old `~/esp/esp-idf` or `~/.espressif`) is never used. To start the firmware
@@ -44,7 +44,7 @@ toolchain from scratch, delete `firmware/.embuild` and `firmware/target`.
 | Command | What it does |
 |---|---|
 | `check` | `cargo fmt --check` and `cargo clippy --all-targets -D warnings` on the host workspace, `cargo fmt --check` on firmware and fuzz, and `firmware/tools/version.py` (one version for both workspaces; see [Versions and releases](#versions-and-releases)) |
-| `check-firmware` | `cargo clippy -D warnings` on the firmware workspace (all but the MagTag), then on `asterism-e290` with `--features display` and with `--features codec-bench` (test only: times the GSM codec at boot), then on `asterism-esp32s3-generic` with `--features no-auth` (no auth plugin: the core's `DenyAll` is the only policy, for AUTH-00 on hardware), then on `asterism-magtag` for `xtensa-esp32s2-espidf` |
+| `check-firmware` | `cargo clippy -D warnings` on the firmware workspace (all but the MagTag), then on `asterism-e290` with `--features display`, with `--features display,mesh` and with `--features codec-bench` (test only: times the GSM codec at boot), then on `asterism-esp32s3-generic` with `--features no-auth` (no auth plugin: the core's `DenyAll` is the only policy, for AUTH-00 on hardware), then on `asterism-magtag` for `xtensa-esp32s2-espidf` |
 | `tests` | `cargo test --workspace` (host); extra arguments are passed on. Not `test`, which is a shell builtin. `devenv test` runs `check` then `tests` |
 | `conformance` | `python -m pytest` in `conformance/`; extra arguments are passed on |
 | `visqol-setup` | Installs the speech scorer AUD-01 uses into `target/visqol-venv` (once; `conformance-suite` does it when needed). See [Conformance](conformance.md#aud-01-audio-quality) |
@@ -68,8 +68,8 @@ compatible with BSD-3-Clause, no crate with a RustSec advisory
 (vulnerable, unsound or unmaintained), and crates.io as the only source. CI
 runs it on every pull request and weekly (new advisories appear without any
 change here). An exception or ignored advisory goes in `deny.toml` with its
-reason and date; today there is one, `libfuzzer-sys`'s NCSA licence (fuzz
-targets only). Do not bump the pinned ESP crates just to clear an advisory
+reason and date; today there are two licences: `libfuzzer-sys`'s NCSA (fuzz
+targets only) and libgsm's TU-Berlin-2.0, for the GSM codec ported from it. Do not bump the pinned ESP crates just to clear an advisory
 (see [Pinned versions](#pinned-versions)).
 
 ### Continuous integration
@@ -81,6 +81,7 @@ targets only). Do not bump the pinned ESP crates just to clear an advisory
 | `links.yml` | Called by `tests.yml` and `weekly.yml` | Every DUT scenario against the ASL3 reference VM; records the installed ASL3 packages in the job summary and the artifact (`asl3-versions.txt`) and compares them with `reference/asl3/verified-versions.txt` (a warning, or a failure when called with `fail-on-drift`) |
 | `weekly.yml` | Tuesdays 06:41 UTC, or by hand (Actions → Weekly → Run workflow) | `links` against the latest ASL3 with `fail-on-drift`, `deny`, and the 30-minute `fuzz` pass |
 | `release.yml` | A `v*` tag, or by hand | The release build (see below) |
+| `semgrep.yml` | Every pull request, push to `main` and daily | Semgrep's static analysis |
 
 ASL3 is not pinned: `reference/asl3/up` installs whatever the ASL3 apt repo
 serves, on every `links` run. The weekly run makes a new ASL3 release visible
@@ -132,7 +133,8 @@ cargo run -p asterism-platform-host --bin asterism-host -- \
 | Option | What it does |
 |---|---|
 | `--echo` | Adds a test echo leg: a single client hears itself 1 s after it unkeys |
-| `--control` | Reads one command per line on stdin and answers on stdout: `connect <node> [transceive\|monitor]`, `disconnect <node>`, `disconnect-all`, `status` (one line of JSON), `quit`. Every node event is printed as `event ...`. For tests only |
+| `--control` | Reads one command per line on stdin and answers on stdout: `connect <node> [transceive\|monitor]`, `disconnect <node>`, `disconnect-all`, `status` (one line of JSON), `quit`, and with a simulated radio the commands in [Configuration](configuration.md). Every node event is printed as `event ...`. For tests only |
+| `--sim-clock` | With `--control`: the node's clock moves only on `advance <ms>`. For the simulated radio only |
 | `--pcap <file>` | Records every datagram sent and received (synthetic IPv4/UDP headers; `tshark -d udp.port==4570,iax2`) |
 
 The reference peer runs on macOS (Apple Silicon, HVF) and on Linux (KVM;
@@ -302,9 +304,12 @@ link `firmware/asterism-plugin-ble-onboard`.
 |---|---|---|
 | `node` | core 1, 20, task watchdog | Owns the node core; receives on the UDP socket and ticks the core every 20 ms from `esp_timer`; never blocks on HTTPS or on sending: it copies each outgoing datagram into the send ring and wakes `udp-send` |
 | `udp-send` | core 0, 12 | Sends what `node` queued, in order, with `send_to` (about 1 ms each on the board, through lwIP's tcpip task). The ring (`crates/asterism-txqueue`, 8 KiB in PSRAM, stack in PSRAM) refuses a datagram when full, counted as `tx queue dropped` |
-| `asl-validate` | core 0, 5 | HTTPS token checks for `allstar-public` logins (5 s deadline); bounded channels to `node` |
-| `asl-register` | core 0, 4 | HTTPS registration with `register.allstarlink.org`, only with a node password; its replies' `Date` is the board's wall clock, for statpost |
-| `statpost` (only with the `statpost` setting on) | core 0, 3 | Status reports to the AllStarLink stats service ([Configuration](configuration.md#status-reports-statpost)), only while registered; reads the node thread's once-a-second snapshot and totals (12 KB stack in PSRAM) |
+| `asl-validate` | core 1, 5 | HTTPS token checks for `allstar-public` logins (5 s deadline); bounded channels to `node` |
+| `asl-register` | core 1, 4 | HTTPS registration with `register.allstarlink.org`, only with a node password; its replies' `Date` is the board's wall clock, for statpost |
+| `asl-dns` | core 0, 4 | AllStarLink DNS lookups for node links (TXT over UDP) |
+| `port-map` (only with the `port_mapping` setting on) | core 1, 3 | Asks the router for a forward and renews it ([Networking](networking.md#automatic-port-forwarding)) |
+| `mesh-rx`, `mesh-say` (E290 with `--features mesh` and the `mesh` setting on) | core 0, 4 and core 1, 3 | Receive a MeshCore channel; fetch its speech ([Mesh messages](mesh.md)) |
+| `statpost` (only with the `statpost` setting on) | core 1, 3 | Status reports to the AllStarLink stats service ([Configuration](configuration.md#status-reports-statpost)), only while registered; reads the node thread's once-a-second snapshot and totals (12 KB stack in PSRAM) |
 | `display` (only with `--features display`) | core 0, 2 | Renders the status screen and drives the e-ink panel over SPI; statuses arrive over a bounded channel, the newest wins |
 | `onboard` (only during a window) | core 0, 3 | Bluetooth LE onboarding: runs the window clock, starts and stops NimBLE, writes applied settings to NVS (6 KB stack in PSRAM; NVS, Bluetooth start, the apply's writes and the restart run on a short-lived `onboard-io` thread with a 6 KB internal stack; Bluetooth stop runs on `onboard`); exits when the window closes. NimBLE's host thread (`nimble_host`, priority 21, 6 KB stack in PSRAM) and the controller task run only while a window is open, pinned to core 0 |
 | `onboard-btn` (boards with a button) | core 0, 3 | Samples the onboarding button every 20 ms; a long press on an idle node opens a window and starts `onboard` (3 KB stack in PSRAM) |
@@ -318,9 +323,8 @@ ESP-IDF settings that matter for audio (`firmware/sdkconfig.defaults`):
 `CONFIG_FREERTOS_HZ=1000` (the node thread's socket timeout is the tick
 timer), `CONFIG_LWIP_UDP_RECVMBOX_SIZE=32`, Wi-Fi power save off at run time,
 `CONFIG_ESP_TASK_WDT_PANIC=y`, and `CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y` (TLS
-buffers in PSRAM). To save internal RAM, Wi-Fi's receive and transmit paths
-run from flash rather than IRAM; the ten-minute link soak showed no tick
-later than 5 ms with that.
+buffers in PSRAM). On the ESP32-S3 boards Wi-Fi's receive and transmit paths
+run from IRAM; the MagTag keeps them in flash to save internal RAM.
 
 The status line every 60 s reports, besides the node's counters: the worst
 tick lateness since boot and in the last minute; datagrams sent, send errors,

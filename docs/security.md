@@ -15,7 +15,12 @@ purpose. To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 - **Outbound only:** HTTPS to the AllStarLink registration and app-auth
   services, and DNS. GitHub (HTTPS, `github.com` and
   `*.githubusercontent.com`) only when an update is asked for, or daily if
-  you turn automatic updates on (off by default). See [Updates](updates.md).
+  you turn automatic updates on (off by default); an `ota_url` you provision is
+  fetched once from wherever it points. See [Updates](updates.md).
+- **Outbound only if you turn them on:** status reports to the AllStarLink
+  stats service, over plain HTTP as ASL3 sends them (`statpost`); requests to
+  your router to open the node's port (`port_mapping`); and the text of mesh
+  messages to ElevenLabs over HTTPS ([Mesh messages](mesh.md)).
 - **Bluetooth LE, during an onboarding window only** (below; not on the
   MagTag, which has no Bluetooth). A second radio
   interface that can change every setting while it is open.
@@ -133,7 +138,7 @@ network or the USB cable, so it is kept narrow:
   there use 5 000 iterations (about 330 ms); a password change caused no
   watchdog reset. Fewer iterations make an offline guess at a stolen
   record cheaper; the record is only on the board's flash (readable with
-  the board in hand, as NVS is not encrypted yet). Either way the hash runs in
+  the board in hand, unless it is hardened). Either way the hash runs in
   slices of 256 iterations with a 1 ms sleep between them, so it never
   holds core 0 for more than a few milliseconds and cannot starve other
   tasks or trip the watchdog. On the ESP32-S3 boards the node's audio runs
@@ -491,8 +496,8 @@ the [Nanit page](platforms/nanit-light-and-sound.md)).
 **Not yet verified on hardware:** `harden apply --secure-boot --execute` on
 a fresh board (the eFuses its first boot burns in one go) and the
 bootloader's own output (it logs nothing). What has run: `harden build --secure-boot` for the generic
-build in both modes (the E290 and Nanit share its bootloader
-configuration but were not built with Secure Boot), the virtual-eFuse
+build in both modes and for the Nanit, where it runs (above); the E290 shares
+the bootloader configuration but was not built with Secure Boot; the virtual-eFuse
 simulation for both chips in both
 modes, and the host checks of signed images (tests with images signed by
 `espsecure`). Try it first on a board you are prepared to lose.

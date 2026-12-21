@@ -61,8 +61,8 @@ Not verified yet:
 Limits:
 
 - **About 25 seconds to type the passkey.** Pairing gives 30 s from the
-  passkey request. On the E290, drawing the passkey on the e-ink screen (a full
-  refresh) takes about 3.3 s of them. Have the board's screen in view
+  passkey request. On the E290, drawing the passkey on the e-ink screen takes
+  about 0.5 s of them, or 3.3 s when a full refresh is due. Have the board's screen in view
   before you connect.
 - **The reference client on macOS** needs a Bluetooth usage description
   from the app it runs under: run it from a terminal app that has one
@@ -398,8 +398,10 @@ seconds to type the passkey.
   write), which during onboarding means a reconnect.
 - **Static RAM** (from `ram_report.py` on the release ELF): the generic
   build went from 128.2 KiB to 132.9 KiB (+4.7 KiB: IRAM +2.4, DRAM +2.2)
-  when onboarding was added. With today's RAM work the E290 with the
-  display is 101.6 KiB.
+  when onboarding was added. The E290 with the display was 101.6 KiB
+  after the RAM work of December 2026, and is 134.8 KiB since 2026-12-18, when
+  Wi-Fi moved to IRAM for speed. The figures below are from before that, and
+  so is the 280 KiB budget they are compared with.
 - **Measured in the attended session** (E290 with the display, 2026-12-03):
   the lowest free internal RAM with a window open, over a paired client, a
   start on a running node, an apply and a stop, was 273.6 to 274.6 KiB in

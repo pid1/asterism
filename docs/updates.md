@@ -441,8 +441,7 @@ bundle. It downloads the manifest first and stops after 184 bytes if the
 release is not newer.
 
 Releases contain only the generic ESP32-S3 package
-(`asterism-esp32s3-generic-ota.bin`), and none has been published yet. On
-the E290, Nanit and MagTag, "Fetch and install" and automatic updates find
+(`asterism-esp32s3-generic-ota.bin`). On the E290, Nanit and MagTag builds, "Fetch and install" and automatic updates find
 nothing: install packages you signed yourself.
 
 With automatic updates off (the default), the board never contacts GitHub

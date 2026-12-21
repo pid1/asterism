@@ -165,8 +165,10 @@ the saved files back onto `CIRCUITPY`.
 
 `firmware/partitions-4mb.csv`: `nvs`, `otadata`, `phy_init` and
 `nvs_keys` at the same offsets as `partitions.csv` (so `provision` writes
-the same place), then two 1984 KiB app slots. The app is about 1.85 MB,
-91 % of a slot. There is no `phrases` partition.
+the same place), then two 1984 KiB app slots. The app is 1974 KiB
+(2026-12-21), over 99 % of a slot: about 10 KiB is left, so a new feature may
+have to be left out of this board's build, as port mapping and the mesh
+listener's settings are. There is no `phrases` partition.
 
 ## Verified
 

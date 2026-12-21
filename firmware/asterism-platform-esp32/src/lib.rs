@@ -7,13 +7,15 @@
 //!   every 20 ms from `esp_timer`, never blocks on HTTPS or on sending;
 //! - **udp-send** (core 0, priority 12): sends what the node thread queued
 //!   ([`sender`]);
-//! - **asl-validate** (core 0, low priority): HTTPS token checks for
+//! - **asl-validate** (TLS core: 1, or 0 on a single-core chip; low priority): HTTPS token checks for
 //!   `allstar-public` logins, over bounded channels;
-//! - **asl-register** (core 0, low priority): HTTPS registration with
+//! - **asl-register** (TLS core, low priority): HTTPS registration with
 //!   register.allstarlink.org when a node password is configured;
-//! - **statpost** (core 0, low priority): status reports to the
+//! - **statpost** (TLS core, low priority): status reports to the
 //!   AllStarLink stats service, only when the `statpost` setting is on
 //!   ([`statpost`]);
+//! - **port-map** (TLS core, low priority): the router port mapping, only with
+//!   the `port-mapping` feature and setting;
 //! - **mesh-rx** and **mesh-say**: the mesh listener ([`mesh`]), only with
 //!   the `mesh` feature and setting;
 //! - **asl-dns** (core 0, low priority): AllStarLink DNS node lookups (TXT

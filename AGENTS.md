@@ -23,8 +23,14 @@ checks behavior against a real ASL3 reference peer (`reference/asl3`).
 |---|---|
 | `Cargo.toml` | Host workspace: `crates/*`, built with the pinned stable toolchain |
 | `crates/asterism-core` | Platform-agnostic core: IAX2, call tokens, μ-law, traits (`codec::Codec` for codec plugins) |
-| `crates/asterism-plugin-codec-adpcm` | ADPCM codec plugin (IAX2 format 0x20, bit-exact with ASL3), offered after μ-law; in `asterism-host` behind the `codec-adpcm` feature (on by default), not in firmware yet |
-| `crates/asterism-plugin-codec-gsm` | GSM 06.10 full-rate codec plugin (IAX2 format 0x2), a port of libgsm (its notice kept), bit-exact with libgsm and ASL3, offered after μ-law and ADPCM; in `asterism-host` behind the `codec-gsm` feature (on by default), not in firmware yet (the E290's test-only `codec-bench` feature times it) |
+| `crates/asterism-platform-host` | `asterism-host`: the node on a computer, for tests and CI, with a control interface, pcap, and a simulated radio and clock |
+| `crates/asterism-plugin-auth-iaxclient`, `-auth-asl-public`, `-auth-asl-node` | The auth plugins: named IAX2 clients, AllStarLink app logins, inbound node links |
+| `crates/asterism-plugin-lookup-asl-dns`, `crates/asterism-plugin-reg-asl-http` | AllStarLink node lookup (DNS) and registration (HTTPS), without I/O |
+| `crates/asterism-plugin-announce` | Announcements: tones, CW and phrase-bank speech |
+| `crates/asterism-plugin-display-status` | The status screen's layout and the e-ink refresh policy |
+| `crates/asterism-ble-onboard` | Bluetooth onboarding's profile, validation and state machine (host-tested) |
+| `crates/asterism-plugin-codec-adpcm` | ADPCM codec plugin (IAX2 format 0x20, bit-exact with ASL3), offered after μ-law; in `asterism-host` and every board behind the `codec-adpcm` feature (on by default) |
+| `crates/asterism-plugin-codec-gsm` | GSM 06.10 full-rate codec plugin (IAX2 format 0x2), a port of libgsm (its notice kept), bit-exact with libgsm and ASL3, offered after μ-law and ADPCM; in `asterism-host` and every board behind the `codec-gsm` feature (on by default; the test-only `codec-bench` feature times it) |
 | `crates/asterism-dsp-cos` | Software COS for a radio port: energy detector with a hiss check, pre-roll, kerchunk filter (integer, no_std, host-tested); not in firmware yet ([Radio](docs/radio.md)) |
 | `crates/asterism-dsp-ctcss` | CTCSS tone encoder and decoder for a radio port (integer, no_std, host-tested); not in firmware yet |
 | `crates/asterism-dsp-dtmf` | DTMF decoder for receive audio and link muting (fixed-point Goertzel, no_std, host-tested); not in firmware yet |
@@ -35,10 +41,11 @@ checks behavior against a real ASL3 reference peer (`reference/asl3`).
 | `crates/asterism-mesh-text` | Which mesh messages are read out and as what words: repeats, age, rate, length, daily characters |
 | `crates/asterism-plugin-tts-elevenlabs` | ElevenLabs speech without I/O: request, reply clean-up, errors without the text or the key |
 | `crates/asterism-sx1262-rx` | SX1262 LoRa receiver driver with no transmit command (a test checks every command it sends). Never add one |
-| `crates/asterism-portmap` | Router port mapping without I/O: PCP, NAT-PMP, UPnP IGD; one expiring mapping of the node's IAX2 UDP port; on the boards behind the `port_mapping` setting (off by default), tested against simulated routers only |
+| `crates/asterism-portmap` | Router port mapping without I/O: PCP, NAT-PMP, UPnP IGD; one expiring mapping of the node's IAX2 UDP port; on the boards (not the MagTag's default build) behind the `port_mapping` setting (off by default); tested against simulated routers and one real UPnP router |
 | `crates/asterism-txqueue` | Lock-free single-producer single-consumer datagram ring: the ESP32 node thread queues what the core sends and the `udp-send` thread sends it (host-tested) |
 | `crates/asterism-device-config` | Device access settings (inbound node lists, client accounts) as stored in NVS: decoding and validation, host-tested |
 | `firmware/` | Separate Cargo workspace for ESP32 boards (Xtensa `esp` toolchain, ESP-IDF via embuild) |
+| `firmware/asterism-platform-esp32` | What every board shares: threads, Wi-Fi, NVS settings, HTTPS, DNS, port mapping, the mesh listener |
 | `firmware/asterism-e290` | Heltec Vision Master E290 firmware |
 | `firmware/asterism-esp32s3-generic` | Generic ESP32-S3 firmware (16 MB flash, 8 MB octal PSRAM): the release build |
 | `firmware/asterism-nanit` | Nanit Light & Sound night light firmware: speaker, clock display, lamp |
@@ -51,7 +58,7 @@ checks behavior against a real ASL3 reference peer (`reference/asl3`).
 | `crates/asterism-ota-tool` | Host tool: update keys, signing, `verify` (a board's exact checks on a file, and for `-hardened-sb` boards the Secure Boot signature ESP-IDF checks) |
 | `firmware/asterism-plugin-ota-esp32` | Updates on the board: slot writes, self-test and rollback, fetcher, the web UI's API |
 | `firmware/keys` | Update public keys; `ota-dev-DO-NOT-USE.pem` is the public development key, the only private key allowed in the repo |
-| `firmware/asterism-plugin-ble-onboard` | Bluetooth LE onboarding on NimBLE (both builds); profile, validation and state machine in `crates/asterism-ble-onboard` ([docs/ble-onboarding.md](docs/ble-onboarding.md)) |
+| `firmware/asterism-plugin-ble-onboard` | Bluetooth LE onboarding on NimBLE (E290, generic and Nanit); profile, validation and state machine in `crates/asterism-ble-onboard` ([docs/ble-onboarding.md](docs/ble-onboarding.md)) |
 | `docs/setup/index.html` | The Web Bluetooth setup page (one static file, no dependencies) |
 | `conformance/` | pytest harness and packet captures |
 | `reference/asl3` | The ASL3 reference peer (QEMU VM) |
@@ -75,12 +82,12 @@ All commands run inside `devenv shell` (or as `devenv shell -- <command>`).
 | Command | Description |
 |---------|-------------|
 | `check` | `cargo fmt --check` + `cargo clippy -D warnings` (host), `cargo fmt --check` (firmware, fuzz), one version for both workspaces (`firmware/tools/version.py`) |
-| `check-firmware` | `cargo clippy -D warnings` for `firmware/`, with and without the E290's `display` feature, with its `codec-bench` feature, and the MagTag for the ESP32-S2 |
+| `check-firmware` | `cargo clippy -D warnings` for `firmware/`, with and without the E290's `display` and `mesh` features, with its `codec-bench` feature, the generic build with `no-auth`, and the MagTag for the ESP32-S2 |
 | `tests` | `cargo test --workspace` (host). `devenv test` runs `check` and `tests` |
 | `conformance` | pytest in `conformance/` |
 | `visqol-setup` | Install the speech scorer for AUD-01 into `target/visqol-venv` (`conformance-suite audio` does it when needed) |
-| `conformance-suite` | Every DUT scenario against a fresh `asterism-host`, the running ASL3 VM (`reference/asl3/up`), the local registration mock, a local statpost receiver and a simulated radio port; unexpected skips fail. CI's `links` job (`.github/workflows/links.yml`, also run weekly against the latest ASL3) |
-| `fuzz [target\|all] [seconds] [libFuzzer options]` | A cargo-fuzz target (`parse_frame` by default, `parse_ies`, `dns_wire`, or `all`) for 60 s by default, on the nightly pinned in `fuzz/rust-toolchain.toml`, from the committed seeds plus the local corpus; a crash fails and leaves the input in `fuzz/artifacts/`. CI's `fuzz` jobs |
+| `conformance-suite` | Every DUT scenario (but BR-03, a ten-minute load test) against a fresh `asterism-host`, the running ASL3 VM (`reference/asl3/up`), the local registration mock, a local statpost receiver and a simulated radio port; unexpected skips fail. CI's `links` job (`.github/workflows/links.yml`, also run weekly against the latest ASL3) |
+| `fuzz [target\|all] [seconds] [libFuzzer options]` | A cargo-fuzz target (`parse_frame` by default, `parse_ies`, `dns_wire`, `portmap_wire`, or `all`) for 60 s by default, on the nightly pinned in `fuzz/rust-toolchain.toml`, from the committed seeds plus the local corpus; a crash fails and leaves the input in `fuzz/artifacts/`. CI's `fuzz` jobs |
 | `deny [checks]` | `cargo deny` (advisories, licenses, sources by default) on all three workspaces with the one `deny.toml`. CI's `deny` job |
 | `esp-setup` | Install the Xtensa Rust toolchain (once) |
 | `build-firmware [board] [cargo options]` | Build a board's firmware, `e290` (default), `generic`, `nanit` or `magtag` (cargo options such as `--features display` are passed on), plus a merged image; fails if an image contains a value from `firmware/secrets.toml`, or if the check's self-test (planted dummy values) is not caught; prints the static internal RAM (`firmware/tools/ram_report.py`) |
@@ -105,7 +112,7 @@ by AllStarLink DNS (TXT over UDP on an `asl-dns` thread, codec in
 `startup_link_mode`, `nodes`, `dns_domain`,
 `allow_same_nat`, `announce`, `announce_mode`; see docs/configuration.md).
 Announcements (`asterism-plugin-announce`, cargo feature `announce`, on in
-`asterism-host` and both boards) are tones and CW unless the user builds a
+`asterism-host` and every board) are tones and CW unless the user builds a
 phrase bank from their own ASL3 node's sound files with `build-phrases`
 and flashes it (docs/announcements.md). The project ships no voice audio:
 never commit an AllStar sound file or a phrase bank built from them

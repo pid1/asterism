@@ -37,7 +37,7 @@
 //! different key). Call these from the HTTP server's task (any task with
 //! its stack in internal RAM), never from the node thread.
 //!
-//! Until the web UI exists, the one way to start an update on a board is
+//! Besides the web UI, an update can be started with
 //! the one-shot `ota_url` setting written over USB with `provision` (see
 //! docs/configuration.md): signed with this board's key only, never the
 //! override.

@@ -4,8 +4,8 @@
 //!
 //! Written from the SSD1680 datasheet (Solomon Systech, rev 1.4, April
 //! 2021): command table and the operating sequence of its section 9. The
-//! panel's waveforms are the ones in the controller's OTP; this driver
-//! loads no LUT of its own.
+//! waveform for full updates is the one in the controller's OTP; partial
+//! updates use this driver's own [`PARTIAL_LUT`].
 //!
 //! Every update runs the whole sequence: hardware reset (the only way out
 //! of deep sleep), software reset, initial settings, both RAMs written,
