@@ -3,7 +3,7 @@
 //! events that queue them.
 
 use super::*;
-use crate::announce::{AnnounceConfig, Announcement, Audience, Voice};
+use crate::announce::{AnnounceConfig, Announcement, Audience, Target, Voice};
 
 /// Frames each announcement lasts in these tests.
 const FRAMES: u32 = 10;
@@ -21,6 +21,7 @@ fn level_of(a: &Announcement) -> i16 {
         Announcement::Disconnected { .. } => 2_000,
         Announcement::Failed { .. } => 3_000,
         Announcement::Status { .. } => 4_000,
+        Announcement::Audio { .. } => unreachable!("played without the voice"),
     }
 }
 
@@ -97,6 +98,25 @@ fn local_mode_link_change_reaches_clients_and_never_the_link() {
     );
     let s = n.announcer().unwrap().stats();
     assert_eq!((s.started, s.finished), (1, 1));
+}
+
+#[test]
+fn supplied_speech_never_reaches_a_linked_node() {
+    for audience in [Audience::Local, Audience::All] {
+        let mut n = link_node();
+        with_announcer(&mut n, audience);
+        let mut rec = Rec::default();
+        let mut c = Client::new(addr(1, 4569), 1);
+        connect(&mut n, &mut c, &mut rec, T0);
+        let (_a, fa) = link_up(&mut n, &mut rec, T0, "1998", 98, LegRole::Transceive);
+        idle(&mut n, &mut rec, T0 + 20, 3_000);
+        let start = rec.0.len();
+        let ulaw = [crate::ulaw::encode(2_000); 800].into();
+        n.announce(T0 + 3_100, Announcement::Audio { ulaw }, Target::Here);
+        idle(&mut n, &mut rec, T0 + 3_100, 3_000);
+        assert_eq!(frames_at(&rec, start, c.addr, 2_000), 5, "{audience:?}");
+        assert!(heard(&rec, start, fa.peer.addr).is_empty(), "{audience:?}");
+    }
 }
 
 #[test]

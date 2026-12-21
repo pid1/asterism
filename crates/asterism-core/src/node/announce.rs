@@ -14,6 +14,8 @@ use crate::announce::{AnnounceConfig, Announcement, Announcer, Audience, Target,
 /// [`Target::Requester`] reaches that leg alone; [`Target::Local`] reaches
 /// every client and every local leg, never a node link. [`Audience::All`]:
 /// every transceive leg and every local leg, plus the requester.
+/// [`Target::Here`] is every client and every local leg under either, never a
+/// node link.
 pub(super) fn resolve(
     legs: &[Leg],
     locals: &[Local],
@@ -24,9 +26,15 @@ pub(super) fn resolve(
     let id = |l: &Leg| LegId(l.call.local_call);
     let requester = match target {
         Target::Requester(r) => Some(r),
-        Target::Local => None,
+        Target::Local | Target::Here => None,
     };
     let mut out: Vec<LegId> = match (audience, target) {
+        (_, Target::Here) | (Audience::Local, Target::Local) => legs
+            .iter()
+            .filter(hears)
+            .filter(|l| l.kind == LegKind::Client)
+            .map(id)
+            .collect(),
         (Audience::All, _) => legs
             .iter()
             .filter(hears)
@@ -39,14 +47,8 @@ pub(super) fn resolve(
             .filter(|l| id(l) == r)
             .map(id)
             .collect(),
-        (Audience::Local, Target::Local) => legs
-            .iter()
-            .filter(hears)
-            .filter(|l| l.kind == LegKind::Client)
-            .map(id)
-            .collect(),
     };
-    let locals_hear = audience == Audience::All || target == Target::Local;
+    let locals_hear = audience == Audience::All || requester.is_none();
     if locals_hear {
         out.extend(locals.iter().map(|l| l.id));
     } else if let Some(r) = requester {
