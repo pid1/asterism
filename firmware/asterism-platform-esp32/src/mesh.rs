@@ -82,6 +82,8 @@ pub struct Status {
     radio: String,
     /// Why it is not listening.
     problem: Option<String>,
+    /// Signal strength with nobody sending, dBm.
+    noise: Option<i16>,
     packets: u32,
     damaged: u32,
     text: Stats,
@@ -97,9 +99,11 @@ impl fmt::Display for Status {
         }
         write!(
             f,
-            "listening to {} on {}; packets {} (damaged {}), messages {} (repeats {}, too old {}), read out {}",
+            "listening to {} on {}{}; packets {} (damaged {}), messages {} (repeats {}, too old {}), read out {}",
             self.channel,
             self.radio,
+            self.noise
+                .map_or(String::new(), |n| format!(", noise {n} dBm")),
             self.packets,
             self.damaged,
             self.text.accepted,
@@ -218,6 +222,7 @@ fn listen(
     let board = bus.board;
     let mut waiting: Option<String> = None;
     let mut failing = false;
+    let mut quietest = NoiseFloor::default();
     loop {
         let mut radio = match Lora::start(&mut bus, board, &cfg.radio) {
             Ok(r) => {
@@ -290,6 +295,13 @@ fn listen(
                     });
                 }
             }
+            match radio.rssi_dbm() {
+                Ok(r) => quietest.add(r),
+                Err(e) => {
+                    warn!("mesh: LoRa radio: {e}; setting it up again");
+                    break;
+                }
+            }
             if waiting.is_none() {
                 waiting = reader.next(now);
             }
@@ -299,7 +311,31 @@ fn listen(
                     waiting = Some(w);
                 }
             }
-            update(status, |s| s.text = reader.stats());
+            update(status, |s| {
+                s.text = reader.stats();
+                s.noise = quietest.last.or(s.noise);
+            });
+        }
+    }
+}
+
+/// The weakest signal seen in each 10 s: the noise floor, whoever sends.
+#[derive(Default)]
+struct NoiseFloor {
+    n: u32,
+    min: i16,
+    last: Option<i16>,
+}
+
+impl NoiseFloor {
+    fn add(&mut self, dbm: i16) {
+        self.min = self.min.min(dbm);
+        self.n += 1;
+        if self.n == 500 {
+            *self = NoiseFloor {
+                last: Some(self.min),
+                ..Default::default()
+            };
         }
     }
 }

@@ -57,6 +57,7 @@ printed by the firmware, by `provision` or by `build-firmware`.
 | `dns_domain` | `dns_domain` | no | Zone for node records, default `nodes.allstarlink.org` |
 | `allow_same_nat` | `same_nat` (u8) | no | Default `true`. Accept an inbound node link from a LAN address when the calling node's address is this node's own public address. See [Same NAT](#same-nat) |
 | `port_mapping` | `port_map` (u8) | no | Default `false`. Ask the router to forward `iax_port` (UDP) to the board with PCP, NAT-PMP or UPnP. Changes the router's settings. See [Networking](networking.md#automatic-port-forwarding) |
+| `mesh`, `mesh_channel`, `mesh_key`, `mesh_radio`, `tts_key`, `tts_voice` | `mesh` (u8), `mesh_chan`, `mesh_key`, `mesh_radio`, `tts_key`, `tts_voice` | no | E290 built with `--features mesh`: read a MeshCore channel's messages aloud. Off by default. `mesh_key` and `tts_key` are secrets. See [Mesh messages](mesh.md) |
 | `statpost` | `statpost` (u8) | no | Default `false`. `true` reports the node's status (links, uptime, totals) to the AllStarLink stats service while it is registered, as ASL3's statpost does. Off: nothing is sent. See [Status reports (statpost)](#status-reports-statpost) |
 | `statpost_url` | `statpost_url` | no | Where reports go, `http://` or `https://`. Unset or empty: `http://stats.allstarlink.org/uhandler`, ASL3's |
 | `statpost_interval` | `statpost_int` | no | Seconds between reports, 30 to 600. Unset: 60, ASL3's |

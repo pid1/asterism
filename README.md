@@ -132,6 +132,7 @@ Two things to know before you put a node online:
 | [Configuration](docs/configuration.md) | Every setting, the web UI and node links |
 | [Boards](docs/platforms/) | Each supported board, and the tested-hardware chart |
 | [Announcements](docs/announcements.md) | Tones and CW, or speech from your own ASL3 node's sounds |
+| [Mesh messages](docs/mesh.md) | Hearing a MeshCore channel read aloud on the E290 |
 | [Bluetooth LE onboarding](docs/ble-onboarding.md) | Setting up a board from a phone or laptop |
 | [Networking](docs/networking.md) | Port forwarding, NAT and what works without it |
 | [Updates](docs/updates.md) | Signed updates, rollback and your own signing key |

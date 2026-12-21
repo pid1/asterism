@@ -223,6 +223,7 @@ const GET_IRQ: u8 = 0x12;
 const GET_RX_BUFFER: u8 = 0x13;
 const GET_PACKET_STATUS: u8 = 0x14;
 const GET_ERRORS: u8 = 0x17;
+const GET_RSSI: u8 = 0x15;
 
 const REG_SYNC_WORD: u16 = 0x0740;
 const REG_RX_GAIN: u16 = 0x08ac;
@@ -337,6 +338,15 @@ impl<B: Bus> Receiver<B> {
             rssi_dbm: -i16::from(sig[1]) / 2,
             snr_q4: sig[2] as i8,
         }))
+    }
+
+    /// The signal strength on the frequency right now, in dBm: with nobody
+    /// sending, the noise floor. Between -90 and -125 is usual; a steady
+    /// value outside that points at the antenna or the radio.
+    pub fn rssi_dbm(&mut self) -> Result<i16, Error<B::Error>> {
+        let mut r = [0u8; 2];
+        self.bus.transfer(&[GET_RSSI], &mut r)?;
+        Ok(-i16::from(r[1]) / 2)
     }
 
     fn errors(&mut self) -> Result<u16, Error<B::Error>> {

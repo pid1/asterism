@@ -29,6 +29,7 @@ impl Bus for &mut Chip {
             (READ_REGISTER, _) if tx[1..3] == [0x07, 0x40] => SYNC_PRIVATE.to_vec(),
             (READ_REGISTER, _) => [0x09].to_vec(),
             (GET_ERRORS, _) => [0, (self.errors >> 8) as u8, self.errors as u8].to_vec(),
+            (GET_RSSI, _) => [0xd2, 220].to_vec(),
             (GET_IRQ, Some((f, ..))) => [0xd2, (f >> 8) as u8, f as u8].to_vec(),
             (GET_RX_BUFFER, Some((_, p, ..))) => [0xd2, p.len() as u8, 0x40].to_vec(),
             (GET_PACKET_STATUS, Some((_, _, r, s))) => [0xd2, r, s, r].to_vec(),
@@ -80,9 +81,9 @@ fn sets_up_what_was_asked() {
 /// The driver must never be able to transmit. Data sheet table 11-1.
 #[test]
 fn sends_no_command_that_transmits() {
-    const ALLOWED: [u8; 22] = [
+    const ALLOWED: [u8; 23] = [
         0x80, 0x82, 0x89, 0x98, 0x8a, 0x86, 0x8b, 0x8c, 0x8f, 0x08, 0x9d, 0x97, 0x96, 0x02, 0x07,
-        0x0d, 0x1d, 0x1e, 0x12, 0x13, 0x14, 0x17,
+        0x0d, 0x1d, 0x1e, 0x12, 0x13, 0x14, 0x17, 0x15,
     ];
     // SetTx, continuous wave, infinite preamble, PA config, TX params,
     // write buffer, TX fallback mode, CAD (which can start a transmission).
@@ -97,6 +98,7 @@ fn sends_no_command_that_transmits() {
     // Setup clears the flags once, which takes the first packet off.
     let mut buf = [0; MAX_PACKET];
     r.as_mut().unwrap().poll(&mut buf).unwrap();
+    assert_eq!(r.as_mut().unwrap().rssi_dbm().unwrap(), -110);
     drop(r);
     for s in &chip.sent {
         assert!(ALLOWED.contains(&s[0]), "command {:#04x}", s[0]);
