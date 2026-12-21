@@ -176,11 +176,10 @@ does; it is not legal advice.
 
 - On hardware: no false COS opens over an hour of idle channel; a toned radio
   opening on the node's transmissions; untoned carriers rejected.
-- Against recorded speech: the repository has none that may be redistributed,
-  so talk-off (DTMF, CTCSS) and COS were tested with synthetic speech and
-  with audio rebuilt from the ASL3 captures. The DTM-01 conformance scenario
-  ([#39](https://github.com/pid1/asterism/issues/39)) uses the same
-  substitute until a redistributable speech corpus is added.
+- Against recorded speech: talk-off (DTMF, CTCSS) and COS were tested with
+  synthetic speech and with audio rebuilt from the ASL3 captures, and so is
+  the DTM-01 conformance scenario. The recordings added for AUD-01
+  (`conformance/corpus/`) are not used here yet.
 - The timeout timer, station ID and PTT on a radio: so far only against the
   simulated port (TOT-01, ID-01). The ID's level against real voice levels
   and deviation is to be checked on hardware.

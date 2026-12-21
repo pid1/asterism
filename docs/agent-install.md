@@ -38,8 +38,10 @@ AllStarLink portal, and never turn on statpost, without asking first.
 
 **Security level.** Tell the person this once, before flashing: the settings
 are stored in the board's flash unencrypted. Anyone with physical access to
-the board can read the Wi-Fi passphrase and node password back. Encrypted
-storage is planned for release builds, not available today.
+the board can read the Wi-Fi passphrase and node password back. Encrypting
+them is possible but permanent, and needs a build of your own
+([Security](security.md#hardening)): don't do it unless the person asks, and
+never burn eFuses yourself.
 
 **What exists today.** The steps below build from source. Releases
 ([latest](https://github.com/pid1/asterism/releases/latest)) carry a
@@ -373,7 +375,8 @@ firmware/tools/provision.py` for `devenv shell -- provision` and
 | The port name changed after a reset | Normal on first flash (above). Re-run `ls`, update `ESPFLASH_PORT` |
 | `espflash monitor` shows "waiting for download" | Known macOS behaviour; use `monitor`. Unplug and replug the board if it stays in download mode |
 | `config: not provisioned (no Wi-Fi settings in NVS)` | Nothing provisioned (new or erased board): run `provision` (step 9) |
-| `Wi-Fi bring-up failed`, restart after 30 s | Wrong SSID/passphrase or 5 GHz-only network. The person fixes `secrets.toml`; run `provision` |
+| `Wi-Fi: not connected at start (… reason …)` | Wrong SSID/passphrase or 5 GHz-only network, or the access point is down. The node runs and keeps trying. The person fixes `secrets.toml`; run `provision` |
+| `Wi-Fi bring-up failed`, restart after 30 s | The Wi-Fi driver did not start. If it repeats, power the board off and on |
 | `registration: failed (HTTP status …)` or `(server refused the registration)` or `(reply has no ipaddr)` | Usually a wrong node password, or an `iax_port` that differs from the portal's server record. The person checks both in the portal and in `secrets.toml`, then `provision` |
 | `registration: failed (transport: …)` | The board has no internet/DNS. Check the router. It retries by itself (5 s doubling to 5 min) |
 | `provision: error: ESP-IDF's NVS partition generator was not found` | From source: run step 8 first. With a release image: run `provision.py` with `.venv/bin/python` after installing `requirements-provision.txt` |

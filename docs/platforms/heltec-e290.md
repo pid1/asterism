@@ -40,10 +40,10 @@ The reference board for Asterism's first version. Firmware crate:
 | Codecs other than μ-law (ADPCM, GSM) | On by default, offered after μ-law. GSM's CPU cost on this board is in [plugins](../plugins.md#cpu-cost-per-frame) (eight legs: 57% of the tick at 240 MHz) |
 | SX1262 mesh listener (MeshCore, receive only), `--features mesh` | See [Mesh messages](../mesh.md#tested) |
 | LAN web UI (`webui`: status page, settings, admin password, export and import) | Verified on hardware 2026-12-01: pages served on the LAN, status polled every 2 s during the soak (figures in the memory section), browsing every page adds about 2 KiB of internal heap and a save plus two password changes about 4 KiB more; admin password hash on the SHA accelerator (20 000 iterations in 1336 ms, so new passwords use 5 000), no watchdog reset; saves refused during calls; 54 of 54 saves accepted while the panel refreshed. Plain HTTP only: **HTTPS is not offered** |
-| Signed updates with rollback (`asterism-plugin-ota-esp32`), from the web UI's firmware page or `ota_url` | Verified on hardware 2026-12: a signed update uploaded from the firmware page, restarted and passed its self-test; rollback after a crashing image, including an install replaced by a second one before the restart; a second install refused while one waits for a restart; the one-shot `ota_url`; no reset with uploads arriving at the same time; a stalled upload dropped by the receive timeout after about 12 s; the check before an upload agreed with the upload in every case tried; 270.1 KiB of internal RAM at the peak of an upload with the display on (`ota` stack 6804 of 12288 B least free); a 1.8 MB upload in about 37 s, during which ticks ran up to 49 ms late (updates run only on an idle node). **Not yet run on hardware:** the automatic-update schedule and fetching a release; that `ota_url` never replaces a pending update (host tests only); the firmware page in a real browser (its requests were driven by a script); the release signing key and release workflow |
+| Signed updates with rollback (`asterism-plugin-ota-esp32`), from the web UI's firmware page or `ota_url` | Verified on hardware 2026-12: a signed update uploaded from the firmware page, restarted and passed its self-test; rollback after a crashing image, including an install replaced by a second one before the restart; a second install refused while one waits for a restart; the one-shot `ota_url`; no reset with uploads arriving at the same time; a stalled upload dropped by the receive timeout after about 12 s; the check before an upload agreed with the upload in every case tried; 270.1 KiB of internal RAM at the peak of an upload with the display on (`ota` stack 6804 of 12288 B least free); a 1.8 MB upload in about 37 s, during which ticks ran up to 49 ms late (updates run only on an idle node). **Not yet run on hardware:** the automatic-update schedule and fetching a release; that `ota_url` never replaces a pending update (host tests only); the firmware page in a real browser (its requests were driven by a script); installing an update signed with the release key |
 | Web UI client accounts page | Verified on hardware 2026-12 (add with a generated or typed secret, DTMF permission, revoke; changes apply at the next restart) |
 | Bluetooth LE onboarding (`asterism-plugin-ble-onboard`): window on the GPIO21 button, passkey on the e-ink screen with `display`, button press without | Verified on hardware 2026-12-03 with `display` and a macOS client ([details](../ble-onboarding.md)): scan, Info without pairing, passkey pairing (a wrong passkey refused, then advertising again), no bonds kept, Status and Close, the 300 s timeout giving back all memory, a long press on an idle node (refused during a call), calls refused during a window, first-time setup on an erased board including the admin password, the admin password kept by a later `provision`, no secrets in logs. Internal RAM: static 101.6 KiB; 273.6 to 274.6 KiB at the lowest point with a window open, 264.6 KiB with none under a link and two clients (280 KiB budget). About 25 s to type the passkey (30 s pairing limit, 3.3 s refresh). **Not yet run on hardware:** a power cut during an apply, the window closing after five failed pairings, the setup page in Chrome, the build without `display` (button admission) |
-| Encrypted NVS | Planned |
+| Encrypted settings, flash encryption, Secure Boot (`harden`, opt-in) | Supported by the tool (`--board e290`); not tried on an E290, verified on a [Nanit](../security.md#hardening) |
 
 ## Verified on hardware
 
@@ -602,7 +602,7 @@ seen by eye to update the glass cleanly on 2026-12-17 (issue #98).
 | Controller | Solomon Systech SSD1680 (SSD1680Z8) | as above |
 | Command set, sequences, BUSY polarity, SPI limit (20 MHz write) | SSD1680 datasheet rev 1.4 (April 2021) | Solomon Systech |
 | Pins: SDI 1, CLK 2, CS 3, DC 4, RST 5, BUSY 6; Vext 18, high = on, powers the panel only | arduino-esp32 `variants/heltec_vision_master_e290/pins_arduino.h` (LGPL-2.1) and Meshtastic `variants/esp32s3/heltec_vision_master_e290/variant.h` (GPL-3.0); pin numbers only | |
-| The panel's first column is the controller's source 8, so its RAM window starts at byte 1 | Meshtastic's driver header (a note, no code used) | |
+| The panel's first column is the controller's source 8, so its RAM window was first set to start at byte 1; on the real panel that left a band of noise, and byte 0 is right (#59) | Meshtastic's driver header (a note, no code used), then the panel | |
 
 The driver (`firmware/asterism-plugin-display-e290/src/ssd1680.rs`) was
 written from the datasheet. Each update powers the panel if needed (Vext),
@@ -636,9 +636,8 @@ protects the panel, and the panel is not on the packet or audio path.
 ### Bring-up checklist
 
 For whoever has the board. Record results on this page with the date, then
-move the status row above to *Verified on hardware*. Written before
-partial refreshes were turned off: where a step expects a partial refresh,
-expect a full one.
+move the status row above to *Verified on hardware*. This checklist was for
+the first bring-up; the results are in the status table.
 
 1. **Build and flash.** NVS (the provisioned settings) is left as it is:
 
@@ -724,11 +723,10 @@ Measured from the board (no panel inspection):
 | Internal heap used at peak | 218 KiB by the status line's count (197 KiB in the link soak without the display): about 21 KiB more, mostly frame buffers |
 | Deep sleep after each update | Command sent every time; current draw not measured |
 
-Not checked (needs eyes on the panel): whether anything is visible at
-all, orientation (`ROTATE_180`), the one-byte RAM X offset (`RAM_X_START`)
-and edge noise, black and white the right way round, ghosting after 30
-partial refreshes, whether a partial refresh looks clean or leaves traces,
-and the 30-minute idle full refresh (not run). The reference images are in
+Not checked in that run: anything that needs eyes on the panel. The picture,
+its orientation and edges, and partial refreshes were seen by eye later (the
+status table has the dates). The 30-minute idle full refresh has no record. The
+reference images are in
 [docs/images/display](../images/display/).
 
 ## Flashing

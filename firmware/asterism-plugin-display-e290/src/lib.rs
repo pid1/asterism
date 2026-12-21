@@ -19,7 +19,7 @@
 //! [`ssd1680`].
 //!
 //! Driven on hardware (refresh timing, frames identical to the host render,
-//! no late ticks); what the panel shows has not been checked by eye yet. See
+//! no late ticks), and full and partial refreshes seen by eye. See
 //! the bring-up results on the platform page (docs/platforms/heltec-e290.md).
 
 pub mod ssd1680;

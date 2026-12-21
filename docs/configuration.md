@@ -21,9 +21,9 @@ first (`espflash erase-flash`; on the MagTag, `esptool --chip esp32s2
 erase-flash` in download mode).
 
 Hardening (flash encryption and encrypted NVS, and optionally Secure Boot
-v2) is opt-in and irreversible. Flash encryption is so far verified on
-hardware in development mode on one Nanit; Secure Boot has not run on any
-board yet. See [Security](security.md#hardening) for
+v2) is opt-in and irreversible. Both are verified on hardware on one Nanit,
+taken from development mode to release mode with Secure Boot; turning on
+Secure Boot on a fresh board in one step has not been tried. See [Security](security.md#hardening) for
 exactly what each mode protects. When `firmware/hardening.local/nvs-keys.bin`
 exists, `provision` asks the board whether flash encryption is on
 (`esptool get-security-info`, read-only) and encrypts the settings with
@@ -599,8 +599,10 @@ Saving writes to flash, which pauses the node for a moment, so **a save
 is up**: the page says "Not saved: a call is up; save when the node is idle"
 and nothing changes. A save is also refused, with the reason on the page,
 while a firmware update is running (and, on boards with Bluetooth
-onboarding, while a window is open): only one of them runs at a time. A wrong Wi-Fi setting takes the board off your network; then only
-`provision` over USB can fix it.
+onboarding, while a window is open): only one of them runs at a time. A
+wrong Wi-Fi setting takes the board off your network. Fix it with `provision`
+over USB, or over [Bluetooth](#bluetooth-onboarding) on a board that has a
+way to open a window.
 
 Settings are stored exactly as `provision` stores them (same NVS keys and
 types), so the two agree. **`provision` rewrites the whole NVS partition**
@@ -699,7 +701,7 @@ Screenshots (`asterism-host`, example data, phone width):
 
 <p>
   <img src="images/webui/status-light.png" width="260" alt="Web UI status page in light appearance: the default-password warning, node 123456 not registered, one outgoing transceive node link to 654321 shown as Idle, and the node's counters.">
-  <img src="images/webui/settings-dark.png" width="260" alt="Web UI settings page in dark appearance: Wi-Fi, Node, Links, Test client and Device sections, with secrets shown only as Set or Not set.">
+  <img src="images/webui/settings-dark.png" width="260" alt="Web UI settings page in dark appearance: Wi-Fi, Node, Links, Announcements and Device sections, with secrets shown only as Set or Not set.">
 </p>
 
 All of them, light and dark, are in [images/webui](images/webui/).
@@ -753,7 +755,8 @@ profile, the pairing rules and their limits are in
   `link_allowlist`, `nodes`, `dns_domain`, `allow_same_nat`,
   `ble_boot_window`, and on the generic build `status_led_gpio` and
   `button_gpio`. The test client, client accounts, inbound lists,
-  startup link, announcement, web UI and update settings, `volume`, `brightness` and `echo_test` stay USB-only
+  startup link, port mapping, statpost, announcement, mesh, web UI and update
+  settings, `volume`, `brightness` and `echo_test` stay USB-only
   (or the web UI, for the settings it shows). `web_admin_password` follows
   the web UI's policy and is stored as [its salted
   record](#the-admin-password-record), never as text; it cannot be cleared
@@ -771,7 +774,7 @@ included.
 
 `build-firmware` ends by searching the built ELF, the flashable app image and
 the bootloader for the values of `wifi_ssid`, `wifi_pass`, `node_password`,
-`test_client_secret`, `web_admin_password` and every `[[client]]` secret from
+`test_client_secret`, `web_admin_password`, `mesh_key`, `tts_key` and every `[[client]]` secret from
 `firmware/secrets.toml` (`firmware/tools/check_image_secrets.py`). It fails
 the build if any is found, and prints key names only (`client 2 secret` for
 the second table).
@@ -923,6 +926,7 @@ callsign = "N0CALL"           # sent as the CW ID; unset: nothing is transmitted
 # polite_id_ms = 30000        # polite ID window (ASL3 politeid)
 # rf_commands = false         # decoded DTMF may run link commands
 # mute_dtmf = true            # keep DTMF off the links
+# half_duplex = true          # never key up while someone is on the channel
 ```
 
 A setting out of range stops the host at start. With `--control`, the
@@ -940,8 +944,4 @@ for the simulated radio only.
 
 - **Onboarding from Pocket Shack** (a native app, for iPhone users) over the
   Bluetooth profile above.
-- **Secure Boot on hardware**: `harden --secure-boot` builds, signs and
-  simulates it ([Security](security.md#secure-boot-v2)), but it has not been
-  run on a board, and the MagTag's bootloader does not fit with it.
-  Published images stay unhardened by design.
 - **HTTPS** for the web UI on boards with the resources for it.

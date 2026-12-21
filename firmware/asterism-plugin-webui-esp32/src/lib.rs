@@ -1,6 +1,6 @@
 //! # asterism-plugin-webui-esp32
 //!
-//! The LAN web UI on an ESP32-S3: ESP-IDF's `esp_http_server` (through
+//! The LAN web UI on the boards: ESP-IDF's `esp_http_server` (through
 //! esp-idf-svc) on port 80, answering every request with
 //! [`asterism_plugin_webui::WebUi`], which holds all the logic (LAN-only
 //! check, sessions, CSRF, password hashing, pages).
@@ -8,7 +8,7 @@
 //! What this crate adds, and why:
 //!
 //! - **Its own low-priority task**: the HTTP server task runs at priority 5
-//!   on core 0, while the node thread runs at priority 20 on core 1, so
+//!   on core 0, while the node thread runs at priority 20 (on core 1 of the ESP32-S3), so
 //!   serving a page cannot delay the 20 ms audio tick. The node publishes
 //!   its status with `try_lock`; this side only reads it.
 //! - **Stack and buffers in PSRAM**: the server task's 10 KiB stack is

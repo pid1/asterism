@@ -14,7 +14,7 @@
 //! Taken from app_rpt (`statpost()`, `do_link_post()` and `do_key_post()` in
 //! `apps/app_rpt.c`, app_rpt 3.10.9 and 3.11.0) and checked against ASL3
 //! posting to a local receiver (`conformance/captures/asl3/
-//! asl3-statpost-1998.requests.jsonl`). A plain HTTP GET, no body, of
+//! asl3-statpost-1998.requests.json`). A plain HTTP GET, no body, of
 //!
 //! ```text
 //! <statpost_url>?node=<node>&time=<unix time>&seqno=<n><pairs>

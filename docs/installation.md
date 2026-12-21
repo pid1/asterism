@@ -133,7 +133,9 @@ save the answers. See [Configuration](configuration.md) for every setting.
 
 **Security:** the settings live in the board's flash unencrypted. Anyone with
 physical access to the board can read your Wi-Fi passphrase and node
-password back. Encrypted storage is planned for release builds.
+password back. You can encrypt them by hardening the
+board, with a build you make yourself; it can't be undone
+([Security](security.md#hardening)). Release images leave them unencrypted.
 
 | Command | What it does |
 |---|---|

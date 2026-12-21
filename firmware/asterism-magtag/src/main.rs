@@ -13,7 +13,7 @@
 //!   the volume and turn the NeoPixels off ([`status`]).
 //!
 //! The S2 has no Bluetooth, so this board is set up over USB only
-//! (`provision`). Provisioning key read by this board only: `volume` (u8,
+//! (`provision`). Provisioning key of the boards with a speaker: `volume` (u8,
 //! 0 to 100, default 70; buttons B and C change and save it).
 
 mod audio;

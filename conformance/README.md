@@ -15,7 +15,8 @@ in no RFC, so the registration mock (`regmock.py`) follows the contract recorded
 plugin's documentation and the observed service, not from an independent reading. Likewise
 statpost (STP-01 to STP-03): its receiver (`statpost_receiver.py`) only records requests, and the
 scenarios compare Asterism's reports with ASL3's own, captured with that receiver
-([docs/conformance.md](../docs/conformance.md#statpost-receiver)).
+([docs/conformance.md](../docs/conformance.md#statpost-receiver)). The GSM decoder is a port of the
+one in `crates/asterism-plugin-codec-gsm`, checked against libgsm's own output.
 
 ## Layout
 
@@ -65,7 +66,7 @@ python -m pytest scenarios
 | `ASTERISM_DUT_AUTH` | Set to `none` when the DUT was built without an auth plugin (AUTH-00 skips otherwise) |
 | `ASTERISM_BIND` | Local address to bind (default `0.0.0.0`) |
 | `ASTERISM_REPORT` | Report path (or `--conformance-report`); default `reports/conformance-report.json` |
-| `ASTERISM_HOST_BIN` | `asterism-host` binary for the managed-DUT scenarios in `test_links.py` and `test_registration.py` (they skip when unset) |
+| `ASTERISM_HOST_BIN` | `asterism-host` binary for the managed-DUT scenarios: every file but `test_scenarios.py` and `test_load.py` (they skip when unset) |
 | `ASTERISM_DUT_PORT` | UDP port of the managed DUT (default 4570, where the ASL3 VM expects node 1997) |
 | `ASTERISM_ASL3` | `host:port` of the ASL3 reference peer, e.g. `127.0.0.1:4569`; scenarios that need it skip when unset or not running |
 | `ASTERISM_ASL3_SSH` | The VM's ssh wrapper (default `reference/asl3/ssh`) |
@@ -82,9 +83,9 @@ ASTERISM_HOST_BIN=$PWD/target/debug/asterism-host ASTERISM_ASL3=127.0.0.1:4569 \
 ```
 
 `conformance-suite` (`run-dut-suite`) does all of this in one go, as CI does: it builds
-`asterism-host`, runs `test_links.py` and `test_registration.py`, then `test_scenarios.py` against
-an MD5 and an `auth = "none"` asterism-host, then `test_clients.py` (several client accounts, no
-VM), and fails on any unexpected skip. See
+`asterism-host`, runs every scenario file but `test_load.py` (BR-03, ten minutes, only on request), with
+`test_scenarios.py` against both an MD5 and an `auth = "none"` asterism-host, and fails on any
+unexpected skip. See
 [docs/conformance.md](../docs/conformance.md#ways-to-run-it).
 
 Only point the harness at the ASL3 reference peer, your own node or the scripted server. Never at a
@@ -162,9 +163,9 @@ HANGUP, answers unknown-call frames with INVAL.
 | DTMF: single RFC DTMF frame, or DTMF_BEGIN (0x0C) / DTMF_END (0x01) | Implemented; the values match an ASL3 capture |
 | JSON-lines trace, pcap | Implemented. The pcap was checked with tshark (IAX2 dissected, 0 malformed) |
 | HTTP registration: a local mock of the service (`regmock.py`), never the real one | Implemented (REG-01, REG-02) |
-| ADPCM (format 0x20) encode and decode, bit-exact with ASL3 (`iax2.AdpcmState`), for decoding a DUT's pcap (COD-01) | Implemented; the scripted peer itself still calls and answers in μ-law only |
-| GSM 06.10 (format 0x2) decode, bit-exact with ASL3's libgsm (`iax2.GsmDecoder`, ported from `crates/asterism-plugin-codec-gsm`, libgsm's notice kept), for decoding a DUT's pcap (COD-02) | Implemented; decode only; the scripted peer itself still calls and answers in μ-law only |
-| IPv6, trunking (meta trunk frames), encryption, RSA, IAX2 REGREQ registration, transfers, codecs other than μ-law in the scripted peer | Planned / not implemented |
+| ADPCM (format 0x20) encode and decode, bit-exact with ASL3 (`iax2.AdpcmState`), for decoding a DUT's pcap (COD-01) and a call's audio (AUD-01) | Implemented; the scripted peer can call as an ADPCM listener, but answers in μ-law only |
+| GSM 06.10 (format 0x2) decode, bit-exact with ASL3's libgsm (`iax2.GsmDecoder`, ported from `crates/asterism-plugin-codec-gsm`, libgsm's notice kept), for decoding a DUT's pcap (COD-02) and a call's audio (AUD-01) | Implemented; decode only; the scripted peer can call as a GSM listener, but answers in μ-law only |
+| IPv6, trunking (meta trunk frames), encryption, RSA, IAX2 REGREQ registration, transfers, sending or answering in codecs other than μ-law | Planned / not implemented |
 
 ### Scenarios
 
@@ -184,10 +185,17 @@ The full catalog (every ID, its pass criteria and status) is in
 | TOK-01 | Implemented (`test_links.py`): the DUT links to a scripted node that answers CALLTOKEN from source call 0 or 1, with no duplicate, a late duplicate CALLTOKEN before ACCEPT, or one on the established link; asserted from the DUT's own pcap. Also against ASL3 1998 (VM) |
 | REG-01, REG-02 | Implemented (`test_registration.py`): managed `asterism-host` as node 123456 with `[registration_mock]` pointed at `regmock.py`; REG-02 holds a client call up and PINGs it throughout |
 | CLI-03, AUTH-01 | Implemented (`test_clients.py`): managed `asterism-host` with three made-up client accounts; CLI-01's checks for each (shared in `asterism_conformance/checks.py`), revocation by restart, and the failed-login block |
+| ANN-01, ANN-02 | Implemented (`test_announce.py`): managed `asterism-host` with announcements on, plus the ASL3 VM or scripted peers |
+| COD-01, COD-02 | Implemented (`test_links.py`): ASL3 limited to one codec; the DUT's own pcap decoded and compared |
+| STP-01 to STP-03 | Implemented (`test_statpost.py`): reports to `statpost_receiver.py`, compared with ASL3's captured ones |
+| WEB-01 to WEB-04 | Implemented (`test_webui.py`): managed `asterism-host` with the web UI on |
+| TOT-01, ID-01, DTM-01 | Implemented (`test_radio.py`): a simulated radio on a simulated clock |
+| BR-03 | Implemented (`test_load.py`): every leg talking for ten minutes against a DUT you started; only with `ASTERISM_BR03=1` |
 | AUD-01 | Implemented (`test_audio_quality.py`): speech and a tone from one client to another through the DUT; dropouts by comparing sent and received audio (`asterism_conformance/audio.py`), MOS-LQO with ViSQOL (`visqol/`, its own environment), delay, SNR and THD |
 
-The self-tests also run every scenario against the scripted server as a stand-in DUT, in both
-`md5` and `none` auth modes. That checks the scenarios themselves, not any real implementation.
+The self-tests also run TOK-02, CLI-01, AUTH-00 and HAR-CALL-01 against the scripted server as a
+stand-in DUT, in both `md5` and `none` auth modes, and check that the others skip cleanly. That
+checks the scenarios themselves, not any real implementation.
 
 ## RFC ambiguities and the choices made
 

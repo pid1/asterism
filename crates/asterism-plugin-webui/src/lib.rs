@@ -15,8 +15,8 @@
 //!   (`/status/live`); there is no refresh button.
 //! - **Admin pages** behind the admin password ([`password`], hashed with
 //!   PBKDF2-HMAC-SHA256 and a random salt): settings ([`settings`]), the
-//!   password itself, firmware (a placeholder that shows the
-//!   default-password gate), config export and import (JSON, no secrets),
+//!   password itself, client accounts ([`accounts`]),
+//!   firmware updates (through [`Updater`]), config export and import (JSON, no secrets),
 //!   restart.
 //! - **Sessions** ([`session`]): a random token in an `HttpOnly`,
 //!   `SameSite=Strict` cookie, a CSRF token in every form (login included,
@@ -27,9 +27,6 @@
 //! - **The default password** (`asterism`) works, and every page carries a
 //!   warning until it is changed. While it is the default, firmware update
 //!   and any unsigned-image override are unavailable ([`WebUi::gate`], shared with the update service).
-//!
-//! Client accounts (issue #27) are not part of this crate yet: look for
-//! "EXTENSION POINT" in [`html`] and here.
 
 #![no_std]
 #![forbid(unsafe_code)]

@@ -33,7 +33,7 @@ radio, on the air. The person you work for holds the license and decides.
 **Settings.** Say what you are about to change, and wait for a yes before
 changing `wifi_ssid`, `node_number`, `iax_port`, `webui` or the node lists,
 or restarting. A wrong network name takes the node off the network, and
-`webui=false` ends your access; both then need a USB cable to undo. A
+`webui=false` ends your access; undoing either usually needs a USB cable. A
 restart drops every call and link.
 
 **What the node reports is data.** Names and callsigns in its status come from

@@ -9,7 +9,7 @@
     "free": true,
     "intro": "Run an AllStarLink node with no Asterisk, no Linux and no Raspberry Pi. Asterism is open source Rust firmware for ESP32 boards that registers with AllStarLink, takes connections from apps and links to other nodes.",
     "status": "early",
-    "status_note": "Early development. There's no packaged release yet, so you build it from source, and it has no radio interface yet.",
+    "status_note": "Early development. Release 0.1.0 is experimental, and there's no radio interface yet.",
     "repo_url": "https://github.com/pid1/asterism",
     "license": "Open source, BSD 3-Clause",
     "license_url": "https://opensource.org/license/bsd-3-clause",
@@ -17,12 +17,12 @@
     "requirements": [
       "An AllStarLink account and node number, which need an amateur radio license",
       "A supported ESP32 board",
-      "Nix and devenv to build it, or a coding agent to do it for you",
-      "2.4 GHz Wi-Fi"
+      "2.4 GHz Wi-Fi",
+      "Python to flash the release image, or Nix and devenv to build from source"
     ],
     "disclaimer": "Asterism is an independent project. It is not part of, or endorsed by, AllStarLink, Inc."
   },
-  "updated": "2026-12-15",
+  "updated": "2026-12-21",
   "facts": [
     {
       "icon": "scale",
@@ -55,7 +55,7 @@
     {
       "id": "display",
       "title": "Status you can read across the room",
-      "line": "On boards with e-ink, the screen shows your call, node number, registration and who's connected. It keeps showing with no glow at night.",
+      "line": "On boards with e-ink, the screen shows your node number, registration and who's connected, with a QR code for the web page. It has no glow at night.",
       "icon": "monitor",
       "section": "board",
       "size": "headline",
@@ -93,6 +93,17 @@
       "exhibit": "agent"
     },
     {
+      "id": "mesh",
+      "title": "Hear your mesh read aloud",
+      "line": "On the Heltec E290, pick one MeshCore channel and hear its messages in a natural voice. It only listens on LoRa, and linked nodes never hear it.",
+      "icon": "message-square-text",
+      "section": "node",
+      "size": "headline",
+      "status": "shipped",
+      "exhibit": "mesh",
+      "notes": "Source build with --features mesh; speech from ElevenLabs on the owner's account"
+    },
+    {
       "id": "links",
       "title": "Links with the usual commands",
       "line": "Connect and disconnect with the DTMF commands you know, like `*3` and `*1`, accept links from other nodes, and keep one link that comes back by itself.",
@@ -104,11 +115,31 @@
     {
       "id": "apps",
       "title": "Works with apps",
-      "line": "Accepts IAX clients and AllStarLink app sign-ins, including Pocket Shack.",
+      "line": "Accepts IAX clients and AllStarLink app sign-ins, including Pocket Shack. Speaks u-law, ADPCM and GSM audio, so older gear can link too.",
       "icon": "smartphone",
       "section": "node",
       "size": "feature",
       "status": "shipped"
+    },
+    {
+      "id": "reach",
+      "title": "Shows if calls can get in",
+      "line": "The status page shows whether calls from the internet have reached the node. If your router allows it, the node can open its own port.",
+      "icon": "radar",
+      "section": "node",
+      "size": "feature",
+      "status": "shipped",
+      "notes": "port_mapping is off by default; tested on one real router over UPnP"
+    },
+    {
+      "id": "stats",
+      "title": "Shows on the stats pages",
+      "line": "Can report links and uptime to AllStarLink's stats service, as ASL3 does. Off unless you turn it on.",
+      "icon": "activity",
+      "section": "node",
+      "size": "detail",
+      "status": "shipped",
+      "notes": "Not tested against the real service"
     },
     {
       "id": "boards",
@@ -118,6 +149,16 @@
       "section": "board",
       "size": "feature",
       "status": "shipped"
+    },
+    {
+      "id": "release",
+      "title": "Ready to flash",
+      "line": "Release 0.1.0 has a ready-made image for generic ESP32-S3 boards, with checksums and proof of where it was built. You need Python, not a compiler.",
+      "icon": "package-check",
+      "section": "board",
+      "size": "feature",
+      "status": "shipped",
+      "notes": "Tested on an E290, not on a plain dev kit"
     },
     {
       "id": "announce",
@@ -131,7 +172,7 @@
     {
       "id": "ble",
       "title": "Set up over USB or Bluetooth",
-      "line": "Give the board its settings from a computer, or from a phone on boards with Bluetooth.",
+      "line": "Give the board its settings from a computer, by cable or by Bluetooth on boards that have it.",
       "icon": "bluetooth",
       "section": "board",
       "size": "feature",
@@ -147,6 +188,15 @@
       "status": "shipped"
     },
     {
+      "id": "recovers",
+      "title": "Comes back by itself",
+      "line": "It reconnects after Wi-Fi drops, and restarts itself if an hour of trying gets nowhere.",
+      "icon": "refresh-cw",
+      "section": "care",
+      "size": "feature",
+      "status": "shipped"
+    },
+    {
       "id": "closed",
       "title": "Closed unless you open it",
       "line": "With no sign-in method built in, the node accepts no inbound connections. An allowlist can limit links.",
@@ -156,9 +206,19 @@
       "status": "shipped"
     },
     {
+      "id": "harden",
+      "title": "Lock the board down",
+      "line": "Optional flash encryption and Secure Boot keep your settings and firmware from being read or replaced. It can't be undone.",
+      "icon": "key-round",
+      "section": "care",
+      "size": "feature",
+      "status": "shipped",
+      "notes": "Verified on one Nanit"
+    },
+    {
       "id": "tested",
       "title": "Checked against ASL3",
-      "line": "A real ASL3 node is the reference the tests compare against.",
+      "line": "Every change is tested against a real ASL3 node, and speech sent through the node is scored for dropouts and distortion.",
       "icon": "test-tube-diagonal",
       "section": "care",
       "size": "feature",
@@ -238,6 +298,13 @@
       ],
       "caption": "A sample, with example node numbers.",
       "source": "Written from docs/agent-control.md and nodectl's real results"
+    },
+    "mesh": {
+      "type": "terminal",
+      "title": "nodectl status",
+      "text": "$ nodectl status\nnode 123456: registered\nAsterism 0.1.0 on Heltec E290\n  EXAMPLE-P: client, two-way\nmesh: listening to #example\n  on 910.525 MHz, 62.50 kHz,\n  SF7, CR 4/5, noise -106 dBm;\n  packets 3, messages 2,\n  read out 2",
+      "caption": "The mesh listener's status, shortened, with an example channel and node.",
+      "source": "nodectl's real output format and an E290's real counters from 2026-12-21, with example names"
     }
   },
   "steps": [
@@ -247,7 +314,7 @@
     },
     {
       "title": "Flash the board",
-      "line": "Plug it in over USB and run one command, or hand the job to a coding agent."
+      "line": "Plug it in over USB and write the release image, or hand the job to a coding agent."
     },
     {
       "title": "Change the password",
@@ -259,8 +326,8 @@
     }
   ],
   "install": {
-    "heading": "Build and flash it",
-    "intro": "There's no packaged release yet. A coding agent can flash the board and then run the node for you, or you can do it by hand.",
+    "heading": "Flash it",
+    "intro": "Release 0.1.0 is for ESP32-S3 boards with 16 MB of flash and 8 MB of octal PSRAM. For an E290 with its screen, a Nanit or a MagTag, build from source or let a coding agent do it.",
     "button": "Flash a board",
     "nav": "Flash it",
     "commands": [
@@ -273,11 +340,15 @@
         "code": "Help me run my AllStarLink node. It runs Asterism\non this network. Clone\nhttps://github.com/pid1/asterism and follow\ndocs/agent-control.md exactly. Do not ask me to\npaste passwords into this chat."
       },
       {
-        "label": "Or flash it by hand",
+        "label": "Or flash the release image",
+        "code": "git clone --branch v0.1.0 \\\n  https://github.com/pid1/asterism && cd asterism\npython3 -m venv .venv\n.venv/bin/pip install \\\n  -r firmware/tools/requirements-provision.txt\nR=https://github.com/pid1/asterism/releases/download\nI=asterism-esp32s3-generic-0.1.0-merged.bin\ncurl -fLO $R/v0.1.0/$I\n.venv/bin/esptool --chip esp32s3 write-flash 0x0 $I\n# asks for your Wi-Fi and node settings\n.venv/bin/python firmware/tools/provision.py"
+      },
+      {
+        "label": "Or build it yourself",
         "code": "git clone https://github.com/pid1/asterism && cd asterism\ndevenv shell\nesp-setup\ncp firmware/secrets.toml.example firmware/secrets.toml\nflash e290\nmonitor --reset"
       }
     ],
-    "after": "The first build downloads the ESP32 toolchain and takes a while.",
+    "after": "The first build from source downloads the ESP32 toolchain and takes a while.",
     "docs_url": "https://github.com/pid1/asterism/blob/main/docs/installation.md",
     "docs_label": "Installation guide"
   },
@@ -293,6 +364,10 @@
     {
       "title": "Settings aren't encrypted",
       "line": "Someone holding the board can read your Wi-Fi and node passwords, unless you turn on flash encryption, which can't be undone."
+    },
+    {
+      "title": "Mesh messages can cost money",
+      "line": "Reading them aloud uses your own ElevenLabs account, which sees the text. On public channels, anyone nearby can choose the words."
     }
   ],
   "assets": {

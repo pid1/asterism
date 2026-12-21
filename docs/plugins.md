@@ -18,6 +18,8 @@ build for `wasm32v1-none` too (no CI check covers that).
 | `asterism-plugin-codec-gsm` | `codec::Codec` | GSM 06.10 full rate (IAX2 format 0x2), a port of libgsm, bit-exact with libgsm and ASL3, for peers that cannot do μ-law. In `asterism-host` and every board's firmware (cargo feature `codec-gsm`, on by default; the test-only `codec-bench` feature times it on a board) |
 | `asterism-plugin-webui` | (none; an HTTP request in, a response out, through its own `Backend` trait) | The LAN web UI without the HTTP server: LAN-only and Host checks, sessions, CSRF, admin password hashing, settings schema, export and import, HTML pages |
 | `asterism-plugin-ota` | (none; bytes in, a verdict out) | Updates without the I/O: the signed manifest, Ed25519 verification, versions, the update session, the post-boot self-test and the auto-update schedule. See [Updates](updates.md) |
+| `asterism-plugin-mesh-meshcore` | (none; a LoRa packet in, a message out) | MeshCore channel messages, receive only. In the E290's firmware with `--features mesh`. See [Mesh messages](mesh.md) |
+| `asterism-plugin-tts-elevenlabs` | (none; the platform does the HTTPS POST) | ElevenLabs speech as 8 kHz μ-law: the request, the reply and its errors. Used by the mesh listener |
 | `asterism-plugin-id-cw` | (none; a callsign in, 20 ms PCM frames out) | Station ID in CW (20 WPM, 800 Hz, −20 dBFS), used by `asterism-radio`. Not in firmware yet: no board has a radio ([Radio](radio.md#station-identification-and-timeout)) |
 
 With no `Auth` plugin the core's `DenyAll` rejects every inbound call.
@@ -26,7 +28,7 @@ Board-specific plugins live in the firmware workspace and use ESP-IDF:
 
 | Crate | Board | What it does |
 |---|---|---|
-| `firmware/asterism-plugin-display-e290` | Heltec Vision Master E290; its driver layer also on the MagTag | Drives the e-ink panel (SSD1680) with `asterism-plugin-display-status`; behind the `display` feature of `asterism-e290`, off by default. The MagTag's IL0373 driver (`firmware/asterism-magtag/src/il0373.rs`) reuses its `EPaper` layer. Verified on the E290 (full refreshes only) |
+| `firmware/asterism-plugin-display-e290` | Heltec Vision Master E290; its driver layer also on the MagTag | Drives the e-ink panel (SSD1680) with `asterism-plugin-display-status`; behind the `display` feature of `asterism-e290`, off by default. The MagTag's IL0373 driver (`firmware/asterism-magtag/src/il0373.rs`) reuses its `EPaper` layer. Verified on the E290, full and partial refreshes |
 | `firmware/asterism-plugin-webui-esp32` | every board | Serves `asterism-plugin-webui` with ESP-IDF's `esp_http_server` on port 80; stores settings in NVS as `provision` does; on unless `webui = "false"`; verified on the E290 |
 | `firmware/asterism-plugin-ota-esp32` | every board | Writes updates into the inactive app slot, runs the self-test and rollback, fetches releases, and the opt-in daily update; the API the web UI calls. Verified on the E290, except automatic updates and fetching a release |
 | `firmware/asterism-plugin-ble-onboard` | E290, generic ESP32-S3 and Nanit (not the MagTag: no Bluetooth) | Bluetooth LE onboarding on NimBLE: the GATT server, the button, NVS commits; the profile, validation and state machine are in the host-tested `crates/asterism-ble-onboard` (`no_std` + `alloc`). See [Bluetooth LE onboarding](ble-onboarding.md); verified on the E290 with the display, not yet on boards without one |
@@ -139,7 +141,8 @@ Refresh policy (`RefreshPolicy`, unit-tested):
 
 - redraw only when the rendered frame differs from the one on the panel;
 - never while any leg is keyed: the refresh waits until all are unkeyed;
-- at most one refresh every 30 s while the screen stays the same kind
+- at most one refresh every 5 s on a panel with partial refreshes (30 s
+  without them) while the screen stays the same kind
   (link, talker or registration changes on the node screen); a change to
   another kind of screen (the node coming online, Wi-Fi lost) after
   5 s; the Bluetooth passkey appearing or going at once, whatever was

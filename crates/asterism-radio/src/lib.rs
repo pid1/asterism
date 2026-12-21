@@ -34,8 +34,8 @@
 //! ([`RadioConfig::callsign`]), and PTT is off from the first call.
 //!
 //! The receive path keeps running while PTT is on (a simplex radio hears
-//! nothing then), and the transmitter does not wait for the receiver to
-//! be quiet.
+//! nothing then). By default the port is half duplex: it never keys up while
+//! the receiver hears someone ([`RadioConfig::half_duplex`]).
 //!
 //! ## Use
 //!

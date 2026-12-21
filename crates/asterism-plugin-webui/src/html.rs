@@ -504,7 +504,7 @@ pub fn settings_page(
             out.push_str("</div>");
         }
         out.push_str("<p>Every setting here is read when the node starts: save, then restart. Passwords and secrets are never shown; leave a secret empty to keep it. \
-A wrong Wi-Fi setting takes the node off the network, and then only <code>provision</code> over USB can fix it.</p>\
+A wrong Wi-Fi setting takes the node off the network, and then it takes <code>provision</code> over USB, or Bluetooth setup, to fix it.</p>\
 <p>Saving writes to flash, which pauses the node for a moment, so the board saves only while no call or link is up.</p>\
 <form method=\"post\" action=\"/settings\">");
         hidden_csrf(out, csrf);

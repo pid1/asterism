@@ -11,7 +11,7 @@ Details of the peer and every RFC ambiguity are in
 | What | How | Needs |
 |---|---|---|
 | Self-tests | `conformance` | Nothing. Every DUT scenario skips |
-| Scenarios against a running DUT | `ASTERISM_DUT=127.0.0.1:4571 ASTERISM_DUT_USER=... ASTERISM_DUT_SECRET=... ASTERISM_DUT_NODE=1997 conformance scenarios` | Any IAX2 node you started (TOK-02, CLI-01, AUTH-00, HAR-CALL-01) |
+| Scenarios against a running DUT | `ASTERISM_DUT=127.0.0.1:4571 ASTERISM_DUT_USER=... ASTERISM_DUT_SECRET=... ASTERISM_DUT_NODE=1997 conformance scenarios` | Any IAX2 node you started (TOK-02, CLI-01, AUTH-00, HAR-CALL-01, AUD-01; with `ASTERISM_BR03=1` also the ten-minute BR-03) |
 | Link scenarios with a managed DUT | `ASTERISM_HOST_BIN=$PWD/target/debug/asterism-host ASTERISM_ASL3=127.0.0.1:4569 conformance scenarios/test_links.py scenarios/test_announce.py` | A built `asterism-host`; the ASL3 VM for the scenarios marked VM below |
 | Registration scenarios | `ASTERISM_HOST_BIN=$PWD/target/debug/asterism-host conformance scenarios/test_registration.py` | A built `asterism-host` (the registration mock starts itself; no VM) |
 | Statpost scenarios | `conformance-suite statpost` (or `ASTERISM_HOST_BIN=... ASTERISM_ASL3=127.0.0.1:4569 conformance scenarios/test_statpost.py`) | A built `asterism-host` (the receiver and the registration mock start themselves); the ASL3 VM for STP-02 only |
@@ -124,7 +124,7 @@ here. "VM" marks scenarios that need the ASL3 reference peer. Status is
 | WEB-02 | Web UI login, CSRF and secrets | Login refused without its CSRF token and with a wrong password; a settings POST refused without the session's CSRF token or from another Origin; a saved secret shows only as Set and never appears in a response or the export | | Implemented |
 | WEB-03 | Web UI default-password gate | The firmware page refuses updates while the password is the default; after a change the gate opens and the old password no longer logs in | | Implemented |
 | WEB-04 | Link control over the web UI with `nodectl`, between two managed hosts | Refused without a password, with a wrong one and with the default one; then listen-only, two-way, unlink and unlink all take effect and the far node sees the link; an unknown node and a bad setting are refused with the reason; no secret on a command line, in output or sent to a public address | | Implemented |
-| FUZZ-01 | Frame parser fuzzing, time-boxed | No panics | | Implemented: `parse_frame`, `parse_ies` and `dns_wire` run 3 minutes each on every pull request and 30 minutes weekly (`.github/workflows/fuzz.yml`, `fuzz` command); a crash fails the job and uploads the reproducer. See [Development](development.md#fuzzing) |
+| FUZZ-01 | Frame parser fuzzing, time-boxed | No panics | | Implemented: `parse_frame`, `parse_ies`, `dns_wire` and `portmap_wire` run 3 minutes each on every pull request and 30 minutes weekly (`.github/workflows/fuzz.yml`, `fuzz` command); a crash fails the job and uploads the reproducer. See [Development](development.md#fuzzing) |
 | HAR-CALL-01 | Harness smoke test: client call | Connect, 2 s tone, PING/LAGRQ answered, clean HANGUP (skips with `ASTERISM_DUT_AUTH=none` or no credentials) | | Implemented |
 
 LNK-02, LNK-03, LNK-05 and the same-NAT rule have also been run by hand
@@ -132,11 +132,13 @@ against the E290 with the ASL3 VM pointed at it (`ASL3_DUT_ADDR`); the
 procedure and results are in
 [Heltec E290](platforms/heltec-e290.md#manual-check-an-asl3-node-linking-in).
 
-TOK-02, CLI-01, AUTH-00 and HAR-CALL-01 run against any DUT you started
-(`ASTERISM_DUT`). The other implemented scenarios are in
+TOK-02, CLI-01, AUTH-00, HAR-CALL-01, BR-03 (`scenarios/test_load.py`, only when
+asked for) and AUD-01 (`scenarios/test_audio_quality.py`) run against any DUT you
+started (`ASTERISM_DUT`); AUD-01 starts its own without one. The other implemented scenarios are in
 `scenarios/test_links.py`, `scenarios/test_announce.py`,
 `scenarios/test_registration.py`, `scenarios/test_clients.py`,
-`scenarios/test_webui.py` and `scenarios/test_radio.py` and start their
+`scenarios/test_statpost.py`, `scenarios/test_webui.py` and
+`scenarios/test_radio.py` and start their
 own `asterism-host`. Managed DUTs run with announcements off (the
 harness writes `[announce] enabled = false`) because link and bridge
 scenarios count the audio each leg receives; the ANN scenarios and TXT-01
@@ -301,7 +303,8 @@ ASL3 1998 calls the DUT, the DUT answers each NEW with a CALLTOKEN from
 source call 0, and ASL3 ignores it and retransmits the NEW at +2, +12 and
 +22 s.
 
-`asterism-dut/dut-1997-asl3.pcap` was captured inside the VM (`tcpdump -i
+Only the summaries and markers are in the repository; the packet files are
+not. `asterism-dut/dut-1997-asl3.pcap` was captured inside the VM (`tcpdump -i
 enp0s1 udp port 4570`); `.dut-side.pcap` is the same session from
 `asterism-host --pcap`; `.summary.txt` is `reference/asl3/capture summarize`
 of the VM capture with the step markers. Use `tshark -d udp.port==4570,iax2`
