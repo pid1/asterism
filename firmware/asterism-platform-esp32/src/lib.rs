@@ -28,6 +28,7 @@
 //! credentials.
 
 pub mod announce;
+pub mod arp;
 pub mod codec;
 pub mod config;
 pub mod control;
@@ -786,6 +787,7 @@ impl Running {
             "status: ESP-IDF task stacks, least free (bytes): {}",
             sys::system_task_stacks()
         );
+        info!("status: {}", arp::status());
         sys::log_heap("status");
     }
 }

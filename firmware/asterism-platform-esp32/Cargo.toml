@@ -57,6 +57,7 @@ asterism-plugin-lookup-asl-dns.workspace = true
 asterism-plugin-reg-asl-http.workspace = true
 asterism-plugin-statpost.workspace = true
 asterism-txqueue.workspace = true
+asterism-lan-peers.workspace = true
 asterism-portmap = { workspace = true, optional = true }
 asterism-mesh-text = { workspace = true, optional = true }
 asterism-plugin-mesh-meshcore = { workspace = true, optional = true }

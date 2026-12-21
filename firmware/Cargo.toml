@@ -44,6 +44,7 @@ asterism-plugin-reg-asl-http = { path = "../crates/asterism-plugin-reg-asl-http"
 asterism-plugin-statpost = { path = "../crates/asterism-plugin-statpost" }
 asterism-plugin-webui = { path = "../crates/asterism-plugin-webui" }
 asterism-txqueue = { path = "../crates/asterism-txqueue" }
+asterism-lan-peers = { path = "../crates/asterism-lan-peers" }
 asterism-portmap = { path = "../crates/asterism-portmap" }
 asterism-mesh-text = { path = "../crates/asterism-mesh-text" }
 asterism-plugin-mesh-meshcore = { path = "../crates/asterism-plugin-mesh-meshcore" }

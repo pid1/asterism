@@ -79,6 +79,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "asterism-lan-peers"
+version = "0.1.0"
+
+[[package]]
 name = "asterism-maintenance"
 version = "0.1.0"
 
