@@ -144,6 +144,7 @@ Two things to know before you put a node online:
 | [Updates](docs/updates.md) | Signed updates, rollback and your own signing key |
 | [Security](docs/security.md) | What the node exposes and what it does not protect yet |
 | [Radio audio](docs/radio.md) | *Planned*: squelch, CTCSS and DTMF processing for a radio port |
+| [Radio interface](docs/radio-interface.md) | *Planned*: connector pinouts, measurement checklist and hardware for connecting a radio |
 | [Plugins](docs/plugins.md) | How the node is built from plugins, and each plugin |
 | [Development](docs/development.md) | The dev environment, every command and the toolchains |
 | [Conformance](docs/conformance.md) | How Asterism is tested against a real ASL3 node |
