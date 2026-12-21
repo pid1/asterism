@@ -127,6 +127,7 @@ KEYS: dict[str, tuple[str, str, bool]] = {
     # The mesh listener (E290 built with `--features mesh`), off unless `mesh`
     # is true, and the ElevenLabs voice that reads its messages out.
     "mesh": ("mesh", "u8", False),
+    "mesh_network": ("mesh_net", "string", False),
     "mesh_channel": ("mesh_chan", "string", False),
     "mesh_key": ("mesh_key", "string", True),
     "mesh_radio": ("mesh_radio", "string", False),
@@ -422,6 +423,10 @@ def read_nvs(offset: int, size: int, port: str | None, flasher: str, out: Path) 
 # u8 keys written as 1 or 0 from true/false.
 BOOL_KEYS = ("echo_test", "test_may_command", "allow_same_nat", "port_mapping", "statpost", "mesh", "announce", "webui", "ota_allow_older", "ble_boot_window")
 BOOL_WORDS = ("1", "0", "true", "false", "yes", "no", "on", "off")
+# Meshtastic's presets (kHz, spreading factor, coding rate): its default
+# channel is named after them.
+MESHTASTIC_PRESETS = {(500, 7, 5), (250, 7, 5), (250, 8, 5), (500, 9, 5), (250, 9, 5), (250, 10, 5),
+                      (500, 11, 8), (250, 11, 5), (125, 11, 8)}
 # LoRa bandwidths the radio has.
 LORA_KHZ = (7.81, 10.42, 15.63, 20.83, 31.25, 41.67, 62.5, 125, 250, 500)
 # Most entries in `nodes` (MAX_NODE_TABLE in the firmware's config.rs).
@@ -792,26 +797,38 @@ def mesh_problem(values: dict[str, str]) -> str | None:
     """The rules of asterism-device-config's mesh.rs (the firmware's)."""
     name = values.get("mesh_channel", "").strip()
     key = values.get("mesh_key", "").strip()
+    network = values.get("mesh_network", "").strip() or "meshcore"
+    if network not in ("meshcore", "meshtastic"):
+        return "mesh_network must be meshcore or meshtastic"
+    tastic = network == "meshtastic"
+    if tastic and not (1 <= len(name.encode()) <= 11 and name.isprintable()):
+        return "mesh_channel must be Public or a Meshtastic channel's name (1 to 11 bytes)"
     if not 1 <= len(name.encode()) <= 31 or name == "#" or not name.isprintable():
         return "mesh_channel must be Public, a #name, or a private channel's name (1 to 31 characters)"
-    if name.lower() == "public" or name.startswith("#"):
+    if name.lower() == "public" or (name.startswith("#") and not tastic):
         if key:
             return "mesh_key: `Public` and `#name` channels take no key"
     else:
-        raw = b""
-        if re.fullmatch(r"[0-9A-Fa-f]{32}|[0-9A-Fa-f]{64}", key):
-            raw = bytes.fromhex(key)
-        elif re.fullmatch(r"[A-Za-z0-9+/]{22}(==)?|[A-Za-z0-9+/]{43}=?", key):
+        raw, digits = b"", key.removeprefix("0x")
+        if re.fullmatch(r"[0-9A-Fa-f]{32}|[0-9A-Fa-f]{64}", digits) \
+                or (tastic and re.fullmatch(r"0x[0-9A-Fa-f]{2}", key)):
+            raw = bytes.fromhex(digits)
+        elif re.fullmatch(r"[A-Za-z0-9+/]{22}(==)?|[A-Za-z0-9+/]{43}=?", key) \
+                or (tastic and re.fullmatch(r"[A-Za-z0-9+/][AQgw](==)?", key)):
             raw = base64.b64decode(key + "=" * (-len(key) % 4))
         if not any(raw):
-            return "mesh_key must be the private channel's key: 32 or 64 hex digits, or base64 of 16 or 32 bytes"
-    radio = [p.strip() for p in (values.get("mesh_radio", "").strip() or "910.525,62.5,7,5").split(",")]
+            return "mesh_key must be the channel's key: 32 or 64 hex digits, or base64 of 16 or 32 bytes"
+    radio = [p.strip() for p in (values.get("mesh_radio", "").strip()
+                                 or ("906.875,250,11,5" if tastic else "910.525,62.5,7,5")).split(",")]
     if len(radio) != 4 or not re.fullmatch(r"\d{3}(\.\d{1,6})?", radio[0]) \
             or not re.fullmatch(r"\d{1,3}(\.\d{1,3})?", radio[1]) \
             or not (863 <= float(radio[0]) <= 870 or 902 <= float(radio[0]) <= 928) \
             or not any(abs(float(radio[1]) - b) * 200 <= b for b in LORA_KHZ) \
             or not re.fullmatch(r"[5-9]|1[0-2]", radio[2]) or not re.fullmatch(r"[5-8]", radio[3]):
         return "mesh_radio must be MHz,kHz,spreading factor,coding rate, like 910.525,62.5,7,5"
+    if tastic and name.lower() == "public" \
+            and (round(float(radio[1])), int(radio[2]), int(radio[3])) not in MESHTASTIC_PRESETS:
+        return "mesh_channel: `Public` needs the radio settings of a Meshtastic preset"
     if not re.fullmatch(r"[A-Za-z0-9_-]{16,128}", values.get("tts_key", "").strip()):
         return "tts_key must be an ElevenLabs API key"
     if not re.fullmatch(r"([A-Za-z0-9]{8,64})?", values.get("tts_voice", "").strip()):

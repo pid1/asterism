@@ -78,6 +78,18 @@ fn sets_up_what_was_asked() {
     assert_eq!(chip.sent[chip.sent.len() - 2], [0x82, 0xff, 0xff, 0xff]);
 }
 
+#[test]
+fn sync_words() {
+    assert_eq!(usa().sync_register(), SYNC_PRIVATE);
+    let mut chip = Chip::default();
+    let s = Settings::new(906_875_000, 250_000, 11, 5)
+        .unwrap()
+        .with_sync_word(0x2b);
+    Receiver::start(&mut chip, E290, &s).unwrap();
+    let want = [0x0d, 0x07, 0x40, 0x24, 0xb4];
+    assert!(chip.sent.iter().any(|s| s == &want));
+}
+
 /// The driver must never be able to transmit. Data sheet table 11-1.
 #[test]
 fn sends_no_command_that_transmits() {

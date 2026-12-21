@@ -224,6 +224,14 @@ CLUB = {"mesh_channel": "club", "mesh_key": "izOH6cXN6mrJ5e26oRXNcg=="}
     ({"mesh_radio": "433,62.5,7,5"}, "mesh_radio"),
     ({"mesh_radio": "910.525,100,7,5"}, "mesh_radio"),
     ({"tts_key": ""}, "tts_key"),
+    ({"mesh_network": "meshtastic", "mesh_channel": "Public"}, None),
+    ({"mesh_network": "meshtastic", "mesh_channel": "LongFast", "mesh_key": "AQ=="}, None),
+    ({**CLUB, "mesh_network": "meshtastic"}, None),
+    ({**CLUB, "mesh_key": "AQ=="}, "mesh_key"),
+    ({"mesh_network": "meshtastic"}, "mesh_key"),
+    ({"mesh_network": "meshtastic", "mesh_channel": "a name too long"}, "mesh_channel"),
+    ({"mesh_network": "meshtastic", "mesh_channel": "Public", "mesh_radio": "906.875,125,9,5"}, "mesh_channel"),
+    ({"mesh_network": "lorawan"}, "mesh_network"),
     ({"tts_voice": "../x"}, "tts_voice"),
 ])
 def test_mesh(provision, change, setting):

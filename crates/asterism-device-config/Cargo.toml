@@ -12,7 +12,7 @@ keywords = ["iax2", "allstarlink", "ham-radio", "no-std"]
 [features]
 # The mesh listener's settings. Off by default: a board without a LoRa radio
 # does not carry them (the MagTag's app slot has no room to spare).
-mesh = ["dep:asterism-plugin-mesh-meshcore", "dep:asterism-plugin-tts-elevenlabs", "dep:asterism-sx1262-rx"]
+mesh = ["dep:asterism-plugin-mesh-meshcore", "dep:asterism-plugin-mesh-meshtastic", "dep:asterism-plugin-tts-elevenlabs", "dep:asterism-sx1262-rx"]
 
 [dependencies]
 asterism-core = { path = "../asterism-core" }
@@ -20,5 +20,6 @@ asterism-plugin-auth-asl-node = { path = "../asterism-plugin-auth-asl-node" }
 asterism-plugin-auth-asl-public = { path = "../asterism-plugin-auth-asl-public" }
 asterism-plugin-auth-iaxclient = { path = "../asterism-plugin-auth-iaxclient" }
 asterism-plugin-mesh-meshcore = { path = "../asterism-plugin-mesh-meshcore", optional = true }
+asterism-plugin-mesh-meshtastic = { path = "../asterism-plugin-mesh-meshtastic", optional = true }
 asterism-plugin-tts-elevenlabs = { path = "../asterism-plugin-tts-elevenlabs", optional = true }
 asterism-sx1262-rx = { path = "../asterism-sx1262-rx", optional = true }
