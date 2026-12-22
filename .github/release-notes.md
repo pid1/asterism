@@ -1,4 +1,13 @@
-**Experimental.** Asterism is in early development. This release is the generic ESP32-S3 firmware built from commit @COMMIT@. The release workflow's images were flashed and tested on a Heltec Vision Master E290 (the same 16 MB flash and 8 MB PSRAM) from an earlier commit: they registered and passed the call-token, client and call conformance tests. These exact images build in CI and have not been flashed, and the build has not been run on a plain ESP32-S3 dev kit. See [docs/platforms](https://github.com/pid1/asterism/tree/v@VERSION@/docs/platforms).
+**Experimental.** Asterism is in early development. This release is the generic ESP32-S3 firmware built from commit @COMMIT@. The previous release's images were flashed and tested on a Heltec Vision Master E290 (the same 16 MB flash and 8 MB PSRAM): they registered and passed the call-token, client and call conformance tests. These exact images build in CI and have not been flashed, and the build has not been run on a plain ESP32-S3 dev kit. See [docs/platforms](https://github.com/pid1/asterism/tree/v@VERSION@/docs/platforms).
+
+## What's new in 0.1.1
+
+- **Faster first reply on your own network.** After five quiet minutes, the board had forgotten the network address of a client on your LAN and had to look it up before it could answer. Over 53 calls on an E290 the first reply typically took 92 ms, and 910 ms at worst. The board now remembers its last six callers for a day: over 40 calls it typically took 10 ms, and 21 ms at worst ([#148](https://github.com/pid1/asterism/pull/148)).
+- **Clearer web UI help** on what to do when a wrong Wi-Fi setting takes the node off the network.
+
+New in the source but not in these images: on a Heltec E290 you build yourself, the node can listen to one MeshCore or Meshtastic channel and read its messages aloud ([Mesh messages](https://github.com/pid1/asterism/blob/v@VERSION@/docs/mesh.md)).
+
+**Updating from 0.1.0** keeps your settings. In the web UI, change the admin password if you haven't, then use **Fetch and install** on the Firmware page. This is the first release a board can update to that way, so keep a USB cable handy. Over USB, on a board that has never been updated over the network: `.venv/bin/esptool --chip esp32s3 write-flash 0x20000 asterism-esp32s3-generic-@VERSION@-app.bin`.
 
 ## Read before you flash
 

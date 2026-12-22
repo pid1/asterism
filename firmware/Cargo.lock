@@ -63,7 +63,7 @@ dependencies = [
 
 [[package]]
 name = "asterism-ble-onboard"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "asterism-core",
  "asterism-plugin-lookup-asl-dns",
@@ -72,7 +72,7 @@ dependencies = [
 
 [[package]]
 name = "asterism-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "hmac",
  "md-5",
@@ -82,7 +82,7 @@ dependencies = [
 
 [[package]]
 name = "asterism-device-config"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "asterism-core",
  "asterism-plugin-auth-asl-node",
@@ -96,7 +96,7 @@ dependencies = [
 
 [[package]]
 name = "asterism-e290"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "asterism-platform-esp32",
@@ -113,7 +113,7 @@ dependencies = [
 
 [[package]]
 name = "asterism-esp32s3-generic"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "asterism-platform-esp32",
@@ -127,11 +127,11 @@ dependencies = [
 
 [[package]]
 name = "asterism-lan-peers"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "asterism-magtag"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "asterism-core",
@@ -148,15 +148,15 @@ dependencies = [
 
 [[package]]
 name = "asterism-maintenance"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "asterism-mesh-text"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "asterism-nanit"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "asterism-core",
@@ -172,7 +172,7 @@ dependencies = [
 
 [[package]]
 name = "asterism-platform-esp32"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "asterism-core",
@@ -203,35 +203,35 @@ dependencies = [
 
 [[package]]
 name = "asterism-plugin-announce"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "asterism-core",
 ]
 
 [[package]]
 name = "asterism-plugin-auth-asl-node"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "asterism-core",
 ]
 
 [[package]]
 name = "asterism-plugin-auth-asl-public"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "asterism-core",
 ]
 
 [[package]]
 name = "asterism-plugin-auth-iaxclient"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "asterism-core",
 ]
 
 [[package]]
 name = "asterism-plugin-ble-onboard"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "asterism-ble-onboard",
@@ -244,21 +244,21 @@ dependencies = [
 
 [[package]]
 name = "asterism-plugin-codec-adpcm"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "asterism-core",
 ]
 
 [[package]]
 name = "asterism-plugin-codec-gsm"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "asterism-core",
 ]
 
 [[package]]
 name = "asterism-plugin-display-e290"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "asterism-core",
@@ -271,7 +271,7 @@ dependencies = [
 
 [[package]]
 name = "asterism-plugin-display-status"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "asterism-core",
  "embedded-graphics",
@@ -281,14 +281,14 @@ dependencies = [
 
 [[package]]
 name = "asterism-plugin-lookup-asl-dns"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "asterism-core",
 ]
 
 [[package]]
 name = "asterism-plugin-mesh-meshcore"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes",
  "asterism-mesh-text",
@@ -298,7 +298,7 @@ dependencies = [
 
 [[package]]
 name = "asterism-plugin-mesh-meshtastic"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes",
  "asterism-mesh-text",
@@ -306,7 +306,7 @@ dependencies = [
 
 [[package]]
 name = "asterism-plugin-ota"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ed25519-dalek",
  "sha2",
@@ -314,7 +314,7 @@ dependencies = [
 
 [[package]]
 name = "asterism-plugin-ota-esp32"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "asterism-platform-esp32",
@@ -326,25 +326,25 @@ dependencies = [
 
 [[package]]
 name = "asterism-plugin-reg-asl-http"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "asterism-plugin-statpost"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "asterism-core",
 ]
 
 [[package]]
 name = "asterism-plugin-tts-elevenlabs"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "asterism-core",
 ]
 
 [[package]]
 name = "asterism-plugin-webui"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "asterism-core",
  "asterism-device-config",
@@ -360,7 +360,7 @@ dependencies = [
 
 [[package]]
 name = "asterism-plugin-webui-esp32"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "asterism-core",
@@ -375,15 +375,15 @@ dependencies = [
 
 [[package]]
 name = "asterism-portmap"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "asterism-sx1262-rx"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "asterism-txqueue"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "asterism-core",
 ]

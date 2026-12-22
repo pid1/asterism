@@ -7,7 +7,7 @@ members = ["asterism-e290", "asterism-esp32s3-generic", "asterism-magtag", "aste
 
 [workspace.package]
 # Must equal the version in the root Cargo.toml (`check` compares them).
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "BSD-3-Clause"
 repository = "https://github.com/pid1/asterism"

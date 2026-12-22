@@ -171,3 +171,7 @@ matched `SHA256SUMS` and had valid build provenance for the tag. The merged
 image was written to the same E290 and provisioned the same way; it
 registered and passed TOK-02, CLI-01 and HAR-CALL-01 (AUTH-00 skipped, as
 above).
+
+0.1.1 before its release, 2026-12-22: a local `build-firmware generic` of the
+version bump, flashed to the same E290 over its settings. It registered and
+passed the same three tests. The release's own files have not been tried yet.
