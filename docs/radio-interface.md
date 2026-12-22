@@ -209,6 +209,32 @@ timer or PWM, which would keep running after a crash. Three limits:
 The maintainer chose this on 2026-12-21 in place of the 200 s one-shot
 described in [#35](https://github.com/pid1/asterism/issues/35).
 
+### Simulation results
+
+`nix shell nixpkgs#ngspice -c node hardware/radio-interface/sim_board.js`
+simulates the analog board in ngspice (45), generated from the same
+`build.js` as the wiring list. Results of 2026-12-22, with 3,000 random boards
+(`RUNS=3000`; the default is 500):
+
+| Check | Result |
+|---|---|
+| Receive, UV-5RM Plus at its rated 4 V RMS | 0.85 V RMS at the codec, 2.42 V peak to peak (limit 2.83) |
+| Transmit, codec at full level | 17 mV RMS at the mic input |
+| Frequency response, 300 to 3400 Hz | flat within 0.1 dB, both ways |
+| 1 V of 60 Hz between node and radio grounds | about 1 µV at the codec and the mic input |
+| PTT release after the firmware freezes | 0.05 s typical, 0.17 s with the heartbeat pin stuck high, 0.21 s at the slowest of 3,000 boards |
+| Largest PTT current it can sink | 1.8 mA with the weakest parts. Compare steps A7 and C3 |
+
+Every part was also shorted and opened in turn (45 failures). One makes the
+radio transmit with no command: a shorted optocoupler output. Three let a
+frozen firmware hold PTT: C1 shorted, and Q1 shorted collector to emitter or
+base to collector. Eighteen stop it transmitting, which is safe; 23 do not
+affect PTT. The radio's own timeout timer covers the first four.
+
+**Not simulated:** the firmware, the codec's digital side, radio-frequency
+pickup, transformer core saturation and breadboard contacts. The radios' PTT
+and mic circuits are assumed values until they are measured.
+
 ## Off-the-shelf interfaces
 
 Prices as listed on 2026-12-21, without shipping.
