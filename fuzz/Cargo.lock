@@ -21,7 +21,7 @@ checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
 
 [[package]]
 name = "asterism-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "hmac",
  "md-5",
@@ -44,18 +44,18 @@ dependencies = [
 
 [[package]]
 name = "asterism-mesh-text"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "asterism-plugin-lookup-asl-dns"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "asterism-core",
 ]
 
 [[package]]
 name = "asterism-plugin-mesh-meshcore"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes",
  "asterism-mesh-text",
@@ -65,7 +65,7 @@ dependencies = [
 
 [[package]]
 name = "asterism-plugin-mesh-meshtastic"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes",
  "asterism-mesh-text",
@@ -73,7 +73,7 @@ dependencies = [
 
 [[package]]
 name = "asterism-portmap"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "block-buffer"

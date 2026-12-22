@@ -380,7 +380,7 @@ Asterism has one version, `[workspace.package] version` in the root
 firmware workspace cannot inherit across workspaces, so `firmware/Cargo.toml`
 repeats it and its crates inherit that; `check` runs
 `firmware/tools/version.py`, which fails if the two differ or a crate sets
-its own. The firmware logs it at boot (`Asterism 0.1.0 on …`).
+its own. The firmware logs it at boot (`Asterism 0.1.1 on …`).
 
 A release is the generic ESP32-S3 firmware (`asterism-esp32s3-generic`),
 built by `.github/workflows/release.yml`. Board builds such as the E290 stay
@@ -447,8 +447,9 @@ override or a USB flash, so announce it in that release's notes.
 ### Cutting a release
 
 1. Bump the version in both `Cargo.toml` and `firmware/Cargo.toml` (and the
-   lock files: `cargo update -w` in the root and in `firmware/`), run
-   everything CI runs, and merge that change to `main`.
+   lock files: `cargo update -w` in the root, `firmware/` and `fuzz/`), rewrite
+   "What's new" in `.github/release-notes.md`, run everything CI runs, and
+   merge that change to `main`.
 2. Optional: run the Release workflow by hand on `main` (Actions → Release
    → Run workflow). That dry run builds and uploads the files as a workflow
    artifact and creates no release.
