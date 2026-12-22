@@ -52,21 +52,19 @@ const SCENES = (() => {
   function xfmr(x, z = 0) { const g = new T.Group(); g.add(box(14, 11.5, 4.2, M.core, 0, 7, 0)); g.add(box(9.4, 8.6, 11, M.yellow, 0, 7, 0)); g.add(box(10, 1.4, 12.4, M.black, 0, 1.9, 0)); g.position.set(x, 0, z); return g; }
   function npn(p) { const g = new T.Group(), b = pos(p.B), s = new T.Mesh(new T.CylinderGeometry(2.3, 2.3, 4.6, 24, 1, false, Math.PI / 2 * -1 - .6 + Math.PI / 2 + Math.PI / 2, Math.PI + 1.2), M.black); s.position.set(b.x, 6.4, b.z); s.castShadow = true; g.add(s, box(4, 4.6, .3, M.black, b.x, 6.4, b.z + 1.2)); for (const k in p) g.add(lead(p[k], 4.2)); return g; }
   function opto(p) { const g = new T.Group(), x = (pos(p.A).x + pos(p.K).x) / 2; g.add(box(4.7, 3.4, 6.4, M.black, x, 2.7, 0), cyl(.45, .1, M.stripe, x - 1.4, 4.45, 2.2)); for (const k in p) { const q = pos(p[k]); g.add(box(1.1, .3, 1.4, M.tin, q.x, 2.6, q.z * .86), box(.6, 3.6, .3, M.tin, q.x, .8, q.z)); } return g; }
-  function trim(p) { const g = new T.Group(), q = pos(p.w); g.add(box(6.8, 5, 6.6, M.blue, q.x, 3.2, q.z - .6), cyl(2.4, .8, M.cream, q.x, 6, q.z - .6), box(3.6, .3, .7, M.slot, q.x, 6.45, q.z - .6)); return g; }
 
   function build() {
     const g = new T.Group(), labels = []; g.add(breadboard()); const tag = (id, x, y, z) => labels.push({at: [x, y, z], text: id});
     for (const p of BUILD.parts) { const q = p.pins, k = Object.values(q);
       if (p.kind === 'esp') { const o = esp(); o.position.set(pos('h1').x, 0, 1 * P); g.add(o); tag('ESP32-S3 board', pos('h9').x, 9, 0); }
       else if (p.kind === 'codec') { const o = codec(); o.position.set(pos('c27').x, 0, .5 * P); g.add(o); tag('Codec board', pos('h33').x, 8, 0);
-        g.add(tube([[pos('g31').x, 5, -2 * P], [pos('h37').x, 15, -4 * P], [pos('h43').x, 7, pos('h43').z], [pos('h43').x, -1, pos('h43').z]], .55, mat(WIRE.audio)), tube([[pos('g30').x, 5, -1.4 * P], [pos('h37').x, 19, -3 * P], [pos('h45').x, 7, pos('h45').z], [pos('h45').x, -1, pos('h45').z]], .55, mat(WIRE.audio))); }
+        for (const [n, x, h] of [['LINEIN', 'g36', 13], ['LINEOUT', 'g37', 16]]) { const q = pos(p.pins[n]), a = pos(x); g.add(tube([[a.x, 5, 1 * P], [(a.x * 2 + q.x) / 3, h, 2.6 * P], [(a.x + q.x * 2) / 3, h, 4.6 * P], [q.x, 5, q.z], [q.x, -1, q.z]], .55, mat(WIRE.audio))); } }
       else if (p.kind === 'res') { g.add(axial(k[0], k[1], [0x7a3f1d, 0x222222, 0xb3261e, 0xd2a647])); }
       else if (p.kind === 'dio') g.add(axial(q.K, q.A, [0x151515], 'dio'));
       else if (p.kind === 'cap') { g.add(ecap(q.plus, q.minus)); }
       else if (p.kind === 'xfmr') { const x = (pos(k[0]).x + pos(k[1]).x) / 2; g.add(xfmr(x)); k.forEach(h => g.add(lead(h, 2))); tag(p.id === 'T1' ? 'Receive transformer' : 'Transmit transformer', x, 13, 0); }
       else if (p.kind === 'npn') g.add(npn(q));
       else if (p.kind === 'opto') { g.add(opto(q)); tag('Optocoupler', pos('e50').x + 1, 5, 0); }
-      else if (p.kind === 'trim') { g.add(trim(q)); tag(p.id === 'RV1' ? 'Receive level' : 'Transmit level', pos(q.w).x, 7, pos(q.w).z); }
       else if (p.kind === 'cable') { const c = {PTT: 0xd98412, GND: 0x7a5a3a, RX: 0x2b6cb0, MIC: 0x1f8a6d}; let i = 0; for (const n in q) { const a = pos(q[n]); g.add(tube([[a.x, -1, a.z], [a.x, 6, a.z], [a.x + 6, 13, a.z - 12], [92, 9 + i * .4, -34 + i * 2], [112, 6, -34 + i * 2]], .7, mat(c[n]))); i++; } tag('To the radio', 100, 9, -31); } }
     tag('Heartbeat circuit', pos('c45').x, 13, pos('a45').z - 4);
     const wm = {}; let n = 0; for (const [a, b, kind, , link] of BUILD.wires) { const A = pos(a), B = pos(b), m = mid(A, B), h = link ? 1.4 : 6 + Math.min(16, m.d * .2) + (n++ % 4) * 1.2; wm[kind] = wm[kind] || mat(WIRE[kind], .55);
@@ -101,10 +99,9 @@ const SCENES = (() => {
     const a = xfmr(21, -14), b = xfmr(21, 2); a.rotation.y = b.rotation.y = Math.PI / 2; g.add(a, b); tag('Transformers', 21, 14, -14);
     const o = new T.Group(); o.add(box(6.4, 3.4, 4.7, M.black, 21, 2.7, 17)); g.add(o); tag('Optocoupler', 21, 5, 17);
     for (const [x, z] of [[2, 14], [8, 14], [2, 21], [30, -18], [30, 2]]) g.add(cyl(2.5, 9, M.black, x, 5.5, z), cyl(2.3, .2, M.tin, x, 10.1, z));
-    for (const z of [-20, -12]) g.add(box(6.8, 5, 6.6, M.blue, 12, 3.4, z), cyl(2.4, .8, M.cream, 12, 6.2, z));
     for (let i = 0; i < 5; i++) { const r = cyl(1.15, 6.2, M.tan, 14, 2, 8 + i * 4); r.rotation.z = Math.PI / 2; g.add(r); }
     const q = cyl(2.3, 4.6, M.black, 8, 5, 21); g.add(q);
-    g.add(box(15.5, 13.5, 16, M.can, 42, 7.5, 0)); g.add(box(1, 8, 11.5, M.slot, 49.9, 7.5, 0)); tag('One radio cable socket', 44, 15, 0);
+    g.add(box(15.5, 13.5, 16, M.can, 42, 7.5, 0)); g.add(box(1, 8, 11.5, M.slot, 49.9, 7.5, 0)); tag('Radio port', 44, 15, 0);
     tag('Isolation line', 21, 1, 27);
     return {group: g, labels, lift, views: {'Assembled': [-.35, .75, 160, [0, 5, 0]], 'Radio side': [.9, .6, 145, [18, 4, 0]], 'From above': [0, 1.55, 175, [0, 0, 0]]}};
   }

@@ -167,13 +167,14 @@ its schematic are in
 [`hardware/radio-interface/page/build.js`](../hardware/radio-interface/page/build.js);
 `node hardware/radio-interface/check_build.js` checks the breadboard layout
 against the schematic and that only the optocoupler and transformers cross the
-isolation. Resistor values may change after the measurements.
+isolation. Resistor values may change after the measurements. A radio is
+changed by swapping the cable and a saved level profile: there are no trimmers.
 
 | Function | Choice | Why |
 |---|---|---|
 | Board | ESP32-S3-DevKitC-1 N16R8 | the memory the generic build needs; every signal is on one header |
 | Codec | SGTL5000 (Teensy 4 Audio Shield) | line in and out, 8 kHz, 3.3 V, stocked at $9.80; needs a new driver |
-| Audio isolation | a 600:600 Ω transformer each way | attenuated on both sides, with a trimmer for each level |
+| Audio isolation | a 600:600 Ω transformer each way | fixed attenuation that keeps the codec and the mic input within their limits; the codec sets the exact levels |
 | PTT isolation | HCPL-817 optocoupler | joins the radio's PTT contact to its ground |
 | PTT watchdog | heartbeat charge pump and a separate enable pin | see below |
 
@@ -185,15 +186,23 @@ isolation. Resistor values may change after the measurements.
 | 10 | PTT enable, high to transmit |
 | 11 | PTT heartbeat |
 
-**Watchdog.** GPIO11 must keep toggling (every 20 ms audio tick) while GPIO10
-is high. A capacitor blocks a pin that is stuck high, stuck low or floating. In
-a simulation of the nominal circuit and of capacitor, transistor-gain and
-supply extremes, PTT released 0.05 to 0.25 s after the heartbeat stopped. The
-firmware must toggle GPIO11 from the audio loop itself, never from a hardware
-timer or PWM, which would keep running after a crash. Two limits:
+**Audio levels, calculated.** Receive: 1 kΩ and 330 Ω around the transformer
+turn the UV-5RM Plus's rated 4 V RMS into 0.86 V RMS (2.4 V peak to peak; the
+SGTL5000's line input takes 2.83 V). Transmit: 10 kΩ and 220 Ω give the radio
+at most about 20 mV and load the codec with 10.4 kΩ (its minimum is 10 kΩ).
 
-- A pin that goes high and stays there still passes one pulse of up to about
-  0.25 s, if the enable pin is also high.
+**Watchdog.** GPIO11 must keep toggling (every 20 ms audio tick) while GPIO10
+is high. A capacitor blocks a pin that is stuck high, stuck low or floating.
+`python3 hardware/radio-interface/sim_watchdog.py` simulates it: PTT releases
+about 0.05 s after the heartbeat stops, and 0.24 s with capacitor tolerance,
+transistor gain, supply voltage and optocoupler gain all at their worst. The
+firmware must toggle GPIO11 from the audio loop itself, never from a hardware
+timer or PWM, which would keep running after a crash. Three limits:
+
+- A pin that goes high and stays there still passes one pulse, about 0.15 s in
+  the simulation, if the enable pin is also high.
+- A shorted optocoupler, or a shorted Q1 or C1 while the enable pin is high,
+  defeats it. The radio's own timeout timer is the backstop and must be set.
 - It does not limit a transmission while the firmware is healthy. The
   firmware's timeout timer and the radio's own do that.
 

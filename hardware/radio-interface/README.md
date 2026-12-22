@@ -7,5 +7,6 @@ here has been built. See [docs/radio-interface.md](../../docs/radio-interface.md
 |---|---|
 | `page/build.js` | The breadboard build: parts, holes, wires and the nets they must form |
 | `check_build.js` | Checks the holes and wires against the nets, and the isolation: `node check_build.js` |
+| `sim_watchdog.py` | Simulates the PTT heartbeat circuit at worst-case tolerances (a few seconds): `python3 sim_watchdog.py` |
 | `page/scene.js`, `page/page.js` | 3D models and page behaviour |
 | `make_page.js` | Writes `page/index.html`; takes the path of the page template as its argument |
