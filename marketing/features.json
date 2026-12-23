@@ -9,7 +9,7 @@
     "free": true,
     "intro": "Run an AllStarLink node with no Asterisk, no Linux and no Raspberry Pi. Asterism is open source Rust firmware for ESP32 boards that registers with AllStarLink, takes connections from apps and links to other nodes.",
     "status": "early",
-    "status_note": "Early development. Release 0.1.0 is experimental, and there's no radio interface yet.",
+    "status_note": "Early development. Release 0.1.1 is experimental, and there's no radio interface yet.",
     "repo_url": "https://github.com/pid1/asterism",
     "license": "Open source, BSD 3-Clause",
     "license_url": "https://opensource.org/license/bsd-3-clause",
@@ -153,7 +153,7 @@
     {
       "id": "release",
       "title": "Ready to flash",
-      "line": "Release 0.1.0 has a ready-made image for generic ESP32-S3 boards, with checksums and proof of where it was built. You need Python, not a compiler.",
+      "line": "Release 0.1.1 has a ready-made image for generic ESP32-S3 boards, with checksums and proof of where it was built. You need Python, not a compiler.",
       "icon": "package-check",
       "section": "board",
       "size": "feature",
@@ -327,7 +327,7 @@
   ],
   "install": {
     "heading": "Flash it",
-    "intro": "Release 0.1.0 is for ESP32-S3 boards with 16 MB of flash and 8 MB of octal PSRAM. For an E290 with its screen, a Nanit or a MagTag, build from source or let a coding agent do it.",
+    "intro": "Release 0.1.1 is for ESP32-S3 boards with 16 MB of flash and 8 MB of octal PSRAM. For an E290 with its screen, a Nanit or a MagTag, build from source or let a coding agent do it.",
     "button": "Flash a board",
     "nav": "Flash it",
     "commands": [
@@ -341,7 +341,7 @@
       },
       {
         "label": "Or flash the release image",
-        "code": "git clone --branch v0.1.0 \\\n  https://github.com/pid1/asterism && cd asterism\npython3 -m venv .venv\n.venv/bin/pip install \\\n  -r firmware/tools/requirements-provision.txt\nR=https://github.com/pid1/asterism/releases/download\nI=asterism-esp32s3-generic-0.1.0-merged.bin\ncurl -fLO $R/v0.1.0/$I\n.venv/bin/esptool --chip esp32s3 write-flash 0x0 $I\n# asks for your Wi-Fi and node settings\n.venv/bin/python firmware/tools/provision.py"
+        "code": "git clone --branch v0.1.1 \\\n  https://github.com/pid1/asterism && cd asterism\npython3 -m venv .venv\n.venv/bin/pip install \\\n  -r firmware/tools/requirements-provision.txt\nR=https://github.com/pid1/asterism/releases/download\nI=asterism-esp32s3-generic-0.1.1-merged.bin\ncurl -fLO $R/v0.1.1/$I\n.venv/bin/esptool --chip esp32s3 write-flash 0x0 $I\n# asks for your Wi-Fi and node settings\n.venv/bin/python firmware/tools/provision.py"
       },
       {
         "label": "Or build it yourself",

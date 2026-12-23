@@ -29,6 +29,10 @@ setting below.
   at the end of the upload with a readable reply;
 - the one-shot `ota_url` setting: fetched once, installed, restarted and
   passed its self-test;
+- installing an update signed with the release key: a generic build running the
+  0.1.0 release (on an E290) fetched the 0.1.1 release's package with `ota_url`
+  from a computer on the same network, installed it, passed its self-test and
+  kept its settings;
 - an unauthenticated large POST during an upload: refused at once, the
   upload installed, pages still answered, no reset;
 - an aborted upload: the next one accepted a few seconds later;
@@ -42,9 +46,6 @@ setting below.
 - the Firmware page in a real browser: its requests were driven by a
   script, which is how the check before an upload and the upload were
   tested;
-- installing an update signed with the release key: the 0.1.0 package passes
-  the board's checks on a computer (`asterism-ota-tool verify`), and the 0.1.0
-  image, installed over USB, runs on an E290;
 - fetching a release from GitHub ("Fetch and install" and automatic
   updates).
 

@@ -1,7 +1,7 @@
 # ESP32-S3, generic
 
-**Status: builds in CI; verified on E290 hardware (0.1.0 release image,
-2026-12-21); not yet run on a plain ESP32-S3 dev kit.** On a Heltec Vision Master E290 (an ESP32-S3R8
+**Status: builds in CI; verified on E290 hardware (0.1.1 release image,
+2026-12-22); not yet run on a plain ESP32-S3 dev kit.** On a Heltec Vision Master E290 (an ESP32-S3R8
 with 16 MB flash, so the hardware this build targets, without using its
 display or radio) it booted, registered, passed TOK-02, CLI-01 and
 HAR-CALL-01, bridged two clients and ran a 5-minute soak with no late ticks
@@ -45,14 +45,15 @@ needed for this board).
 |---|---|
 | Firmware builds (`build-firmware generic`, clippy) | In CI on every pull request |
 | Image holds no credentials | Checked by `build-firmware`, and the check's self-test plants dummy credentials and must catch them |
-| Merged release image, checksums, build provenance | Release workflow (`.github/workflows/release.yml`); first release [0.1.0](https://github.com/pid1/asterism/releases/tag/v0.1.0), 2026-12-21 |
+| Merged release image, checksums, build provenance | Release workflow (`.github/workflows/release.yml`); latest release [0.1.1](https://github.com/pid1/asterism/releases/tag/v0.1.1), 2026-12-22 |
 | Boot, Wi-Fi, NVS settings, registration | Verified on E290 hardware, from `flash generic` and from the merged image installed without the toolchain |
 | Client calls, two-client bridge, `*70` | Verified on E290 hardware |
 | Node links | Same code as the E290 build, where they are verified; **not run with this image** |
 | Optional status LED (`status_led_gpio`) | Not run on hardware (the E290's LED is on GPIO 45, which this build does not allow) |
 | Conformance (TOK-02, CLI-01, HAR-CALL-01) | Pass on E290 hardware; **not run on a plain dev kit** |
 | Bluetooth LE onboarding: pairing by button press; optional button (`button_gpio`), optional window after every power-on (`ble_boot_window`) | Built; **not yet run on hardware** ([profile](../ble-onboarding.md)) |
-| Web UI, signed updates | Built (the same plugins as the E290, verified there); **not run with this image** |
+| Signed updates | From the 0.1.0 release to the 0.1.1 release with `ota_url`: verified on E290 hardware. Fetching from GitHub: **not tried** |
+| Web UI's settings and Firmware pages | Built (the same plugin as the E290, verified there); **not run with this image** |
 
 ## What it runs
 
@@ -174,4 +175,15 @@ above).
 
 0.1.1 before its release, 2026-12-22: a local `build-firmware generic` of the
 version bump, flashed to the same E290 over its settings. It registered and
-passed the same three tests. The release's own files have not been tried yet.
+passed the same three tests.
+
+From the 0.1.1 release, 2026-12-22: the tag run's files, signed with the
+release key (commit ecf58ca). All seven files matched `SHA256SUMS` and had
+valid build provenance for the tag. Both ways to install it were tried on the
+same E290, and after each it registered and passed the same three tests:
+
+- **As an update.** The board was given the 0.1.0 release's merged image and
+  its settings, with `ota_url` naming a computer on the same network. It
+  fetched the 0.1.1 package, accepted its signature, installed it in about 47
+  seconds, restarted, passed its self-test and kept its settings.
+- **As a fresh install.** The merged image, then `provision`.
