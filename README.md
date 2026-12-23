@@ -30,8 +30,8 @@ version has no radio attached. It works as a small conference bridge that
 clients connect to and that links to other nodes. A later version will
 connect a handheld radio through an audio codec and an isolated PTT.
 
-**Status: early development.** The first release,
-[0.1.0](https://github.com/pid1/asterism/releases/tag/v0.1.0), is
+**Status: early development.** The latest release,
+[0.1.1](https://github.com/pid1/asterism/releases/tag/v0.1.1), is
 experimental. Asterism is an independent project, not part of or endorsed by
 AllStarLink, Inc.
 
