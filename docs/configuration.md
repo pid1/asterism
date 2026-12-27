@@ -109,8 +109,10 @@ What the node does with them:
 
 Inbound calls are accepted from:
 
-- AllStarLink web-transceiver style logins (`allstar-public`, checked with
-  AllStarLink's validation service);
+- AllStarLink app logins (`allstar-public`, checked with AllStarLink's
+  validation service). Both kinds work: App Authentication (ASL002), which
+  sends `TOKEN/CALLSIGN` with the callsign in upper or lower case, and the older
+  web-transceiver login, which may send only a token;
 - other AllStarLink nodes linking in (`asl-node`, IAX2 user `radio`): the
   caller's node number must pass the [inbound node lists](#inbound-node-lists)
   and resolve (static node table first, then AllStarLink DNS) to the IP

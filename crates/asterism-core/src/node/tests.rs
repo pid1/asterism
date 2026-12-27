@@ -1190,6 +1190,9 @@ fn md5_then_external_check() {
     );
     assert_eq!(n.snapshot().pending, 1);
     let start = rec.0.len();
+    // The token went out with the event; the leg is named by the check.
+    n.identify_caller(AuthTicket(ticket.0 ^ 1), "N1CALL");
+    n.identify_caller(*ticket, "N0CALL");
     n.resolve_auth(
         T0 + 200,
         *ticket,
@@ -1202,6 +1205,12 @@ fn md5_then_external_check() {
     assert_eq!(
         kinds(&c.take(&rec, start))[..2],
         [iax(IaxSubclass::Accept), ctl(ControlSubclass::Answer)]
+    );
+    assert_eq!(n.snapshot().legs[0].id, "N0CALL-P");
+    let ev = drain(&mut n);
+    assert!(
+        matches!(&ev[..], [Event::LegUp { calling_name, .. }] if calling_name == "N0CALL"),
+        "{ev:?}"
     );
 
     // Without an answer within 10 s: REJECT, causecode 50.

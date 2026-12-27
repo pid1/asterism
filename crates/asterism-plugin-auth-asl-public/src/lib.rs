@@ -4,8 +4,9 @@
 //! on the `[allstar-public]` user in the iax.conf the ASL3 packages install
 //! (see reference/asl3/FINDINGS.md): the caller uses USERNAME
 //! `allstar-public`, CALLED NUMBER `s`, puts the target node number in
-//! CALLING NUMBER and `TOKEN/CALLSIGN` in CALLING NAME, and answers an MD5
-//! challenge with the fixed secret `allstar`.
+//! CALLING NUMBER and `TOKEN/CALLSIGN` in CALLING NAME (an older app may send
+//! `TOKEN` alone), and answers an MD5 challenge with the fixed secret
+//! `allstar`.
 //!
 //! MD5 alone proves nothing (the secret is public), so the decision asks the
 //! node for a second, external check (`then_external`). The platform then
@@ -78,9 +79,11 @@ impl Auth for AslPublicAuth {
 }
 
 /// Splits CALLING NAME `TOKEN/CALLSIGN` at the first '/' into
-/// `(token, callsign)`. The callsign may be empty; the token may not.
+/// `(token, callsign)`. The callsign may be empty or left out, as older
+/// web-transceiver apps do: the service then says whose token it is (ASL002,
+/// RV2). The token may not be empty.
 pub fn split_calling_name(name: &str) -> Option<(&str, &str)> {
-    let (token, callsign) = name.split_once('/')?;
+    let (token, callsign) = name.split_once('/').unwrap_or((name, ""));
     if token.is_empty() {
         return None;
     }
@@ -114,15 +117,15 @@ impl core::fmt::Display for Reason {
 
 /// Applies ASL3's dialplan rule to a validation reply: it must start with
 /// `OHYES`; the remainder (surrounding whitespace removed) is the validated
-/// callsign; if the client supplied a non-empty callsign it must equal it
-/// exactly.
+/// callsign; if the client supplied a non-empty callsign it must be the same
+/// one. Upper and lower case are the same callsign (ASL002).
 pub fn check_validate_response(body: &str, callsign: &str) -> Result<Callsign, Reason> {
     let rest = body.strip_prefix(OK_PREFIX).ok_or(Reason::NotValidated)?;
     let validated = rest.trim();
     if validated.is_empty() {
         return Err(Reason::NoCallsign);
     }
-    if !callsign.is_empty() && callsign != validated {
+    if !callsign.is_empty() && !callsign.eq_ignore_ascii_case(validated) {
         return Err(Reason::CallsignMismatch);
     }
     Ok(Callsign(validated.into()))
@@ -197,7 +200,8 @@ mod tests {
         for bad in [
             call(USERNAME, "123456", "123456", "tok/N0CALL"),
             call(USERNAME, "s", "654321", "tok/N0CALL"),
-            call(USERNAME, "s", "123456", "no-slash"),
+            call(USERNAME, "s", "123456", ""),
+            call(USERNAME, "s", "123456", "/"),
             call(USERNAME, "s", "123456", "/N0CALL"),
         ] {
             assert!(matches!(
@@ -208,11 +212,25 @@ mod tests {
     }
 
     #[test]
+    fn a_token_without_a_callsign_still_needs_the_external_check() {
+        let p = AslPublicAuth::new("123456");
+        assert!(matches!(
+            p.decide(&call(USERNAME, "s", "123456", "0123456789ab")),
+            AuthDecision::Md5 {
+                then_external: true,
+                ..
+            }
+        ));
+    }
+
+    #[test]
     fn split_name() {
         assert_eq!(split_calling_name("abc/N0CALL"), Some(("abc", "N0CALL")));
         assert_eq!(split_calling_name("abc/"), Some(("abc", "")));
         assert_eq!(split_calling_name("a/b/c"), Some(("a", "b/c")));
-        assert_eq!(split_calling_name("abc"), None);
+        assert_eq!(split_calling_name("abc"), Some(("abc", "")));
+        assert_eq!(split_calling_name(""), None);
+        assert_eq!(split_calling_name("/"), None);
         assert_eq!(split_calling_name("/N0CALL"), None);
     }
 
@@ -232,6 +250,10 @@ mod tests {
         );
         assert_eq!(
             check_validate_response("OHYESN0CALL", "n0call"),
+            Ok(Callsign("N0CALL".into()))
+        );
+        assert_eq!(
+            check_validate_response("OHYESN0CALL", "n1call"),
             Err(Reason::CallsignMismatch)
         );
         assert_eq!(
