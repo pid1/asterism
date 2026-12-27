@@ -681,7 +681,8 @@ pub fn describe(e: &Event) -> String {
             ..
         } => format!(
             "external auth check from {from} user={username:?} callsign={:?}",
-            loggable_name(calling_name)
+            // Without a '/', all of it is the token.
+            calling_name.split_once('/').map_or("", |(_, callsign)| callsign)
         ),
         Event::AuthRejected {
             from,
@@ -1535,6 +1536,7 @@ impl Host {
                         if self.log {
                             eprintln!("asterism-host: callsign {:?} validated", cs.0);
                         }
+                        self.node.identify_caller(r.ticket, &cs.0);
                         AuthDecision::Accept {
                             role: LegRole::Transceive,
                             kind: LegKind::Client,
@@ -1813,6 +1815,26 @@ mod tests {
             called_number: "s".into(),
             calling_number: "123456".into(),
             calling_name: "secrettoken/N0CALL".into(),
+        };
+        assert!(!describe(&e).contains("secrettoken"));
+        let Event::AuthExternal {
+            ticket,
+            from,
+            username,
+            called_number,
+            calling_number,
+            ..
+        } = e
+        else {
+            unreachable!()
+        };
+        let e = Event::AuthExternal {
+            ticket,
+            from,
+            username,
+            called_number,
+            calling_number,
+            calling_name: "secrettoken".into(),
         };
         assert!(!describe(&e).contains("secrettoken"));
     }

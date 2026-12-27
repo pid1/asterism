@@ -449,7 +449,9 @@ pub enum Event {
     /// (`then_external`). The platform must answer with
     /// [`Node::resolve_auth`] within the setup timeout, or the call is
     /// rejected. `calling_name` may carry a credential (e.g. an ASL web
-    /// token): do not log it.
+    /// token): do not log it. The node keeps no copy of it: call
+    /// [`Node::identify_caller`] with the name the check confirmed before
+    /// accepting, or the caller has none.
     AuthExternal {
         /// Pass back to [`Node::resolve_auth`].
         ticket: AuthTicket,
@@ -1716,7 +1718,8 @@ impl<A: Auth> Node<A> {
                 username: leg.username.clone(),
                 called_number: leg.called_number.clone(),
                 calling_number: leg.calling_number.clone(),
-                calling_name: leg.calling_name.clone(),
+                // Taken, not copied: logs and link lists use the leg's name.
+                calling_name: core::mem::take(&mut leg.calling_name),
             };
             self.emit(e);
         } else if ok {
@@ -1802,6 +1805,19 @@ impl<A: Auth> Node<A> {
             );
         }
         self.links_dirty = true;
+    }
+
+    /// Names the caller waiting on `ticket` (an [`Event::AuthExternal`]) as
+    /// the external check confirmed it, for example its callsign. Call it
+    /// before [`Node::resolve_auth`]. An unknown ticket is ignored.
+    pub fn identify_caller(&mut self, ticket: AuthTicket, name: &str) {
+        if let Some(leg) = self
+            .legs
+            .iter_mut()
+            .find(|l| l.call.state == CallState::AuthPendingExternal && l.ticket == Some(ticket))
+        {
+            leg.calling_name = name.into();
+        }
     }
 
     /// Delivers an asynchronous auth decision for a call whose

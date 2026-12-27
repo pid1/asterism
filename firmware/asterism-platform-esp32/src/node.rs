@@ -631,6 +631,7 @@ impl Runner {
                 Ok(body) => match asl_public::check_validate_response(body, &r.callsign) {
                     Ok(cs) => {
                         self.say(format!("callsign {:?} validated", cs.0));
+                        self.node.identify_caller(r.ticket, &cs.0);
                         AuthDecision::Accept {
                             role: LegRole::Transceive,
                             kind: LegKind::Client,

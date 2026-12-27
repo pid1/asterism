@@ -40,7 +40,8 @@ pub fn describe(e: &Event) -> String {
             ..
         } => format!(
             "external auth check from {from} user={username:?} callsign={:?}",
-            loggable_name(calling_name)
+            // Without a '/', all of it is the token.
+            calling_name.split_once('/').map_or("", |(_, callsign)| callsign)
         ),
         Event::AuthRejected {
             from,
