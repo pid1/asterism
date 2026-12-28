@@ -1,0 +1,2 @@
+# The direct packages of requirements-ble.txt, which locks them with hashes.
+bleak==3.1.0

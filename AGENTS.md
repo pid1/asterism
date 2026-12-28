@@ -294,4 +294,7 @@ command and treat a timeout as a failure to report.
 
 ### Toolchain
 - Cargo has no cooldown setting. Date Cargo.lock, firmware/Cargo.lock and fuzz/Cargo.lock with lockage.py, and pin young entries back with `cargo update -p NAME@VERSION --precise OLDER`. When a workflow pins the nixpkgs revision that installs devenv, keep it at the revision that devenv.lock locks, and move the two together.
-- firmware/tools/requirements-ble.txt and requirements-provision.txt pin only the direct pip packages. Their dependencies are not locked and cannot be dated.
+- firmware/tools/requirements-ble.txt and requirements-provision.txt lock every pip package with hashes. The direct packages are in the `.in` file beside each. "Pinned versions" in docs/development.md has the `uv pip compile` command, with the 7-day cooldown.
+
+### Holds
+- Hold: ESP-IDF at v5.5 patch releases (newest v6.1.1). v6 switches the C library to picolibc, so the move is a deliberate change with hardware tests, not an upkeep bump (docs/development.md, "Pinned versions"). Win's call, 2026-12-28. Added 2026-12-28T12:00Z, revisit 2027-03-28T12:00Z.
