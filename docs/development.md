@@ -373,6 +373,17 @@ library to picolibc and needs `--cfg espidf_picolibc` in the rustflags; moving
 to it is a deliberate change.
 The four ESP crates move together.
 
+`firmware/tools/requirements-provision.txt` and `requirements-ble.txt` lock
+every package with hashes, so pip refuses anything else. To change a version,
+edit the `.in` file beside it, then lock again with packages at least a week
+old, and put the comment at the top of the `.txt` file back:
+
+```sh
+cd firmware/tools
+uv pip compile --universal --python-version 3.10 --generate-hashes --no-annotate \
+  --exclude-newer "7 days" requirements-provision.in -o requirements-provision.txt
+```
+
 ## Versions and releases
 
 Asterism has one version, `[workspace.package] version` in the root
